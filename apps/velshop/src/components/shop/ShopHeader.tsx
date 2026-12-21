@@ -1,3 +1,4 @@
+import { publicOnly } from "@velnox/shared/lib/public-catalog";
 import { CartDrawer } from "@/components/shop/CartDrawer";
 import { LanguageSwitcher } from "@/components/shop/LanguageSwitcher";
 import { NotificationBell } from "@/components/shop/NotificationBell";
@@ -98,7 +99,7 @@ export function ShopHeader() {
           )}
           <div className="ml-auto flex items-center gap-1.5 sm:gap-2">
             <LanguageSwitcher variant="mobile" tone="brand" />
-            <button
+            {!publicOnly && <button
               type="button"
               onClick={openCart}
               aria-label={t("header.ariaCart") ?? "Cart"}
@@ -110,9 +111,9 @@ export function ShopHeader() {
                   {count > 99 ? "99+" : count}
                 </span>
               )}
-            </button>
-            <NotificationBell tone="brand" />
-            {isLoading ? null : isAuthenticated && user ? (
+            </button>}
+            {!publicOnly && <NotificationBell tone="brand" />}
+            {publicOnly || isLoading ? null : isAuthenticated && user ? (
               <Link
                 to="/profile"
                 className="flex size-10 items-center justify-center rounded-squircle text-white hover:bg-white/15"
@@ -171,7 +172,7 @@ export function ShopHeader() {
           </form>
 
           <div className="ml-auto flex items-center gap-2">
-            <button
+            {!publicOnly && <button
               type="button"
               onClick={openCart}
               aria-label={t("header.ariaCart") ?? "Cart"}
@@ -183,10 +184,10 @@ export function ShopHeader() {
                   {count > 99 ? "99+" : count}
                 </span>
               )}
-            </button>
+            </button>}
             <LanguageSwitcher variant="desktop" tone="brand" />
-            <NotificationBell tone="brand" />
-            {isLoading ? null : isAuthenticated && user ? (
+            {!publicOnly && <NotificationBell tone="brand" />}
+            {publicOnly || isLoading ? null : isAuthenticated && user ? (
               <Link
                 to="/profile"
                 className="flex size-10 items-center justify-center rounded-squircle text-white transition-colors hover:bg-white/15"
@@ -210,7 +211,7 @@ export function ShopHeader() {
         </div>
       </div>
 
-      <CartDrawer open={cartOpen} onOpenChange={setCartOpen} />
+      {!publicOnly && <CartDrawer open={cartOpen} onOpenChange={setCartOpen} />}
     </header>
   );
 }

@@ -62,6 +62,17 @@ async function main() {
       await addProduct(unverified,"Unverified seller QA","published","THB");
       assert.deepEqual((await db.query("SELECT title, price_satang, available FROM public.velnox_marketplace_public_catalog")).rows,
         [{title:"Visible QA",price_satang:"14900",available:true}]);
+      const addChild=(slug,parentSlug,active=true)=>db.query(
+        "INSERT INTO categories (name,slug,parent_id,level,is_active) SELECT $1,$1,id,level+1,$3 FROM categories WHERE slug=$2",
+        [slug,parentSlug,active]);
+      await addChild("visible-qa-child","men-fashion");
+      await addChild("inactive-qa","fashion",false);
+      await addChild("child-of-inactive-qa","inactive-qa");
+      const category=(await db.query("SELECT slug,parent_slug,root_slug FROM public.velnox_marketplace_public_categories WHERE slug IN ('visible-qa-child','inactive-qa','child-of-inactive-qa')")).rows;
+      assert.deepEqual(category,[{slug:"visible-qa-child",parent_slug:"men-fashion",root_slug:"fashion"}]);
+      const matched=(await db.query("SELECT slug FROM public.velnox_marketplace_public_categories WHERE slug=$1 OR parent_slug=$1 OR root_slug=$1",["fashion"])).rows.map(row=>row.slug);
+      assert(matched.includes("men-fashion")&&matched.includes("visible-qa-child"));
+      assert(!matched.includes("inactive-qa")&&!matched.includes("child-of-inactive-qa"));
       results.push(await snapshot(db));
     }finally{await db.end();}
   }

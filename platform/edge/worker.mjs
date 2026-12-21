@@ -13,13 +13,13 @@ function readinessTarget(value){
   }catch{return null;}
 }
 
-export function makeWorker(call=globalThis.fetch,readCatalog=readFromNeon){
-  const catalog=createCatalogHandler(readCatalog);
+export function makeWorker(call=globalThis.fetch,readCatalog=readFromNeon,readCategories){
+  const catalog=createCatalogHandler(readCatalog,readCategories);
   return {
     async fetch(request,env={}){
       const url=new URL(request.url);
       const path=url.pathname;
-      if(path==="/api/v1/catalog/products")return catalog(request,env,url);
+      if(path==="/api/v1/catalog/products"||path==="/api/v1/catalog/categories")return catalog(request,env,url);
       if(path!=="/health/live"&&path!=="/health/ready")return json({error:"not_found"},404);
       if(request.method!=="GET")return json({error:"method_not_allowed"},405,{Allow:"GET"});
       if(path==="/health/live")return json({ok:true,service:"velnox-api",layer:"edge"});

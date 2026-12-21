@@ -1,3 +1,4 @@
+import { publicOnly } from "@velnox/shared/lib/public-catalog";
 import { useLanguage } from "@/lib/i18n";
 import { formatBaht, type StoreProduct } from "@velnox/shared/lib/commerce";
 
@@ -5,6 +6,7 @@ import { Heart, ImageOff, Loader2, Star, Share2, Bookmark, MessageCircle } from 
 import { Link } from "react-router";
 
 interface ProductCardProps {
+  catalogOnly?: boolean;
   product: StoreProduct;
   /** @deprecated — navigation is now via Link. Kept for backward compat. */
   onOpen?: (product: StoreProduct) => void;
@@ -29,7 +31,7 @@ function fmtSold(n: number): string {
  * VelShop product card — image → name → price → rating+sold.
  * Tap card navigates to Product Detail (no selection sheet, no ATC on card).
  */
-export function ProductCard({ product, onOpen: _onOpen, onAdd: _onAdd, badgeLabel, wishlisted, onWishlist, wishToggling, compact = false }: ProductCardProps) {
+export function ProductCard({ product, onOpen: _onOpen, onAdd: _onAdd, badgeLabel, wishlisted, onWishlist, wishToggling, compact = false, catalogOnly = publicOnly }: ProductCardProps) {
   const { t } = useLanguage();
   const available = product.inventory?.available ?? product.inventory?.quantity ?? 0;
   const outOfStock = available <= 0;
@@ -52,10 +54,16 @@ export function ProductCard({ product, onOpen: _onOpen, onAdd: _onAdd, badgeLabe
   const priceWhole = Math.floor(displayPrice).toLocaleString();
   const priceDecimal = (displayPrice % 1).toFixed(2).slice(1);
 
+  function CardLink({ to, ...props }: React.ComponentProps<typeof Link>) {
+    if (catalogOnly) {
+      return <span className={props.className}>{props.children}</span>;
+    }
+    return <Link to={to} {...props} />;
+  }
   return (
     <div className={`flex flex-col overflow-hidden border border-slate-200 bg-white transition-colors hover:border-slate-300 ${compact ? "rounded-lg" : "rounded-xl"}`}>
       {/* ── Image (navigates to Product Detail) ── */}
-      <Link
+      <CardLink
         to={detailUrl}
         className={`relative block aspect-square w-full overflow-hidden bg-slate-50 ${compact ? "" : ""}`}
         aria-label={t("product.ariaViewDetail", { name: product.name })}
@@ -90,7 +98,7 @@ export function ProductCard({ product, onOpen: _onOpen, onAdd: _onAdd, badgeLabe
               -{Math.round(displayDiscountPercent)}%
             </span>
           )}
-        {onWishlist && (
+        {!catalogOnly && onWishlist && (
           <button
             type="button"
             onClick={(e) => { e.preventDefault(); e.stopPropagation(); onWishlist(product); }}
@@ -105,17 +113,17 @@ export function ProductCard({ product, onOpen: _onOpen, onAdd: _onAdd, badgeLabe
             )}
           </button>
         )}
-      </Link>
+      </CardLink>
 
       {/* ── Info ── */}
       <div className={`flex flex-1 flex-col ${compact ? "gap-0.5 p-1.5" : "p-3 sm:p-3.5"}`}>
         {/* Product name (navigates to Product Detail) */}
-        <Link
+        <CardLink
           to={detailUrl}
           className={`line-clamp-2 min-w-0 flex-1 font-medium leading-snug text-slate-900 hover:text-brand ${compact ? "text-[12px]" : "text-sm font-semibold leading-5"}`}
         >
           {product.name}
-        </Link>
+        </CardLink>
 
         {/* Price — current price + struck-through original when discounted. */}
         <div className="flex min-w-0 flex-wrap items-baseline gap-x-1.5 gap-y-1">
@@ -123,7 +131,7 @@ export function ProductCard({ product, onOpen: _onOpen, onAdd: _onAdd, badgeLabe
             <span className="text-xl font-bold tabular-nums tracking-tight text-red-600" style={{ overflowWrap: "anywhere" }}>{priceWhole}</span>
             <span className="text-2xs font-medium text-red-600">{priceDecimal}</span>
           </div>
-          <span className="text-xs font-normal text-slate-400">/{product.unit}</span>
+          <span className="text-xs font-normal text-slate-400">{product.unit ? `/${product.unit}` : ""}</span>
           {displayCompareAtPrice != null && displayCompareAtPrice > displayPrice && (
             <span className="text-2xs text-slate-400 line-through tabular-nums" style={{ overflowWrap: "anywhere" }}>
               {formatBaht(displayCompareAtPrice)}
@@ -176,7 +184,7 @@ export function ProductCard({ product, onOpen: _onOpen, onAdd: _onAdd, badgeLabe
         )}
 
         {/* Stock warning (non-compact only, when no reviews/sold) */}
-        {!compact && !hasReviews && sold === 0 && (
+        {!catalogOnly && !compact && !hasReviews && sold === 0 && (
           <p className={`mt-0.5 text-2xs ${outOfStock ? "font-medium text-red-500" : available <= 5 ? "font-medium text-amber-600" : "text-slate-400"}`}>
             {outOfStock ? t("product.outOfStock") : available <= 5 ? t("product.lowStock", { count: available, unit: product.unit }) : t("product.inStockShort")}
           </p>

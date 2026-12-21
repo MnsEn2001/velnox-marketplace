@@ -1,3 +1,4 @@
+import { publicOnly } from "@velnox/shared/lib/public-catalog";
 import { ProductCard } from "@/components/shop/ProductCard";
 import { ShopHeader } from "@/components/shop/ShopHeader";
 import { ShopFooter } from "@/components/shop/ShopFooter";
@@ -314,7 +315,7 @@ export default function ShopProducts() {
     (minRating !== "" ? 1 : 0) +
     (onSale ? 1 : 0);
 
-  const totalPages = Math.max(1, Math.ceil((data?.total ?? 0) / PAGE_SIZE));
+  const totalPages = publicOnly ? 1 : Math.max(1, Math.ceil((data?.total ?? 0) / PAGE_SIZE));
   const pageNumbers = useMemo(() => {
     const pages: number[] = [];
     for (let i = Math.max(1, page - 2); i <= Math.min(totalPages, page + 2); i++) pages.push(i);
@@ -344,16 +345,17 @@ export default function ShopProducts() {
     () =>
       [
         { id: "all" as const, label: t("common.all") },
-        ...Object.entries(PRODUCT_CATEGORY_META).map(([id, meta]) => ({
+        ...(publicOnly ? [...catNameMap].map(([id,label])=>({id:id as StoreProductCategory,label}))
+          : Object.entries(PRODUCT_CATEGORY_META).map(([id, meta]) => ({
           id: id as StoreProductCategory,
           label: catNameMap.get(id) ?? meta.label,
-        })),
+        }))),
       ],
-    [t],
+    [t, catNameMap],
   );
 
   const sortOptions = useMemo(
-    () => SORT_OPTIONS.map((o) => ({ value: o.value, label: t(o.label) })),
+    () => SORT_OPTIONS.filter(option => !publicOnly || ["newest","price_asc","price_desc"].includes(option.value)).map((o) => ({ value: o.value, label: t(o.label) })),
     [t],
   );
 
@@ -452,6 +454,7 @@ export default function ShopProducts() {
         </div>
       </div>
 
+      {!publicOnly && <>
       {/* Shop */}
       <div>
         <p className="flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wide text-slate-400">
@@ -473,6 +476,7 @@ export default function ShopProducts() {
         </Select>
       </div>
 
+      </>}
       {/* Price */}
       <div>
         <p className="text-xs font-semibold uppercase tracking-wide text-slate-400">{t("products.priceRange")}</p>
@@ -531,6 +535,7 @@ export default function ShopProducts() {
         </div>
       </div>
 
+      {!publicOnly && <>
       {/* Rating */}
       <div>
         <p className="flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wide text-slate-400">
@@ -583,6 +588,7 @@ export default function ShopProducts() {
         </label>
       </div>
 
+      </>}
       {hasFilters && (
         <Button
           variant="outline"
@@ -800,7 +806,7 @@ export default function ShopProducts() {
         </div>
       </main>
 
-      <ShopFooter />
+      {!publicOnly && <ShopFooter />}
     </div>
   );
 }

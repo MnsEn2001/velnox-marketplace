@@ -1,3 +1,4 @@
+import { publicOnly } from "@velnox/shared/lib/public-catalog";
 import { CenterFlashHost } from "@velnox/shared/lib/flash-toast";
 import { RequireAuth } from "@velnox/shared/components/RequireAuth";
 import { CartProvider } from "@/lib/cart";
@@ -11,7 +12,7 @@ import {
 import { siteBasename } from "@velnox/shared/lib/sites";
 import { initMonitoring } from "@velnox/shared/lib/monitoring";
 
-initMonitoring();
+if (!publicOnly) initMonitoring();
 import { MobileTabBar, type MobileTabItem } from "@velnox/shared/components/MobileTabBar";
 import { RealtimeProvider } from "@velnox/shared/components/RealtimeProvider";
 import { CUSTOMER_MEMORY_ENABLED } from "@velnox/shared/lib/features";
@@ -39,7 +40,7 @@ function ShopTabBar() {
     { to: "/cart", label: t("nav.cart"), icon: ShoppingCart },
     { to: "/profile", label: t("nav.profile"), icon: User },
   ];
-  return <MobileTabBar items={items} />;
+  return <MobileTabBar items={publicOnly ? items.slice(0, 2) : items} />;
 }
 
 /**
@@ -86,11 +87,11 @@ createRoot(document.getElementById("root")!).render(
       {/* PARKED (2026-10-14): Customer Memory is off, so the guest → account
           identity merge is not mounted. The component stays in the bundle-ready
           source and the flag restores it. */}
-      {CUSTOMER_MEMORY_ENABLED && <IdentityMerge />}
-      <BrowserRouter basename={siteBasename("velshop")}>
+      {!publicOnly && CUSTOMER_MEMORY_ENABLED && <IdentityMerge />}
+      <BrowserRouter basename={publicOnly ? "/" : siteBasename("velshop")}>
       <ScrollToTop />
-      <RouteSyncer />
-      <RealtimeProvider />
+      {!publicOnly && <RouteSyncer />}
+      {!publicOnly && <RealtimeProvider />}
       <CartProvider>
       <CookieConsentProvider>
       <div className="site-app">
@@ -99,7 +100,7 @@ createRoot(document.getElementById("root")!).render(
           <Route path="/" element={<ShopHome />} />
           <Route path="/products" element={<ShopProducts />} />
           <Route path="/categories" element={<ShopCategories />} />
-          <Route path="/products/:productId" element={<ShopProductDetail />} />
+          {!publicOnly && <><Route path="/products/:productId" element={<ShopProductDetail />} />
           <Route path="/shops/:shopId" element={<ShopDetail />} />
           <Route path="/cart" element={<ShopCart />} />
           <Route
@@ -195,7 +196,8 @@ createRoot(document.getElementById("root")!).render(
           <Route path="/help" element={<ShopHelp />} />
           <Route path="/auth" element={<AuthPage />} />
           <Route path="/cookies" element={<CookiePolicy />} />
-          <Route path="*" element={<NotFound />} />
+          </>}
+          <Route path="*" element={publicOnly ? <ShopProducts /> : <NotFound />} />
         </Routes>
       </SiteSuspense>
       </div>

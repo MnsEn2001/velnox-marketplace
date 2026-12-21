@@ -34,3 +34,17 @@ test("only allows public read route; unavailable is not empty", async()=>{
   assert.equal(fail.status,503);
   assert.deepEqual(await fail.json(),{success:false,error:{code:"CATALOG_UNAVAILABLE"}});
 });
+
+test("reads only active public taxonomy through the standalone GET endpoint",async()=>{
+  const target="https://edge.example/api/v1/catalog/categories";
+  const rows=[{slug:"fashion",name:"แฟชั่น",parentSlug:null,productCount:0,internal:"hidden"},{slug:"men-fashion",name:"แฟชั่นผู้ชาย",parentSlug:"fashion",productCount:2}];
+  const calls=[];
+  const worker=makeWorker(undefined,read,async(...args)=>{calls.push(args);return rows;});
+  const r=await worker.fetch(new Request(target,{headers:{Origin:origin}}),env);
+  assert.equal(r.status,200);
+  assert.deepEqual(await r.json(),{success:true,data:rows.map(({slug,name,parentSlug,productCount})=>({slug,name,parentSlug,productCount}))});
+  assert.deepEqual(calls,[["fixture-only",false]]);
+  assert.equal((await worker.fetch(new Request(target,{method:"POST",headers:{Origin:origin}}),env)).status,405);
+  assert.equal((await worker.fetch(new Request(target,{headers:{Origin:"https://other.pages.dev"}}),env)).status,403);
+  assert.equal((await worker.fetch(new Request(target),{})).status,503);
+});

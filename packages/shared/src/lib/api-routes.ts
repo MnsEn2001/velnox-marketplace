@@ -1,3 +1,4 @@
+import { publicOnly, loadPublicProducts, loadPublicCategoryTree } from "./public-catalog";
 /**
  * Velnox API Route Mapping
  *
@@ -554,7 +555,15 @@ const ACTION_MAP: Record<string, (args?: any) => Promise<any>> = {
  * If a function is passed directly (e.g. useAction(api.commerce.createProductAction)),
  * it is returned as-is.
  */
+const publicUnavailable = async () => { throw new Error("Action unavailable in public catalog"); };
+const publicNoShops = async () => [];
 export function useAction(routeKeyOrFn: string | ((...args: any[]) => any)): (...args: any[]) => Promise<any> {
+  if (publicOnly) {
+    if (routeKeyOrFn === ACTION_MAP["api.commerce.catalogProductsAction"]) return loadPublicProducts;
+    if (routeKeyOrFn === ACTION_MAP["api.customer.categoryTreeAction"] || routeKeyOrFn === ACTION_MAP["api.customer.categoryStatsAction"]) return loadPublicCategoryTree;
+    if (routeKeyOrFn === ACTION_MAP["api.customer.publicShops"]) return publicNoShops;
+    return publicUnavailable;
+  }
   if (typeof routeKeyOrFn === "function") return routeKeyOrFn;
   const handler = ACTION_MAP[routeKeyOrFn];
   if (handler) return handler;

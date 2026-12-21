@@ -1,3 +1,5 @@
+import { publicOnly } from "@velnox/shared/lib/public-catalog";
+import { loadPublicProducts } from "@velnox/shared/lib/public-catalog";
 import { ProductCard } from "@/components/shop/ProductCard";
 import { AnnouncementCarousel, type Announcement } from "@/components/shop/AnnouncementCarousel";
 import { HomePromoStrip, type PromoStripBanner } from "@/components/shop/HomePromoStrip";
@@ -135,7 +137,7 @@ export default function ShopHome() {
   const { add } = useCart();
 
   const productsData = useCommerceData(
-    useCallback(() => apiGet<any[]>("/api/products/catalog?status=published&limit=100"), []),
+    useCallback(() => publicOnly ? loadPublicProducts().then(x=>x.items) : apiGet<any[]>("/api/products/catalog?status=published&limit=100"), []),
   );
 
   const toggleWishlist = useAction(api.customer.toggleWishlistAction);
@@ -203,6 +205,7 @@ export default function ShopHome() {
   // honest platform facts it already has — never a fabricated campaign.
   const announcementsData = useCommerceData(
     useCallback(async () => {
+      if (publicOnly) return [];
       try {
         return await apiGet<any[]>("/api/announcements");
       } catch {
@@ -324,7 +327,7 @@ export default function ShopHome() {
       </section>
 
       {/* Top Seller CTA Banner — rounded emerald card, session-dismissible */}
-      <TopBanner />
+      <TopBanner catalogOnly={publicOnly} />
 
       {/* Category Strip — horizontal scrollable pills, max 6 categories */}
       {!productsData.loading && popularCategories.length > 0 && (
@@ -359,7 +362,7 @@ export default function ShopHome() {
       {stripBanners.length > 0 && <HomePromoStrip banners={stripBanners} />}
 
       {/* Single Featured Rail — Popular products (best sellers) */}
-      {!productsData.loading && popularProducts.length > 0 && (
+      {!publicOnly && !productsData.loading && popularProducts.length > 0 && (
         <HorizontalRail
           icon={TrendingUp}
           title={t("home.trendingTitle")}
@@ -380,7 +383,7 @@ export default function ShopHome() {
         <ProductGrid
           embedded
           initialProducts={products.slice(0, 8)}
-          initialMeta={{ total: products.length, hasMore: products.length > 8 }}
+          initialMeta={{ total: products.length, hasMore: !publicOnly && products.length > 8 }}
           title={t("home.allProductsTitle") ?? "All products"}
           description={t("home.allProductsDesc") ?? "Browse all available products"}
           icon={ShoppingBag}

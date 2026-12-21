@@ -1,3 +1,4 @@
+import { publicOnly } from "./public-catalog";
 /**
  * Velnox API Client
  *
@@ -351,6 +352,7 @@ export function useAuth() {
 
   useEffect(() => {
     // If auth hasn't been initialized yet, or token exists but not authenticated, fetch now
+    if (publicOnly) return;
     const hasToken = getStoredAccessToken() !== null;
     if (authState.isLoading || (!authState.isAuthenticated && hasToken)) {
       initAuth().then(() => setState({ ...authState }));
@@ -359,9 +361,9 @@ export function useAuth() {
   }, []);
 
   return {
-    isLoading: state.isLoading,
-    isAuthenticated: state.isAuthenticated,
-    user: state.user,
+    isLoading: publicOnly ? false : state.isLoading,
+    isAuthenticated: !publicOnly && state.isAuthenticated,
+    user: publicOnly ? null : state.user,
     signIn: async () => { throw new Error("Use redirect-based sign-in"); },
     signOut,
   };

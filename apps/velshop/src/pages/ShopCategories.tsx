@@ -1,3 +1,4 @@
+import { publicOnly } from "@velnox/shared/lib/public-catalog";
 import { ShopHeader } from "@/components/shop/ShopHeader";
 import { ShopFooter } from "@/components/shop/ShopFooter";
 import { Button } from "@velnox/shared/components/ui/button";
@@ -155,7 +156,7 @@ export default function ShopCategories() {
         )}
       </main>
 
-      <ShopFooter />
+      {!publicOnly && <ShopFooter />}
     </div>
   );
 }

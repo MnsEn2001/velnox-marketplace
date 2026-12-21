@@ -1,4 +1,11 @@
-const PATH="/api/v1/catalog/products";
+const PRODUCT_PATH="/api/v1/catalog/products";
+const CATEGORY_PATH="/api/v1/catalog/categories";
+const MAX_CATEGORIES=256;
+const CATEGORY_SQL='SELECT c.slug,c.name,c.parent_slug AS "parentSlug",COALESCE(pc.n,0) AS "productCount" '+
+  'FROM public.velnox_marketplace_public_categories c LEFT JOIN ('+
+  'SELECT category_slug,count(*)::integer AS n FROM public.velnox_marketplace_public_catalog GROUP BY category_slug'+
+  ') pc ON pc.category_slug=c.slug ORDER BY c.level,c.sort_order,c.slug LIMIT '+MAX_CATEGORIES;
+const SLUG=/^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 const WEB_ORIGIN="https://velshop.pages.dev";
 const MAX_PAGE=36;
 const response=(body,status=200,headers={})=>new Response(JSON.stringify(body),{
@@ -19,9 +26,10 @@ function parse(url){
   return {q,category,limit:Number(rawLimit)};
 }
 
-export function createCatalogHandler(read) {
+export function createCatalogHandler(read,readCategories=readPublicCategories) {
   return async function handle(request,env,url){
-    if(url.pathname!==PATH)return null;
+    const categoryList=url.pathname===CATEGORY_PATH;
+    if(!categoryList&&url.pathname!==PRODUCT_PATH)return null;
     const origin=request.headers.get("origin");
     if(origin&&origin!==WEB_ORIGIN)return error(403,"ORIGIN_NOT_ALLOWED");
     const cors=origin?{"Access-Control-Allow-Origin":WEB_ORIGIN}:{};
@@ -29,11 +37,22 @@ export function createCatalogHandler(read) {
       return new Response(null,{status:204,headers:{...cors,"Access-Control-Allow-Methods":"GET","Vary":"Origin","Cache-Control":"no-store"}});
     }
     if(request.method!=="GET")return error(405,"METHOD_NOT_ALLOWED",{...cors,Allow:"GET"});
-    const params=parse(url);
+    const params=categoryList?{}:parse(url);
     if(!params)return error(400,"INVALID_QUERY",cors);
     const hyperdrive=env.CATALOG_DB?.connectionString;
     if(!hyperdrive&&!env.CATALOG_DATABASE_URL)return error(503,"CATALOG_NOT_CONFIGURED",cors);
     try{
+      if(categoryList){
+        const rows=await readCategories(hyperdrive||env.CATALOG_DATABASE_URL,Boolean(hyperdrive));
+        if(!Array.isArray(rows)||rows.length>MAX_CATEGORIES)throw Error("Invalid taxonomy response");
+        const data=rows.map(({slug,name,parentSlug,productCount})=>{
+          if(typeof slug!=="string"||slug.length>64||!SLUG.test(slug)||
+            typeof name!=="string"||!name.trim()||name.length>120||!Number.isSafeInteger(productCount)||productCount<0||
+            (parentSlug!==null&&(typeof parentSlug!=="string"||parentSlug.length>64||!SLUG.test(parentSlug))))throw Error("Invalid category");
+          return {slug,name,parentSlug,productCount};
+        });
+        return response({success:true,data},200,cors);
+      }
       const rows=hyperdrive ? await readFromHyperdrive(hyperdrive,params)
         : await read(env.CATALOG_DATABASE_URL,params);
       if(!Array.isArray(rows)||rows.length>params.limit)throw Error("Invalid database response");
@@ -58,29 +77,42 @@ export function createCatalogHandler(read) {
   };
 }
 
-export async function readFromNeon(connection,{q,category,limit}){
+async function neonSql(connection){
   const {neon,neonConfig}=await import("@neondatabase/serverless");
   neonConfig.fetchFunction=(url,options)=>globalThis.fetch(url,options);
-  const sql=neon(connection,{fetchOptions:{signal:AbortSignal.timeout(8000),redirect:"error"}});
-  return sql.query(
+  return neon(connection,{fetchOptions:{signal:AbortSignal.timeout(8000),redirect:"error"}});
+}
+
+async function withPostgres(connection,query){
+  const {default:postgres}=await import("postgres");
+  const sql=postgres(connection,{max:1,connect_timeout:6,fetch_types:false});
+  try{return await query(sql);}finally{await sql.end({timeout:0});}
+}
+
+export async function readPublicCategories(connection,hyperdrive){
+  return hyperdrive
+    ? withPostgres(connection,sql=>sql.unsafe(CATEGORY_SQL))
+    : (await neonSql(connection)).query(CATEGORY_SQL,[]);
+}
+
+export async function readFromNeon(connection,{q,category,limit}){
+  return (await neonSql(connection)).query(
     "SELECT id, title, category, category_slug AS \"categorySlug\", price_satang AS \"priceSatang\", store_name AS \"storeName\", available " +
     "FROM public.velnox_marketplace_public_catalog " +
     "WHERE ($1::text = '' OR strpos(lower(title),lower($1)) > 0) " +
-    "AND ($2::text = '' OR category_slug = $2) ORDER BY published_order DESC,id LIMIT $3",
+    "AND ($2::text = '' OR category_slug IN (SELECT slug FROM public.velnox_marketplace_public_categories " +
+    "WHERE slug=$2 OR parent_slug=$2 OR root_slug=$2)) ORDER BY published_order DESC,id LIMIT $3",
     [q,category,limit],
   );
 }
 
 export async function readFromHyperdrive(connection,{q,category,limit}){
-  const {default:postgres}=await import("postgres");
-  const sql=postgres(connection,{max:1,connect_timeout:6,fetch_types:false});
-  try{
-    return await sql`
-      SELECT id, title, category, category_slug AS "categorySlug", price_satang AS "priceSatang", store_name AS "storeName", available
-      FROM public.velnox_marketplace_public_catalog
-      WHERE (${q}::text = '' OR strpos(lower(title),lower(${q})) > 0)
-        AND (${category}::text = '' OR category_slug = ${category})
-      ORDER BY published_order DESC,id LIMIT ${limit}
-    `;
-  } finally { await sql.end({timeout:0}); }
+  return withPostgres(connection,sql=>sql`
+    SELECT id, title, category, category_slug AS "categorySlug", price_satang AS "priceSatang", store_name AS "storeName", available
+    FROM public.velnox_marketplace_public_catalog
+    WHERE (${q}::text = '' OR strpos(lower(title),lower(${q})) > 0)
+      AND (${category}::text = '' OR category_slug IN (SELECT slug FROM public.velnox_marketplace_public_categories
+        WHERE slug=${category} OR parent_slug=${category} OR root_slug=${category}))
+    ORDER BY published_order DESC,id LIMIT ${limit}
+  `);
 }

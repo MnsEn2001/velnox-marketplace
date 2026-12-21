@@ -8,7 +8,7 @@ import { SITE_URLS } from "@velnox/shared/lib/sites";
  * Solid emerald background, no gradients, no shadows, no decorative elements.
  * Homepage-only (rendered by ShopHome below the hero carousel), session-dismissible.
  */
-export function TopBanner({ onDismiss }: { onDismiss?: () => void }) {
+export function TopBanner({ onDismiss, catalogOnly = false }: { onDismiss?: () => void; catalogOnly?: boolean }) {
   const { t } = useLanguage();
 
   return (
@@ -36,14 +36,14 @@ export function TopBanner({ onDismiss }: { onDismiss?: () => void }) {
           </div>
 
           <div className="flex shrink-0 items-center gap-2">
-            <a
+            {!catalogOnly && <a
               href={SITE_URLS.velseller}
               className="inline-flex items-center gap-1.5 whitespace-nowrap rounded-full bg-white px-3.5 py-2 text-xs font-bold text-emerald-700 transition-colors hover:bg-emerald-50"
             >
               <BadgeCheck className="size-4" />
               {t("thaimartUi.topBanner.cta")}
               <ArrowRight className="size-3.5" />
-            </a>
+            </a>}
 
             {onDismiss && (
               <button
