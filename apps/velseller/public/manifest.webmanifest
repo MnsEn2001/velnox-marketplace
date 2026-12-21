@@ -1,0 +1,17 @@
+{
+  "name": "Cloudflare Bot Protection",
+  "short_name": "Cloudflare",
+  "description": "Protected by Cloudflare bot protection",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#ffffff",
+  "theme_color": "#000000",
+  "icons": [
+    {
+      "src": "/logo.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any"
+    }
+  ]
+}

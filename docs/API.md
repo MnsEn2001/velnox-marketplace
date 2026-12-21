@@ -1,0 +1,146 @@
+# Velnox API
+
+## Base URL
+
+```
+Production: https://your-backend.onrender.com/api
+Development: http://localhost:3001/api
+```
+
+## Response Format
+
+### Success
+```json
+{
+  "success": true,
+  "data": { ... }
+}
+```
+
+### Error
+```json
+{
+  "success": false,
+  "error": {
+    "code": "ERROR_CODE",
+    "message": "Human readable message"
+  }
+}
+```
+
+## Endpoints
+
+### Authentication
+
+| Method | Path | Auth | Description |
+|--------|------|------|-------------|
+| GET | `/api/auth/google` | No | Redirect to Google OAuth (browser) |
+| GET | `/api/auth/google/callback` | No | OAuth callback handler (browser) |
+| GET | `/api/auth/me` | Yes | Get current user |
+| POST | `/api/auth/logout` | No | Clear session cookie |
+| GET | `/api/auth/mobile/config` | No | Which native provider configurations are present |
+| POST | `/api/auth/mobile/register` | No | Native email/password registration |
+| POST | `/api/auth/mobile/login` | No | Native email/password login |
+| POST | `/api/auth/mobile/google` | No | Native Google ID-token sign-in |
+| POST | `/api/auth/mobile/line` | No | Native LINE ID-token sign-in |
+
+### Native authentication contract
+
+All native routes use the same `velnox_session` cookie and the same
+`{ success, data | error }` envelope as the web API. Callers must send the
+cookie on every authenticated request (`Cookie: velnox_session=<jwt>`).
+
+| Path | Request body | Success | Notes |
+|------|--------------|---------|-------|
+| `/api/auth/mobile/register` | `{ "name": string, "email": string, "password": string }` | `201 { data: { user } }` | Password must be 8–128 chars with a letter and a digit; hashed with scrypt. |
+| `/api/auth/mobile/login` | `{ "email": string, "password": string }` | `200 { data: { user } }` | Generic `INVALID_CREDENTIALS` for unknown email, wrong password and password-less accounts. |
+| `/api/auth/mobile/google` | `{ "idToken": string }` | `200 { data: { user } }` | ID token verified against Google tokeninfo: signature, issuer, audience (`MOBILE_GOOGLE_CLIENT_ID`), expiry, `azp` and `email_verified` are all checked server-side; the client never supplies an email or user id. An existing account with the same email is **not** linked automatically — the route answers `409 LINK_REQUIRED` and the user must sign in with their password and then call `/api/auth/mobile/link`. |
+| `/api/auth/mobile/link` | `{ "idToken": string }` | `200 { data: { linked: true } }` | `requireAuth`. Links a verified Google identity to the signed-in account. The session is the proof of ownership; the Google email must match the account email (`409 EMAIL_MISMATCH`), an identity already bound elsewhere is refused (`409 IDENTITY_CONFLICT`), and a repeat call is idempotent. |
+| `/api/auth/mobile/line` | `{ "idToken": string, "nonce"?: string }` | `200 { data: { user } }` | ID token verified against `POST https://api.line.me/oauth2/v2.1/verify` with `LINE_CHANNEL_ID`; issuer, audience, expiry and nonce checked. An existing password account with the same email returns `ACCOUNT_CONFLICT`; no automatic linking. |
+
+Error codes: `VALIDATION_ERROR`, `INVALID_CREDENTIALS`, `ACCOUNT_DISABLED`,
+`EMAIL_EXISTS`, `EMAIL_NOT_VERIFIED`, `INVALID_GOOGLE_TOKEN`,
+`INVALID_LINE_TOKEN`, `LINE_EMAIL_SCOPE_REQUIRED`, `ACCOUNT_CONFLICT`,
+`GOOGLE_NOT_CONFIGURED`, `LINE_NOT_CONFIGURED`, `GOOGLE_UNAVAILABLE`,
+`LINE_UNAVAILABLE`, `DB_ERROR`, `RATE_LIMITED`.
+
+These routes replace the browser Turnstile challenge with per-IP rate limits
+(register 5/min, login 8/min, social 10/min) in addition to the global security
+limiter. Session restoration (`GET /api/auth/me`) and logout
+(`POST /api/auth/logout`) are unchanged.
+
+### Products
+
+| Method | Path | Auth | Description |
+|--------|------|------|-------------|
+| GET | `/api/products` | No | List products (paginated, filterable) |
+| GET | `/api/products/:id` | No | Get product by ID |
+| GET | `/api/products/slug/:slug` | No | Get product by slug |
+
+**Query Parameters for List:**
+- `page` — Page number (default: 1)
+- `pageSize` — Items per page (default: 12, max: 50)
+- `search` — Text search in name/description
+- `category` — Filter by category slug
+- `featured` — Filter featured products (`true`)
+
+### Categories
+
+| Method | Path | Auth | Description |
+|--------|------|------|-------------|
+| GET | `/api/categories` | No | List all categories |
+
+### Cart
+
+| Method | Path | Auth | Description |
+|--------|------|------|-------------|
+| GET | `/api/cart` | Yes | Get current user's cart |
+| POST | `/api/cart/items` | Yes | Add item to cart |
+| PATCH | `/api/cart/items/:itemId` | Yes | Update item quantity |
+| DELETE | `/api/cart/items/:itemId` | Yes | Remove item from cart |
+
+### Shops
+
+| Method | Path | Auth | Description |
+|--------|------|------|-------------|
+| GET | `/api/shops` | No | List shops |
+| GET | `/api/shops/:slug` | No | Get shop by slug |
+
+### Orders
+
+| Method | Path | Auth | Description |
+|--------|------|------|-------------|
+| GET | `/api/orders` | Yes | List user's orders |
+| POST | `/api/orders` | Yes | Create order |
+| GET | `/api/orders/:id` | Yes | Get order by ID |
+
+### Addresses
+
+| Method | Path | Auth | Description |
+|--------|------|------|-------------|
+| GET | `/api/addresses` | Yes | List user's addresses |
+| POST | `/api/addresses` | Yes | Create address |
+| PUT | `/api/addresses/:id` | Yes | Update address |
+| DELETE | `/api/addresses/:id` | Yes | Delete address |
+
+### Health
+
+| Method | Path | Auth | Description |
+|--------|------|------|-------------|
+| GET | `/health` | No | Health check with DB status |
+
+## Rate Limiting
+
+Planned: 100 requests per minute per IP for unauthenticated, 300 for authenticated.
+
+## Error Codes
+
+| Code | Description |
+|------|-------------|
+| `UNAUTHORIZED` | Not authenticated |
+| `INVALID_TOKEN` | Invalid or expired JWT |
+| `FORBIDDEN` | Insufficient permissions |
+| `NOT_FOUND` | Resource not found |
+| `VALIDATION_ERROR` | Invalid request body |
+| `CONFLICT` | Resource already exists |
+| `INTERNAL_ERROR` | Server error |

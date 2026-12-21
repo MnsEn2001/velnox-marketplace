@@ -1,0 +1,350 @@
+/* DO NOT CHANGE */
+@import url("https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=Noto+Sans+Thai:wght@400;500;600;700;800&family=Noto+Sans+Myanmar:wght@400;500;600;700;800&display=swap");
+@import "tailwindcss";
+@import "tw-animate-css";
+@custom-variant dark (&:is(.dark *));
+
+/* Tailwind v4 auto-detection scans each Vite app root (apps/*) but NOT the
+   shared package, so classes used only in packages/shared components (shadcn
+   ui, MobileTabBar, ...) were missing from every app's compiled CSS. Declare
+   the shared source explicitly — this file lives in packages/shared/src. */
+@source "./";
+
+/* DO NOT CHANGE */
+@theme inline {
+  --radius-sm: calc(var(--radius) - 4px);
+  --radius-md: calc(var(--radius) - 2px);
+  --radius-lg: var(--radius);
+  --radius-xl: calc(var(--radius) + 4px);
+
+  /* ─── SQUIRCLE — the Velnox signature shape ───────────────────────────
+   * "Neither a circle nor a square": a rounded SQUARE whose corner radius is
+   * roughly 30% of the element's short side. One step per size class, so a
+   * 22px badge and a 44px button look like the same family instead of the
+   * same number applied to different sizes.
+   *
+   *   rounded-squircle-xs   7px   badges, chips, kbd
+   *   rounded-squircle-sm  10px   small controls (h-8 … h-10), search pills
+   *   rounded-squircle     14px   default controls (h-11), icon buttons
+   *   rounded-squircle-lg  18px   large controls (h-12), cards, media frames
+   *
+   * `rounded-full` is NOT part of this scale and stays reserved for things
+   * that are actually circles: avatars, status dots, spinners, progress
+   * bars/rings, switch thumbs. Everything else is a squircle.
+   * ──────────────────────────────────────────────────────────────────── */
+  --radius-squircle-xs: 0.4375rem;
+  --radius-squircle-sm: 0.625rem;
+  --radius-squircle: 0.875rem;
+  --radius-squircle-lg: 1.125rem;
+  /* ONE elevation vocabulary. Ad-hoc shadow-[...] values are what made
+     cards, pills and sheets look unrelated; these three are the only
+     heights the UI should use. */
+  --shadow-soft: 0 1px 2px rgba(15, 23, 42, 0.04), 0 1px 3px rgba(15, 23, 42, 0.06);
+  --shadow-float: 0 4px 12px -2px rgba(15, 23, 42, 0.08), 0 2px 6px -2px rgba(15, 23, 42, 0.05);
+  --shadow-overlay: 0 12px 40px -8px rgba(15, 23, 42, 0.18), 0 4px 12px -4px rgba(15, 23, 42, 0.10);
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --color-card: var(--card);
+  --color-card-foreground: var(--card-foreground);
+  --color-popover: var(--popover);
+  --color-popover-foreground: var(--popover-foreground);
+  --color-primary: var(--primary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-secondary: var(--secondary);
+  --color-secondary-foreground: var(--secondary-foreground);
+  --color-muted: var(--muted);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-accent: var(--accent);
+  --color-accent-foreground: var(--accent-foreground);
+  --color-destructive: var(--destructive);
+  --color-border: var(--border);
+  --color-input: var(--input);
+  --color-ring: var(--ring);
+  --color-chart-1: var(--chart-1);
+  --color-chart-2: var(--chart-2);
+  --color-chart-3: var(--chart-3);
+  --color-chart-4: var(--chart-4);
+  --color-chart-5: var(--chart-5);
+  /* Brand accent as a real token.
+
+     The emerald brand colour was written as `text-[#10B981]` / `bg-[#10B981]`
+     etc. in 302 places, so changing it meant finding every literal. It now has
+     one name. Colour values are unchanged (#10B981). */
+  --color-brand: var(--brand);
+  /* The brand gradient. `from-[#0f766e] via-[#059669] to-[#34d399]` was written
+     out in five separate screens; a tweak to one would have left the other four
+     behind. Named here so the gradient is one thing. */
+  --color-brand-deep: var(--brand-deep);
+  --color-brand-light: var(--brand-light);
+  /* Stronger emerald for text/icons on light emerald surfaces — the value that
+     was written as `text-[#059669]` / `bg-[#059669]` in 32 places. */
+  --color-brand-strong: var(--brand-strong);
+  /* 11px is used 295 times as `text-[11px]` because the type scale has no step
+     between text-xs (12px) and nothing. Declared WITHOUT a paired line-height
+     so the utility sets font-size only — exactly what `text-[11px]` did. */
+  --text-2xs: 0.6875rem;
+  --color-sidebar: var(--sidebar);
+  --color-sidebar-foreground: var(--sidebar-foreground);
+  --color-sidebar-primary: var(--sidebar-primary);
+  --color-sidebar-primary-foreground: var(--sidebar-primary-foreground);
+  --color-sidebar-accent: var(--sidebar-accent);
+  --color-sidebar-accent-foreground: var(--sidebar-accent-foreground);
+  --color-sidebar-border: var(--sidebar-border);
+  --color-sidebar-ring: var(--sidebar-ring);
+
+  --font-sans: "Inter", "Noto Sans Thai", "Noto Sans Myanmar", system-ui, -apple-system, "Segoe UI", sans-serif;
+}
+
+/* CHANGE VALUES FOR THEME — Velnox Design Theme v1.0 (KeyDataset/VELNOX_DESIGN_THEME.md) */
+:root {
+  --radius: 0.75rem;
+  --background: #f8fafc;
+  --foreground: #0f172a;
+  --card: #ffffff;
+  --card-foreground: #0f172a;
+  --popover: #ffffff;
+  --popover-foreground: #0f172a;
+  --primary: #0f172a;
+  --primary-foreground: #ffffff;
+  --secondary: #f1f5f9;
+  --secondary-foreground: #1e293b;
+  --muted: #f1f5f9;
+  --muted-foreground: #64748b;
+  --accent: #ecfdf5;
+  --accent-foreground: #047857;
+  --destructive: #dc2626;
+  --border: #e2e8f0;
+  --input: #e2e8f0;
+  --ring: #10b981;
+  --brand: #10b981;
+  --brand-strong: #059669;
+  --brand-deep: #0f766e;
+  --brand-light: #34d399;
+  --chart-1: #10b981;
+  --chart-2: #0f172a;
+  --chart-3: #f59e0b;
+  --chart-4: #64748b;
+  --chart-5: #059669;
+  --sidebar: #ffffff;
+  --sidebar-foreground: #0f172a;
+  --sidebar-primary: #0f172a;
+  --sidebar-primary-foreground: #ffffff;
+  --sidebar-accent: #ecfdf5;
+  --sidebar-accent-foreground: #047857;
+  --sidebar-border: #e2e8f0;
+  --sidebar-ring: #10b981;
+}
+
+.dark {
+  --background: oklch(0.145 0 0);
+  --foreground: oklch(0.985 0 0);
+  --card: oklch(0.205 0 0);
+  --card-foreground: oklch(0.985 0 0);
+  --popover: oklch(0.205 0 0);
+  --popover-foreground: oklch(0.985 0 0);
+  --primary: oklch(0.922 0 0);
+  --primary-foreground: oklch(0.205 0 0);
+  --secondary: oklch(0.269 0 0);
+  --secondary-foreground: oklch(0.985 0 0);
+  --muted: oklch(0.269 0 0);
+  --muted-foreground: oklch(0.708 0 0);
+  --accent: oklch(0.269 0 0);
+  --accent-foreground: oklch(0.985 0 0);
+  --destructive: oklch(0.704 0.191 22.216);
+  --border: oklch(1 0 0 / 10%);
+  --input: oklch(1 0 0 / 15%);
+  --ring: oklch(0.556 0 0);
+  --chart-1: oklch(0.488 0.243 264.376);
+  --chart-2: oklch(0.696 0.17 162.48);
+  --chart-3: oklch(0.769 0.188 70.08);
+  --chart-4: oklch(0.627 0.265 303.9);
+  --chart-5: oklch(0.645 0.246 16.439);
+  --sidebar: oklch(0.205 0 0);
+  --sidebar-foreground: oklch(0.985 0 0);
+  --sidebar-primary: oklch(0.488 0.243 264.376);
+  --sidebar-primary-foreground: oklch(0.985 0 0);
+  --sidebar-accent: oklch(0.269 0 0);
+  --sidebar-accent-foreground: oklch(0.985 0 0);
+  --sidebar-border: oklch(1 0 0 / 10%);
+  --sidebar-ring: oklch(0.556 0 0);
+}
+
+@layer base {
+  * {
+    @apply border-border outline-ring/50;
+  }
+  html {
+    overflow-x: hidden;
+    scroll-behavior: smooth;
+    /* Keep the sticky header from covering an anchored section. */
+    scroll-padding-top: 4.5rem;
+    -webkit-text-size-adjust: 100%;
+  }
+  body {
+    @apply bg-background text-foreground;
+    -webkit-tap-highlight-color: transparent;
+    overflow-x: clip;
+    max-width: 100%;
+    text-rendering: optimizeLegibility;
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+  }
+  /* Headlines break at word boundaries, never mid-word, and avoid orphans. */
+  h1, h2, h3 {
+    text-wrap: balance;
+  }
+  p, li {
+    text-wrap: pretty;
+  }
+  /* Motion is decoration here: every transition in the product is a colour,
+     opacity or small translate. People who ask the OS for less motion get none
+     of it, and nothing in the UI depends on an animation having finished. */
+  @media (prefers-reduced-motion: reduce) {
+    html {
+      scroll-behavior: auto;
+    }
+    *,
+    *::before,
+    *::after {
+      animation-duration: 0.01ms !important;
+      animation-iteration-count: 1 !important;
+      transition-duration: 0.01ms !important;
+      scroll-behavior: auto !important;
+    }
+  }
+  #root {
+    width: 100%;
+    max-width: 100%;
+  }
+  button:not([disabled]),
+  [role="button"]:not([disabled]) {
+    cursor: pointer;
+  }
+}
+
+/* Mobile app shell — every site entry wraps its routes in .site-app.
+   The fixed bottom tab bar (MobileTabBar) needs room on mobile, and iOS
+   home-indicator safe area is respected via env(safe-area-inset-bottom). */
+@media (max-width: 767px) {
+  .site-app {
+    padding-bottom: calc(4.75rem + env(safe-area-inset-bottom, 0px));
+  }
+}
+
+/* VelSeller keeps its tab bar through tablet widths (768–1023 px) because its
+   header navigation only appears at lg. Without this the fixed bar would cover
+   page content in exactly that band. */
+@media (min-width: 768px) and (max-width: 1023px) {
+  .site-app--tabbar-lg {
+    padding-bottom: calc(4.75rem + env(safe-area-inset-bottom, 0px));
+  }
+}
+
+/* Thai & Burmese scripts need a touch more line-height and natural wrapping
+   than Latin text — applied app-wide so no layout breaks when switching. */
+:lang(th),
+:lang(my) {
+  line-height: 1.55;
+}
+
+/* ─── Touch policy ─────────────────────────────────────────────────────
+ * `manipulation` = pan + pinch allowed, double-tap zoom suppressed. The
+ * previous `pan-x pan-y` also blocked pinch-zoom (an accessibility loss) and on
+ * some Android WebView builds a touch drag failed to start a scroll at all —
+ * which is exactly the "the page will not scroll" report. Map zoom is
+ * unaffected: Leaflet sets its own `touch-action: none` on its container below.
+ * ────────────────────────────────────────────────────────────────────── */
+body {
+  touch-action: manipulation;
+}
+
+.leaflet-container {
+  touch-action: none !important;
+}
+
+/* Zoom controls must remain clickable above the center pin */
+.leaflet-control-zoom {
+  z-index: 700 !important;
+}
+
+/* ─── Global focus-visible styles — consistent keyboard navigation ────────
+ * NOTE (2026-11-09): the previous block wrote `outline: none` and then
+ * `ring: 2px; ring-color: …` — those are Tailwind UTILITY concepts, not CSS
+ * properties, so browsers dropped them. The result was the worst of both
+ * worlds: no native outline AND no replacement ring, i.e. keyboard focus was
+ * invisible everywhere (WCAG 2.4.7). This uses a real outline (which follows
+ * border-radius and needs no extra paint layer) so focus is always visible.
+ * ────────────────────────────────────────────────────────────────────── */
+@layer components {
+  :focus-visible,
+  button:focus-visible,
+  [role="button"]:focus-visible,
+  a:focus-visible,
+  input:focus-visible,
+  select:focus-visible,
+  textarea:focus-visible,
+  [role="tab"]:focus-visible,
+  [role="dialog"]:focus-visible,
+  [role="menuitem"]:focus-visible,
+  [role="option"]:focus-visible {
+    outline: 2px solid var(--ring);
+    outline-offset: 2px;
+  }
+
+  /* Cards and product grids — focus on the wrapper */
+  .focus-card:focus-visible,
+  .product-card:focus-visible,
+  .order-row:focus-visible {
+    outline: 2px solid var(--ring);
+    outline-offset: 2px;
+    border-radius: var(--radius-lg);
+  }
+
+/* Skip link for accessibility */
+  .skip-link {
+    @apply absolute -top-10 left-4 z-50 px-4 py-2 bg-slate-900 text-white rounded-lg transition-transform;
+  }
+  .skip-link:focus {
+    @apply top-4;
+  }
+}
+
+/* ─── center-flash — the add-to-cart confirmation ──────────────────────
+ * One message, centred on the screen, that fades in, holds and fades out.
+ * Sonner toasts are anchored to a corner by design, so a confirmation that
+ * must be read at the centre of the viewport needs its own surface.
+ * Reduced motion is handled in the component (no animation, same lifetime).
+ * ────────────────────────────────────────────────────────────────────── */
+@keyframes velnox-center-flash {
+  0% {
+    opacity: 0;
+    transform: translateX(-50%) translateY(-16px) scale(0.94);
+  }
+  12% {
+    opacity: 1;
+    transform: translateX(-50%) translateY(0) scale(1);
+  }
+  82% {
+    opacity: 1;
+    transform: translateX(-50%) translateY(0) scale(1);
+  }
+  100% {
+    opacity: 0;
+    transform: translateX(-50%) translateY(-16px) scale(0.98);
+  }
+}
+
+/* ─── scrollbar-hide — a REAL utility ─────────────────────────────────────
+ * CategoryStrip and HorizontalRail were already writing `scrollbar-hide`, but
+ * Tailwind v4 does not ship that utility and nothing here defined it, so the
+ * class was inert: horizontal rails kept a native scrollbar under the cards.
+ * Declared at the top level (an `@utility` may not live inside `@layer`).
+ * ────────────────────────────────────────────────────────────────────── */
+@utility scrollbar-hide {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
+
+.scrollbar-hide::-webkit-scrollbar {
+  display: none;
+}

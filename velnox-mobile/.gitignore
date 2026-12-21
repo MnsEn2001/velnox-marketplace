@@ -1,0 +1,22 @@
+# Android
+local.properties
+.gradle/
+.kotlin/
+build/
+app/build/
+captures/
+.externalNativeBuild
+.cxx
+
+# IDE
+.idea/
+*.iml
+.DS_Store
+
+# Signing material — keep phones out of git
+*.jks
+*.keystore
+keystore.properties
+
+# Logs
+*.log
