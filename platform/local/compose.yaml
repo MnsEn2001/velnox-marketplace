@@ -1,0 +1,31 @@
+name: velnox-marketplace-dev
+services:
+  nest-origin:
+    build: ../../services/nest-origin
+    ports: ["127.0.0.1:8080:8080"]
+    security_opt: ["no-new-privileges:true"]
+  queue-redis:
+    image: redis:7.4-alpine
+    command: ["redis-server","--appendonly","yes","--maxmemory-policy","noeviction"]
+    ports: ["127.0.0.1:6379:6379"]
+    volumes: ["queue-data:/data"]
+    healthcheck:
+      test: ["CMD","redis-cli","ping"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+  cache-redis:
+    image: redis:7.4-alpine
+    command: ["redis-server","--maxmemory","64mb","--maxmemory-policy","allkeys-lru"]
+    ports: ["127.0.0.1:6380:6379"]
+  search:
+    image: getmeili/meilisearch:v1.37
+    environment:
+      MEILI_ENV: development
+      MEILI_MASTER_KEY: "${VELNOX_DEV_MEILI_KEY:?Set a local-only test key of at least 16 bytes}"
+      MEILI_NO_ANALYTICS: "true"
+    ports: ["127.0.0.1:7700:7700"]
+    volumes: ["search-data:/meili_data"]
+volumes:
+  queue-data: {}
+  search-data: {}

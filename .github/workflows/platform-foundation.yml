@@ -1,0 +1,61 @@
+name: Platform foundation checks
+on:
+  push:
+    branches: [main, platform-foundation]
+    paths: ['platform/**', 'services/nest-origin/**', '.github/workflows/platform-foundation.yml']
+  pull_request:
+    branches: [main]
+    paths: ['platform/**', 'services/nest-origin/**', '.github/workflows/platform-foundation.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  edge-and-origin:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: '22.24.0'
+      - run: node --test platform/edge/worker.test.mjs
+      - working-directory: services/nest-origin
+        run: |
+          npm ci
+          npm test
+      - name: Build and smoke private origin image
+        run: |
+          docker build -t velnox-nest-ci services/nest-origin
+          docker run --rm -d --name velnox-nest-ci -p 127.0.0.1:8080:8080 velnox-nest-ci
+          trap 'docker stop velnox-nest-ci >/dev/null || true' EXIT
+          curl --fail --silent --retry 10 --retry-delay 1 --retry-connrefused http://127.0.0.1:8080/health/ready >/dev/null
+          VELNOX_DEV_MEILI_KEY=velnox-local-ci-fixture docker compose -f platform/local/compose.yaml config --quiet
+
+  next-export:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    strategy:
+      fail-fast: false
+      matrix:
+        portal: [shop, seller, center]
+    env:
+      VELNOX_PORTAL: ${{ matrix.portal }}
+      NEXT_TELEMETRY_DISABLED: 1
+    defaults:
+      run:
+        working-directory: platform/web-next
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: '22.24.0'
+      - run: npm ci
+      - run: npm run build
+      - run: npm run typecheck
+      - run: test -s out/index.html

@@ -1,0 +1,14 @@
+{
+  "name": "velnox-api",
+  "main": "worker.mjs",
+  "compatibility_date": "2026-12-21",
+  "workers_dev": true,
+  "preview_urls": false,
+  "observability": {
+    "enabled": true,
+    "head_sampling_rate": 0.1,
+    "logs": { "enabled": true },
+    "traces": { "enabled": true }
+  },
+  "r2_buckets": [{ "binding": "MEDIA", "bucket_name": "velnox-storage" }]
+}
