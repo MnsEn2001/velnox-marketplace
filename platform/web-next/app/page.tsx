@@ -1,3 +1,5 @@
+import ShopCatalog from "./shop-catalog";
+
 const portals={
   shop:{name:"VelShop",intro:"พื้นที่สำหรับผู้ซื้อ",groups:[
     ["ตลาดสินค้า","ค้นหาและเลือกซื้อสินค้าในเว็บ VelShop ปัจจุบัน"],
@@ -23,6 +25,7 @@ function currentRole():Role {
 }
 export default function Page() {
   const role=currentRole(), portal=portals[role];
+  if(role==="shop")return <ShopCatalog origin={process.env.NEXT_PUBLIC_VELNOX_PUBLIC_CATALOG_ORIGIN||null}/>;
   return <>
     <a className="skip" href="#main">ข้ามไปยังเนื้อหา</a>
     <header><div className="bar"><img src="/logo.svg" alt="Velnox" width="36" height="36"/><strong>{portal.name}</strong></div></header>

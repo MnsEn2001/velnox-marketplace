@@ -1,6 +1,7 @@
 {
   "name": "velnox-api",
-  "main": "worker.mjs",
+  "main": "dist/worker.mjs",
+  "build": { "command": "npm ci --no-audit --no-fund && npm run build" },
   "compatibility_date": "2026-12-21",
   "workers_dev": true,
   "preview_urls": false,

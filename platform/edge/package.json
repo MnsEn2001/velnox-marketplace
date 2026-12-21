@@ -1,0 +1,16 @@
+{
+  "name": "@velnox/catalog-edge",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "esbuild worker.mjs --bundle --platform=browser --format=esm --minify --outfile=dist/worker.mjs",
+    "test": "node --test worker.test.mjs catalog.test.mjs"
+  },
+  "dependencies": {
+    "@neondatabase/serverless": "1.2.1"
+  },
+  "devDependencies": {
+    "esbuild": "0.25.12"
+  }
+}

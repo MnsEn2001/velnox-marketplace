@@ -1,3 +1,5 @@
+import {createCatalogHandler,readFromNeon} from "./catalog.mjs";
+
 const json=(body,status=200,headers={})=>new Response(JSON.stringify(body),{
   status, headers:{"Content-Type":"application/json; charset=utf-8","Cache-Control":"no-store","X-Content-Type-Options":"nosniff",...headers},
 });
@@ -11,10 +13,13 @@ function readinessTarget(value){
   }catch{return null;}
 }
 
-export function makeWorker(call=globalThis.fetch){
+export function makeWorker(call=globalThis.fetch,readCatalog=readFromNeon){
+  const catalog=createCatalogHandler(readCatalog);
   return {
     async fetch(request,env={}){
-      const path=new URL(request.url).pathname;
+      const url=new URL(request.url);
+      const path=url.pathname;
+      if(path==="/api/v1/catalog/products")return catalog(request,env,url);
       if(path!=="/health/live"&&path!=="/health/ready")return json({error:"not_found"},404);
       if(request.method!=="GET")return json({error:"method_not_allowed"},405,{Allow:"GET"});
       if(path==="/health/live")return json({ok:true,service:"velnox-api",layer:"edge"});

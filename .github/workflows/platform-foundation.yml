@@ -2,10 +2,10 @@ name: Platform foundation checks
 on:
   push:
     branches: [main, platform-foundation]
-    paths: ['platform/**', 'services/nest-origin/**', '.github/workflows/platform-foundation.yml']
+    paths: ['platform/**', 'database/**', 'workers/api/migrations/**', 'services/nest-origin/**', '.github/workflows/platform-foundation.yml']
   pull_request:
     branches: [main]
-    paths: ['platform/**', 'services/nest-origin/**', '.github/workflows/platform-foundation.yml']
+    paths: ['platform/**', 'database/**', 'workers/api/migrations/**', 'services/nest-origin/**', '.github/workflows/platform-foundation.yml']
   workflow_dispatch:
 
 permissions:
@@ -22,7 +22,12 @@ jobs:
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: '22.24.0'
-      - run: node --test platform/edge/worker.test.mjs
+      - working-directory: platform/edge
+        run: |
+          npm ci
+          npm test
+          npm run build
+      - run: node --experimental-strip-types --test database/tests/*.test.ts
       - working-directory: services/nest-origin
         run: |
           npm ci
