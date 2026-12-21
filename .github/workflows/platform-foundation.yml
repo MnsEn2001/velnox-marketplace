@@ -30,9 +30,18 @@ jobs:
       - name: Build and smoke private origin image
         run: |
           docker build -t velnox-nest-ci services/nest-origin
-          docker run --rm -d --name velnox-nest-ci -p 127.0.0.1:8080:8080 velnox-nest-ci
-          trap 'docker stop velnox-nest-ci >/dev/null || true' EXIT
-          curl --fail --silent --retry 10 --retry-delay 1 --retry-connrefused http://127.0.0.1:8080/health/ready >/dev/null
+          docker run -d --name velnox-nest-ci velnox-nest-ci
+          trap 'docker logs --tail 30 velnox-nest-ci; docker rm -f velnox-nest-ci >/dev/null || true' EXIT
+          ready=0
+          for attempt in $(seq 1 30); do
+            if docker exec velnox-nest-ci node -e 'fetch("http://127.0.0.1:8080/health/ready",{signal:AbortSignal.timeout(1500)}).then(r=>{if(!r.ok)process.exit(1)}).catch(()=>process.exit(1))'; then
+              ready=1
+              break
+            fi
+            test "$(docker inspect -f '{{.State.Running}}' velnox-nest-ci)" = true || break
+            sleep 1
+          done
+          test "$ready" = 1
           VELNOX_DEV_MEILI_KEY=velnox-local-ci-fixture docker compose -f platform/local/compose.yaml config --quiet
 
   next-export:
