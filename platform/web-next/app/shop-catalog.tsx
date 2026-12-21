@@ -43,7 +43,7 @@ export default function ShopCatalog({origin}:{origin:string|null}) {
   useEffect(()=>{
     if(!url)return;
     const controller=new AbortController();
-    const timer=setTimeout(()=>controller.abort("timeout"),9000);
+    const timer=setTimeout(()=>controller.abort("timeout"),12000);
     const request=new URL(url);
     if(query)request.searchParams.set("q",query);
     fetch(request,{signal:controller.signal,credentials:"omit",redirect:"error",cache:"no-store",referrerPolicy:"no-referrer",headers:{Accept:"application/json"}})

@@ -31,9 +31,11 @@ export function createCatalogHandler(read) {
     if(request.method!=="GET")return error(405,"METHOD_NOT_ALLOWED",{...cors,Allow:"GET"});
     const params=parse(url);
     if(!params)return error(400,"INVALID_QUERY",cors);
-    if(!env.CATALOG_DATABASE_URL)return error(503,"CATALOG_NOT_CONFIGURED",cors);
+    const hyperdrive=env.CATALOG_DB?.connectionString;
+    if(!hyperdrive&&!env.CATALOG_DATABASE_URL)return error(503,"CATALOG_NOT_CONFIGURED",cors);
     try{
-      const rows=await read(env.CATALOG_DATABASE_URL,params);
+      const rows=hyperdrive ? await readFromHyperdrive(hyperdrive,params)
+        : await read(env.CATALOG_DATABASE_URL,params);
       if(!Array.isArray(rows)||rows.length>params.limit)throw Error("Invalid database response");
       const data=rows.map((item)=>{
         const priceSatang=Number(item.priceSatang);
@@ -43,13 +45,23 @@ export function createCatalogHandler(read) {
         return {id:item.id,title:item.title,category:item.category,categorySlug:item.categorySlug,priceSatang,storeName:item.storeName,available:item.available===true};
       });
       return response({success:true,data},200,cors);
-    }catch{return error(503,"CATALOG_UNAVAILABLE",cors);}
+    }catch(err){
+      const source=err?.sourceError?.name;
+      const code=typeof err?.code==="string"&&/^[A-Z0-9]{5}$/.test(err.code)?err.code:null;
+      const name=typeof err?.name==="string"&&["TypeError","ReferenceError","Error","NeonDbError","TimeoutError","AbortError"].includes(err.name)?err.name:null;
+      const kind=source==="TimeoutError"||source==="AbortError"?"timeout":source==="TypeError"?"network":typeof err?.code==="string"?"database":"unexpected";
+      const msg=String(err?.message??"");
+      const diagnostic=/illegal invocation/i.test(msg)?"invocation":/not defined/i.test(msg)?"missing_global":/password authentication/i.test(msg)?"auth":/fetch failed/i.test(msg)?"fetch":null;
+      console.warn(JSON.stringify({event:"velnox_public_catalog_unavailable",kind,code,name,diagnostic}));
+      return error(503,"CATALOG_UNAVAILABLE",cors);
+    }
   };
 }
 
 export async function readFromNeon(connection,{q,category,limit}){
-  const {neon}=await import("@neondatabase/serverless");
-  const sql=neon(connection,{fetchOptions:{signal:AbortSignal.timeout(3500),redirect:"error"}});
+  const {neon,neonConfig}=await import("@neondatabase/serverless");
+  neonConfig.fetchFunction=(url,options)=>globalThis.fetch(url,options);
+  const sql=neon(connection,{fetchOptions:{signal:AbortSignal.timeout(8000),redirect:"error"}});
   return sql.query(
     "SELECT id, title, category, category_slug AS \"categorySlug\", price_satang AS \"priceSatang\", store_name AS \"storeName\", available " +
     "FROM public.velnox_marketplace_public_catalog " +
@@ -57,4 +69,18 @@ export async function readFromNeon(connection,{q,category,limit}){
     "AND ($2::text = '' OR category_slug = $2) ORDER BY published_order DESC,id LIMIT $3",
     [q,category,limit],
   );
+}
+
+export async function readFromHyperdrive(connection,{q,category,limit}){
+  const {default:postgres}=await import("postgres");
+  const sql=postgres(connection,{max:1,connect_timeout:6,fetch_types:false});
+  try{
+    return await sql`
+      SELECT id, title, category, category_slug AS "categorySlug", price_satang AS "priceSatang", store_name AS "storeName", available
+      FROM public.velnox_marketplace_public_catalog
+      WHERE (${q}::text = '' OR strpos(lower(title),lower(${q})) > 0)
+        AND (${category}::text = '' OR category_slug = ${category})
+      ORDER BY published_order DESC,id LIMIT ${limit}
+    `;
+  } finally { await sql.end({timeout:0}); }
 }
