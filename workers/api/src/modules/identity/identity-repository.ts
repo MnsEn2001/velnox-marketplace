@@ -17,6 +17,9 @@ export interface IIdentityRepository {
   createRefreshToken(token: NewRefreshToken): Promise<RefreshTokenRecord>;
   findRefreshToken(tokenHash: string): Promise<RefreshTokenRecord | null>;
   revokeRefreshToken(tokenHash: string): Promise<void>;
+  revokeRefreshTokenById(id: string, userId: string): Promise<void>;
+  findActiveSession(sessionId: string, userId: string): Promise<UserRecord | null>;
+  rotateRefreshToken(oldHash: string, next: NewRefreshToken): Promise<RefreshTokenRecord | null>;
   revokeAllUserRefreshTokens(userId: string): Promise<void>;
 }
 
@@ -93,6 +96,27 @@ export class SqlIdentityRepository implements IIdentityRepository {
       [tokenHash],
     );
     return res.rows[0] ?? null;
+  }
+
+  async findActiveSession(sessionId: string, userId: string): Promise<UserRecord | null> {
+    const result = await this.db.query<UserRecord>(
+      `SELECT u.* FROM users u JOIN refresh_tokens t ON t.user_id=u.id
+       WHERE t.id=$1 AND u.id=$2 AND u.status='active' AND t.revoked=FALSE AND t.expires_at>NOW()`, [sessionId,userId]);
+    return result.rows[0] ?? null;
+  }
+  async revokeRefreshTokenById(id: string,userId: string): Promise<void> {
+    await this.db.query("UPDATE refresh_tokens SET revoked=TRUE WHERE id=$1 AND user_id=$2",[id,userId]);
+  }
+  async rotateRefreshToken(oldHash: string,next: NewRefreshToken): Promise<RefreshTokenRecord | null> {
+    // Claim-and-insert in one SQL statement: concurrent requests cannot both issue a replacement.
+    const result=await this.db.query<RefreshTokenRecord>(
+      `WITH consumed AS (
+          UPDATE refresh_tokens SET revoked=TRUE WHERE token_hash=$1 AND user_id=$2 AND revoked=FALSE AND expires_at>NOW()
+          RETURNING user_id
+        ) INSERT INTO refresh_tokens(user_id,token_hash,expires_at)
+        SELECT user_id,$3,$4 FROM consumed RETURNING *`,
+      [oldHash,next.user_id,next.token_hash,next.expires_at]);
+    return result.rows[0] ?? null;
   }
 
   async revokeRefreshToken(tokenHash: string): Promise<void> {
@@ -182,6 +206,21 @@ export class InMemoryIdentityRepository implements IIdentityRepository {
 
   async findRefreshToken(tokenHash: string): Promise<RefreshTokenRecord | null> {
     return this.refreshTokens.get(tokenHash) ?? null;
+  }
+
+  async findActiveSession(sessionId: string,userId: string): Promise<UserRecord | null> {
+    const user=this.users.get(userId);
+    const token=[...this.refreshTokens.values()].find(t=>t.id===sessionId&&t.user_id===userId&&!t.revoked&&new Date(t.expires_at)>new Date());
+    return token&&user?.status==="active"?user:null;
+  }
+  async revokeRefreshTokenById(id: string,userId: string): Promise<void> {
+    for (const t of this.refreshTokens.values()) if(t.id===id&&t.user_id===userId)t.revoked=true;
+  }
+  async rotateRefreshToken(oldHash: string,next: NewRefreshToken): Promise<RefreshTokenRecord | null> {
+    const old=this.refreshTokens.get(oldHash);
+    if(!old||old.revoked||old.user_id!==next.user_id||new Date(old.expires_at)<=new Date())return null;
+    old.revoked=true;
+    return this.createRefreshToken(next);
   }
 
   async revokeRefreshToken(tokenHash: string): Promise<void> {

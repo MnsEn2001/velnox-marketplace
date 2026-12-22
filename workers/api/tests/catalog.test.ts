@@ -1,5 +1,5 @@
 import { describe, expect, it } from "bun:test";
-import { createApplication } from "../src/app.js";
+import { createApplication } from "./test-application.js";
 
 describe("Catalog Domain Tests (Categories, Products, Shops)", () => {
   const app = createApplication();

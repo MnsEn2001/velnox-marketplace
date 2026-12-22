@@ -6,7 +6,7 @@ import type { Bindings, Variables } from "../types.js";
  * Standardized Hono Error Handler conforming to @velnox/api-contract
  */
 export const errorHandler: ErrorHandler<{ Bindings: Bindings; Variables: Variables }> = (err, c) => {
-  console.error(`[API Error] [${c.get("requestId")}] ${err.message}`, err.stack);
+  console.error("[API Error]", c.get("requestId"), typeof (err as any).status === "number" ? (err as any).status : 500);
 
   let statusCode = 500;
   let errorCode: ApiErrorCode = "INTERNAL_SERVER_ERROR";

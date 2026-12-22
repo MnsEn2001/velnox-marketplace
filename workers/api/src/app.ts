@@ -1,5 +1,6 @@
 import { Hono } from "hono";
 import { cors } from "hono/cors";
+import { isLocalIdentity, isTrustedAuthOrigin } from "./core/security/identity-policy.js";
 import { errorHandler, notFoundHandler } from "./middleware/error.js";
 import { healthRoutes } from "./routes/health.js";
 import { authRoutes } from "./routes/auth.js";
@@ -28,30 +29,27 @@ export function createApplication() {
     c.header("X-Response-Time", `${duration}ms`);
   });
 
-  // CORS configuration
-  app.use("*", async (c, next) => {
-    const allowed = cors({
-      origin: (origin) => {
-        if (!origin) return "*";
-        // Allow localhost development on any port
-        if (/^http:\/\/localhost(:\d+)?$/.test(origin)) return origin;
-        if (/^http:\/\/127\.0\.0\.1(:\d+)?$/.test(origin)) return origin;
-        // Allow all *.velnox.live and velnox.live domains
-        if (/^https:\/\/([a-zA-Z0-9-]+\.)*velnox\.live$/.test(origin)) return origin;
-        // Allow Cloudflare Pages preview & production domains (*.pages.dev)
-        if (/^https:\/\/([a-zA-Z0-9-]+\.)*pages\.dev$/.test(origin)) return origin;
-        // Check custom CORS_ORIGINS from environment
-        const customOrigins = c.env?.CORS_ORIGINS?.split(",").map((o) => o.trim()) || [];
-        if (customOrigins.includes(origin)) return origin;
-        return null;
-      },
-      allowMethods: ["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
-      allowHeaders: ["Content-Type", "Authorization", "X-Requested-With", "Idempotency-Key", "stripe-signature"],
-      exposeHeaders: ["X-Request-Id", "X-Response-Time"],
-      credentials: true,
-      maxAge: 86400,
+  // Production legacy Worker is an auth-only candidate, never a shortcut to unverified commerce/admin routes.
+  app.use("*", async(c,next)=>{
+    const local=isLocalIdentity(c.env);
+    const origin=c.req.header("Origin");
+    if(origin&&!isTrustedAuthOrigin(origin,c.env))return c.json({success:false,error:{code:"FORBIDDEN",message:"Origin is not allowed."}},403);
+    if(!local){
+      const path=c.req.path;
+      const health=/^\/(?:api\/(?:v1\/)?)?health(?:\/(?:live|ready))?$/.test(path);
+      const auth=/^\/(?:api\/(?:v1\/)?)?auth\/(?:register|password-register|login|password-login|refresh|logout|me)$/.test(path);
+      if(!health&&!auth)return c.json({success:false,error:{code:"UNAVAILABLE",message:"This route is not enabled."}},503);
+      if(auth&&!["GET","OPTIONS"].includes(c.req.method)&&!origin)
+        return c.json({success:false,error:{code:"FORBIDDEN",message:"Trusted origin is required."}},403);
+      if(auth&&c.req.method!=="OPTIONS")c.header("Cache-Control","no-store");
+    }
+    const allowed=cors({
+      origin:(value)=>isTrustedAuthOrigin(value,c.env)?value:null,
+      allowMethods:["GET","POST","PUT","PATCH","DELETE","OPTIONS"],
+      allowHeaders:["Content-Type","Authorization","X-Requested-With","Idempotency-Key","stripe-signature"],
+      exposeHeaders:["X-Request-Id","X-Response-Time"],credentials:true,maxAge:600,
     });
-    return allowed(c, next);
+    return allowed(c,next);
   });
 
   // Register Global Error & 404 Handlers

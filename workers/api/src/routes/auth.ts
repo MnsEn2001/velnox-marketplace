@@ -12,6 +12,8 @@ import { authMiddleware } from "../middleware/auth.js";
 import { InMemoryIdentityRepository, SqlIdentityRepository } from "../modules/identity/identity-repository.js";
 import { IdentityService } from "../modules/identity/identity-service.js";
 import { createNeonClient } from "../core/database/db-client.js";
+import { identitySecret, isLocalIdentity, identityUnavailable, isTrustedAuthOrigin } from "../core/security/identity-policy.js";
+import { verifyJwt } from "../core/security/jwt.js";
 import type { Bindings, Variables } from "../types.js";
 
 export const authRoutes = new Hono<{ Bindings: Bindings; Variables: Variables }>();
@@ -22,18 +24,15 @@ let cachedJwtSecret: string | null = null;
 
 function getIdentityService(c: any): IdentityService {
   const env = c.env as Bindings | undefined;
-  const jwtSecret = env?.JWT_SECRET || "velnox-default-development-jwt-secret-at-least-32-chars";
+  const jwtSecret=identitySecret(env);
+  // Never share a DB service instance or credentials across requests/environments.
+  if(env?.DATABASE_URL)return new IdentityService(new SqlIdentityRepository(createNeonClient(env.DATABASE_URL,env.ENVIRONMENT)),jwtSecret,!isLocalIdentity(env));
 
   if (identityServiceInstance && cachedJwtSecret === jwtSecret) return identityServiceInstance;
 
   let repo;
-  if (env?.DATABASE_URL) {
-    const dbClient = createNeonClient(env.DATABASE_URL, env.ENVIRONMENT);
-    repo = new SqlIdentityRepository(dbClient);
-  } else {
-    // Isolated in-memory repository for development/test without DB
-    repo = new InMemoryIdentityRepository();
-  }
+  if(!isLocalIdentity(env))throw identityUnavailable();
+  repo = new InMemoryIdentityRepository();
 
   identityServiceInstance = new IdentityService(repo, jwtSecret);
   cachedJwtSecret = jwtSecret;
@@ -45,34 +44,25 @@ export function setTestIdentityService(service: IdentityService | null) {
   cachedJwtSecret = null;
 }
 
-async function verifyTurnstileToken(token: string | undefined, secretKey: string | undefined, ip?: string): Promise<boolean> {
-  if (!token) return false;
-  // Cloudflare test tokens or unset secret key in development
-  if (
-    !secretKey ||
-    secretKey.startsWith("1x0000") ||
-    secretKey.startsWith("2x0000") ||
-    token.startsWith("XXXX.") ||
-    token === "test-turnstile-token"
-  ) {
-    return true;
-  }
-  try {
-    const formData = new FormData();
-    formData.append("secret", secretKey);
-    formData.append("response", token);
-    if (ip) formData.append("remoteip", ip);
-
-    const res = await fetch("https://challenges.cloudflare.com/turnstile/v0/siteverify", {
-      method: "POST",
-      body: formData,
-    });
-    const outcome = (await res.json()) as any;
-    return Boolean(outcome.success);
-  } catch (err) {
-    console.error("Turnstile verification error:", err);
-    return true; // Fail-open on transient network error to avoid lockout
-  }
+async function verifyTurnstileToken(token: unknown, secretKey: string | undefined, ip: string|undefined, origin: string | undefined): Promise<boolean> {
+  if(typeof token!=="string"||!token||token.length>2048||!secretKey||/^[123]x0000/.test(secretKey)||!origin)return false;
+  try{
+    const form=new URLSearchParams({secret:secretKey,response:token});
+    if(ip)form.set("remoteip",ip);
+    const res=await fetch("https://challenges.cloudflare.com/turnstile/v0/siteverify",{method:"POST",body:form,redirect:"error",signal:AbortSignal.timeout(5000)});
+    if(!res.ok)return false;
+    const outcome=await res.json() as {success?:boolean;hostname?:string};
+    return outcome.success===true&&outcome.hostname===new URL(origin).hostname;
+  }catch{return false;}
+}
+async function requireTurnstile(c:any,rawBody:any) {
+  if(isLocalIdentity(c.env))return;
+  // Production password flows stay closed unless explicitly enabled, with verified challenge.
+  identitySecret(c.env);
+  const origin=c.req.header("Origin");
+  if(!c.env?.TURNSTILE_SECRET_KEY||!isTrustedAuthOrigin(origin,c.env))throw identityUnavailable();
+  if(!await verifyTurnstileToken(rawBody.turnstileToken,c.env.TURNSTILE_SECRET_KEY,c.req.header("CF-Connecting-IP"),origin))
+    throw Object.assign(new Error("Bot verification failed."),{status:400,code:"VALIDATION_ERROR"});
 }
 
 async function handleRegister(c: any, isPasswordRegister = false) {
@@ -85,16 +75,7 @@ async function handleRegister(c: any, isPasswordRegister = false) {
         ? email.split("@")[0]
         : "Customer";
 
-  // Check Turnstile token if configured
-  const env = c.env as Bindings | undefined;
-  const turnstileSecret = env?.TURNSTILE_SECRET_KEY;
-  const turnstileToken = rawBody.turnstileToken;
-  if (turnstileSecret && turnstileToken) {
-    const passed = await verifyTurnstileToken(turnstileToken, turnstileSecret, c.req.header("CF-Connecting-IP"));
-    if (!passed) {
-      return c.json({ success: false, error: { code: "TURNSTILE_INVALID", message: "Bot verification failed" } }, 400);
-    }
-  }
+  await requireTurnstile(c, rawBody);
 
   const validated = registerInputSchema.parse({
     ...rawBody,
@@ -118,16 +99,7 @@ async function handleLogin(c: any) {
   const rawBody = (await c.req.json().catch(() => ({}))) || {};
   const email = typeof rawBody.email === "string" ? rawBody.email.trim().toLowerCase() : "";
 
-  // Check Turnstile token if configured
-  const env = c.env as Bindings | undefined;
-  const turnstileSecret = env?.TURNSTILE_SECRET_KEY;
-  const turnstileToken = rawBody.turnstileToken;
-  if (turnstileSecret && turnstileToken) {
-    const passed = await verifyTurnstileToken(turnstileToken, turnstileSecret, c.req.header("CF-Connecting-IP"));
-    if (!passed) {
-      return c.json({ success: false, error: { code: "TURNSTILE_INVALID", message: "Bot verification failed" } }, 400);
-    }
-  }
+  await requireTurnstile(c, rawBody);
 
   const validated = loginInputSchema.parse({
     ...rawBody,
@@ -170,6 +142,7 @@ authRoutes.post("/password-login", async (c) => handleLogin(c));
  */
 authRoutes.post("/member-login", async (c) => {
   const rawBody = (await c.req.json().catch(() => ({}))) || {};
+  if(!isLocalIdentity(c.env))throw identityUnavailable();
   const identifier = typeof rawBody.identifier === "string" ? rawBody.identifier.trim().toLowerCase() : "";
   const password = typeof rawBody.password === "string" ? rawBody.password : "";
 
@@ -192,14 +165,7 @@ authRoutes.post("/member-login", async (c) => {
  */
 authRoutes.post("/preauth", async (c) => {
   const rawBody = (await c.req.json().catch(() => ({}))) || {};
-  const token = rawBody.turnstileToken;
-  const env = c.env as Bindings | undefined;
-  if (env?.TURNSTILE_SECRET_KEY && token) {
-    const passed = await verifyTurnstileToken(token, env.TURNSTILE_SECRET_KEY, c.req.header("CF-Connecting-IP"));
-    if (!passed) {
-      return c.json({ success: false, error: { code: "TURNSTILE_INVALID", message: "Bot verification failed" } }, 400);
-    }
-  }
+  if(!isLocalIdentity(c.env))throw identityUnavailable();
   const isProd = c.env?.ENVIRONMENT === "production";
   c.header("Set-Cookie", `velnox_preauth=1; Path=/; HttpOnly; ${isProd ? "Secure; SameSite=None" : "SameSite=Lax"}; Max-Age=300`);
   return c.json({ success: true, data: { preauth: true } }, 200);
@@ -209,6 +175,7 @@ authRoutes.post("/preauth", async (c) => {
  * GET /api/v1/auth/google (OAuth redirect entry point)
  */
 authRoutes.get("/google", async (c) => {
+  if(!isLocalIdentity(c.env))throw identityUnavailable();
   const env = c.env as Bindings | undefined;
   const clientId = env?.GOOGLE_CLIENT_ID;
   let returnTo = c.req.query("returnTo") || "/";
@@ -253,6 +220,7 @@ authRoutes.get("/google", async (c) => {
  * GET /api/v1/auth/google/callback (OAuth exchange and session issuance)
  */
 authRoutes.get("/google/callback", async (c) => {
+  if(!isLocalIdentity(c.env))throw identityUnavailable();
   const env = c.env as Bindings | undefined;
   const clientId = env?.GOOGLE_CLIENT_ID;
   const clientSecret = env?.GOOGLE_CLIENT_SECRET;
@@ -335,6 +303,7 @@ authRoutes.get("/google/callback", async (c) => {
  * GET /api/v1/auth/line (LINE OAuth redirect entry point)
  */
 authRoutes.get("/line", async (c) => {
+  if(!isLocalIdentity(c.env))throw identityUnavailable();
   const env = c.env as Bindings | undefined;
   const channelId = env?.LINE_CHANNEL_ID;
   let returnTo = c.req.query("returnTo") || "/";
@@ -377,6 +346,7 @@ authRoutes.get("/line", async (c) => {
  * GET /api/v1/auth/line/callback (LINE OAuth exchange and session issuance)
  */
 authRoutes.get("/line/callback", async (c) => {
+  if(!isLocalIdentity(c.env))throw identityUnavailable();
   const env = c.env as Bindings | undefined;
   const channelId = env?.LINE_CHANNEL_ID;
   const channelSecret = env?.LINE_CHANNEL_SECRET;
@@ -494,12 +464,16 @@ authRoutes.post("/refresh", async (c) => {
  */
 authRoutes.post("/logout", async (c) => {
   const cookies = parseCookies(c.req.header("Cookie"));
-  const refreshToken = cookies[REFRESH_COOKIE_NAME];
+  const body=await c.req.json().catch(()=>null) as {refreshToken?:unknown}|null;
+  const refreshToken=cookies[REFRESH_COOKIE_NAME]||(typeof body?.refreshToken==="string"?body.refreshToken:undefined);
+  const service=getIdentityService(c);
+  const bearer=c.req.header("Authorization");
+  const access=bearer?.startsWith("Bearer ")?bearer.slice(7).trim():cookies.velnox_session;
+  let userId:string|undefined,sessionId:string|undefined;
+  if(access){try{const token=await verifyJwt(access,identitySecret(c.env));if(token.type==="access"&&typeof token.sid==="string"){userId=token.sub;sessionId=token.sid;}}catch{/* expired token: use refresh if supplied */}}
+  await service.logout(refreshToken,userId,sessionId);
 
-  const service = getIdentityService(c);
-  await service.logout(refreshToken);
-
-  const clearCookies = createClearSessionCookies();
+  const clearCookies = createClearSessionCookies(!isLocalIdentity(c.env));
   for (const cookie of clearCookies) {
     c.header("Set-Cookie", cookie, { append: true });
   }
@@ -522,6 +496,7 @@ authRoutes.get("/me", authMiddleware, async (c) => {
  * POST /api/v1/auth/google (OAuth Identity Exchange)
  */
 authRoutes.post("/google", async (c) => {
+  if(!isLocalIdentity(c.env))throw identityUnavailable();
   const body = (await c.req.json().catch(() => null)) as any;
   const idToken = body?.idToken;
 

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "bun:test";
-import { app } from "../src/app.js";
+import { app } from "./test-application.js";
 import { healthCheckResponseSchema } from "@velnox/api-contract";
 
 describe("Cloudflare Workers API — Foundation & Health Endpoints", () => {
@@ -81,13 +81,13 @@ describe("Cloudflare Workers API — Foundation & Health Endpoints", () => {
     const req = new Request("http://localhost/health", {
       method: "GET",
       headers: {
-        Origin: "https://shop.velnox.live",
+        Origin: "https://velshop.pages.dev",
       },
     });
 
     const res = await app.request(req);
     expect(res.status).toBe(200);
-    expect(res.headers.get("access-control-allow-origin")).toBe("https://shop.velnox.live");
+    expect(res.headers.get("access-control-allow-origin")).toBe("https://velshop.pages.dev");
     expect(res.headers.get("access-control-allow-credentials")).toBe("true");
   });
 });

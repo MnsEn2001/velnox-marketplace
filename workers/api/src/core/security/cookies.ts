@@ -20,10 +20,11 @@ export function createRefreshCookie(token: string, isProduction: boolean = false
   return `${REFRESH_COOKIE_NAME}=${token}; Path=/; HttpOnly; ${secure}${partitioned}${sameSite}; Max-Age=604800`;
 }
 
-export function createClearSessionCookies(): string[] {
+export function createClearSessionCookies(isProduction=false): string[] {
+  const attributes=isProduction?"Secure; Partitioned; SameSite=None; ":"SameSite=Lax; ";
   return [
-    `${SESSION_COOKIE_NAME}=; Path=/; HttpOnly; Max-Age=0`,
-    `${REFRESH_COOKIE_NAME}=; Path=/; HttpOnly; Max-Age=0`,
+    `${SESSION_COOKIE_NAME}=; Path=/; HttpOnly; ${attributes}Max-Age=0`,
+    `${REFRESH_COOKIE_NAME}=; Path=/; HttpOnly; ${attributes}Max-Age=0`,
   ];
 }
 
@@ -37,7 +38,7 @@ export function parseCookies(cookieHeader: string | null | undefined): Record<st
       const key = pair.substring(0, idx).trim();
       const val = pair.substring(idx + 1).trim();
       if (key) {
-        cookies[key] = decodeURIComponent(val);
+        try { cookies[key] = decodeURIComponent(val); } catch { /* Ignore malformed cookie. */ }
       }
     }
   }

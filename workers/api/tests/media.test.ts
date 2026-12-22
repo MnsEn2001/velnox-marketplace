@@ -1,5 +1,5 @@
 import { describe, expect, it } from "bun:test";
-import { createApplication } from "../src/app.js";
+import { createApplication } from "./test-application.js";
 import { signJwt } from "../src/core/security/jwt.js";
 
 const JWT_SECRET = "velnox-default-development-jwt-secret-at-least-32-chars";

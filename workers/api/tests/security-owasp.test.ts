@@ -1,5 +1,5 @@
 import { describe, expect, it } from "bun:test";
-import { app } from "../src/app.js";
+import { app } from "./test-application.js";
 import { signJwt } from "../src/core/security/jwt.js";
 import { assertBalancedTransaction, validateTransaction } from "@velnox/ledger";
 
@@ -85,7 +85,7 @@ describe("Phase 8: OWASP Top 10 Security Audit Suite (Workers API)", () => {
         headers: {
           Authorization: customerHeader,
           "Content-Type": "application/json",
-          Origin: "https://shop.velnox.live",
+          Origin: "https://velshop.pages.dev",
         },
         body: JSON.stringify({
           shippingAddress: validShippingAddress,
@@ -128,7 +128,7 @@ describe("Phase 8: OWASP Top 10 Security Audit Suite (Workers API)", () => {
       });
       expect(res.status).toBe(401);
       const json = (await res.json()) as any;
-      expect(json.error.message).toContain("Invalid JWT signature");
+      expect(json.error.message).toContain("Invalid or expired session token.");
     });
 
     it("rejects expired tokens immediately", async () => {
@@ -191,9 +191,9 @@ describe("Phase 8: OWASP Top 10 Security Audit Suite (Workers API)", () => {
     it("sets CORS headers for legitimate origins and rejects unauthorized origins", async () => {
       // Legitimate origin
       const goodRes = await app.request("/api/v1/catalog/products", {
-        headers: { Origin: "https://shop.velnox.live" },
+        headers: { Origin: "https://velshop.pages.dev" },
       });
-      expect(goodRes.headers.get("access-control-allow-origin")).toBe("https://shop.velnox.live");
+      expect(goodRes.headers.get("access-control-allow-origin")).toBe("https://velshop.pages.dev");
       expect(goodRes.headers.get("access-control-allow-credentials")).toBe("true");
 
       // Malicious/unknown origin

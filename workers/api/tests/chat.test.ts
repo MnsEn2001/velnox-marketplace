@@ -1,5 +1,5 @@
 import { describe, expect, it } from "bun:test";
-import { app } from "../src/app.js";
+import { app } from "./test-application.js";
 import { signJwt } from "../src/core/security/jwt.js";
 
 const JWT_SECRET = "velnox-default-development-jwt-secret-at-least-32-chars";
@@ -26,7 +26,7 @@ describe("Phase 7: Chat & Notifications Domain Tests", () => {
     const res = await app.request("/api/v1/customer/conversations", {
       headers: {
         Authorization: authHeader,
-        Origin: "https://shop.velnox.live",
+        Origin: "https://velshop.pages.dev",
       },
     });
 
@@ -43,7 +43,7 @@ describe("Phase 7: Chat & Notifications Domain Tests", () => {
       method: "POST",
       headers: {
         Authorization: authHeader,
-        Origin: "https://shop.velnox.live",
+        Origin: "https://velshop.pages.dev",
       },
     });
 
@@ -64,7 +64,7 @@ describe("Phase 7: Chat & Notifications Domain Tests", () => {
       headers: {
         Authorization: authHeader,
         "Content-Type": "application/json",
-        Origin: "https://shop.velnox.live",
+        Origin: "https://velshop.pages.dev",
       },
       body: JSON.stringify({
         content: "สอบถามสถานะการจัดส่งสินค้าครับ",
@@ -84,7 +84,7 @@ describe("Phase 7: Chat & Notifications Domain Tests", () => {
       headers: {
         Authorization: authHeader,
         "Content-Type": "application/json",
-        Origin: "https://shop.velnox.live",
+        Origin: "https://velshop.pages.dev",
       },
       body: JSON.stringify({
         content: "สอบถามสถานะการจัดส่งสินค้าครับ",
@@ -103,7 +103,7 @@ describe("Phase 7: Chat & Notifications Domain Tests", () => {
     const res = await app.request("/api/v1/customer/conversations/conv-support-seed/messages", {
       headers: {
         Authorization: authHeader,
-        Origin: "https://shop.velnox.live",
+        Origin: "https://velshop.pages.dev",
       },
     });
 
@@ -122,7 +122,7 @@ describe("Phase 7: Chat & Notifications Domain Tests", () => {
       headers: {
         Authorization: authHeader,
         "Content-Type": "application/json",
-        Origin: "https://shop.velnox.live",
+        Origin: "https://velshop.pages.dev",
       },
       body: JSON.stringify({ upTo: Date.now() }),
     });
@@ -139,7 +139,7 @@ describe("Phase 7: Chat & Notifications Domain Tests", () => {
     const listRes = await app.request("/api/v1/customer/notifications", {
       headers: {
         Authorization: authHeader,
-        Origin: "https://shop.velnox.live",
+        Origin: "https://velshop.pages.dev",
       },
     });
     expect(listRes.status).toBe(200);
@@ -152,7 +152,7 @@ describe("Phase 7: Chat & Notifications Domain Tests", () => {
       method: "PUT",
       headers: {
         Authorization: authHeader,
-        Origin: "https://shop.velnox.live",
+        Origin: "https://velshop.pages.dev",
       },
     });
     expect(readAllRes.status).toBe(200);

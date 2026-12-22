@@ -11,6 +11,7 @@ export interface Bindings {
   CORS_ORIGINS?: string;
   DATABASE_URL?: string;
   JWT_SECRET?: string;
+  AUTH_PASSWORD_ENABLED?: string;
   TURNSTILE_SECRET_KEY?: string;
   GOOGLE_CLIENT_ID?: string;
   GOOGLE_CLIENT_SECRET?: string;
