@@ -1,7 +1,7 @@
 import { Hono } from "hono";
 import { cors } from "hono/cors";
 import { bodyLimit } from "hono/body-limit";
-import {requireQaDatabase} from "./modules/identity/qa-database.js";
+import {qaPasswordEmail,requireQaDatabase} from "./modules/identity/qa-database.js";
 import {createNeonClient} from "./core/database/db-client.js";
 import { isLocalIdentity, isTrustedAuthOrigin } from "./core/security/identity-policy.js";
 import { errorHandler, notFoundHandler } from "./middleware/error.js";
@@ -66,7 +66,8 @@ export function createApplication() {
   // A shared-sender QA deployment cannot read or change a production account even if
   // its DB URL is accidentally misconfigured. The exact marker exists only on the test branch.
   app.use("*",async(c,next)=>{
-    if(c.env?.AUTH_EMAIL_MODE==="resend-test"&&/\/auth\//.test(c.req.path)&&!c.req.path.endsWith("/status")&&c.req.method!=="OPTIONS"){
+    if((c.env?.AUTH_EMAIL_MODE==="resend-test"||c.env?.AUTH_QA_PASSWORD_SIGNUP==="1")&&/\/auth\//.test(c.req.path)&&!c.req.path.endsWith("/status")&&c.req.method!=="OPTIONS"){
+      if(c.env.AUTH_QA_PASSWORD_SIGNUP==="1"&&(!qaPasswordEmail(c.env)||c.req.header("Origin")!=="https://velshop.pages.dev"))return c.json({success:false,error:{code:"UNAVAILABLE",message:"QA identity not configured."}},503);
       if(!c.env.DATABASE_URL)return c.json({success:false,error:{code:"UNAVAILABLE",message:"QA database not configured."}},503);
       try{await requireQaDatabase(c.env,createNeonClient(c.env.DATABASE_URL,c.env.ENVIRONMENT));}
       catch{return c.json({success:false,error:{code:"UNAVAILABLE",message:"QA database not configured."}},503);}

@@ -11,3 +11,10 @@ describe("QA DB marker",()=>{
   await expect(requireQaDatabase({...env,AUTH_QA_DB_MARKER:undefined},db(true))).rejects.toThrow();
  });
 });
+
+it("password-only QA still needs the isolated marker after disabling email",async()=>{
+ const passwordOnly={...env,AUTH_EMAIL_MODE:"disabled",AUTH_QA_PASSWORD_SIGNUP:"1"};
+ await expect(requireQaDatabase(passwordOnly,db(true))).resolves.toBeUndefined();
+ await expect(requireQaDatabase(passwordOnly,db(false))).rejects.toThrow();
+ await expect(requireQaDatabase({...passwordOnly,ENVIRONMENT:"production"},db(true))).rejects.toThrow();
+});

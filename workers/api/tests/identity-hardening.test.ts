@@ -72,3 +72,18 @@ test("candidate middleware checks active sessions and current role, blocks staff
  await repo.revokeRefreshTokenById(String(payload.sid),payload.sub);
  expect((await get("/me",session.tokens.accessToken)).status).toBe(401);
 });
+
+test("QA no-OTP accounts never qualify for production or for another role",async()=>{
+ const email="qa@example.invalid",password="SecurePassword123!";
+ const repo=new InMemoryIdentityRepository();
+ const hash=await hashPassword(password);
+ await repo.createUser({email,name:"QA",password_hash:hash,role:"customer"});
+ await repo.createUser({email:"other@example.invalid",name:"Other",password_hash:hash,role:"customer",email_verified_at:new Date()});
+ const qa=new IdentityService(repo,fixtureSecret,true,email);
+ expect((await qa.login({email,password})).user.role).toBe("customer");
+ await expect(new IdentityService(repo,fixtureSecret,true).login({email,password})).rejects.toMatchObject({status:401});
+ await expect(qa.login({email:"other@example.invalid",password})).rejects.toMatchObject({status:401});
+ const other=new InMemoryIdentityRepository();
+ await other.createUser({email,name:"Staff",password_hash:hash,role:"center_admin"});
+ await expect(new IdentityService(other,fixtureSecret,true,email).login({email,password})).rejects.toMatchObject({status:401});
+});

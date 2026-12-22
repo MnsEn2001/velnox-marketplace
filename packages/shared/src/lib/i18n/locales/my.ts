@@ -1775,6 +1775,7 @@ export const my = {
     registrationInvalid: "အတည်ပြုကုဒ်နှင့် စာရင်းသွင်းအချက်အလက်ကို စစ်ပါ။",
     strongPassword: "စကားဝှက် ၁၅ မှ ၁၂၈ စာလုံး သုံးပါ။",
     verificationSent: "အီးမေးလ် အကျုံးဝင်ပါက အတည်ပြုကုဒ် ပို့ပါမည်။",
+    qaRegistrationComplete: 'စမ်းသပ်အကောင့် ဖန်တီးပြီးပါပြီ။ ဝင်ရောက်ပါ။',
     verificationComplete: "အီးမေးလ် အတည်ပြုပြီးပါပြီ။ ဝင်ရောက်ပါ။",
     displayName: "ပြသမည့်အမည်",
     verificationCode: "အီးမေးလ် အတည်ပြုကုဒ်",

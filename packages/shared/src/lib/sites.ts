@@ -61,6 +61,7 @@ export const apiBaseUrl: string = `${apiUrl.replace(/\/+$/, "")}/api`;
  * never credential submission. Public catalog keeps using apiBaseUrl. */
 export const firstPartyAuth = import.meta.env.VITE_AUTH_SAME_ORIGIN === "1" &&
   typeof window !== "undefined" && window.location.protocol === "https:";
+export const qaAuthOnly = firstPartyAuth && import.meta.env.VITE_AUTH_QA_ONLY === "1";
 export const authBaseUrl = firstPartyAuth ? `${window.location.origin}/api` : apiBaseUrl;
 
 

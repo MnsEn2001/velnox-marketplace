@@ -6,13 +6,14 @@ import { createNeonClient } from "../core/database/db-client.js";
 import { SqlIdentityRepository } from "../modules/identity/identity-repository.js";
 import type { UserRecord } from "../modules/identity/types.js";
 import { identitySecret, isLocalIdentity, isMarketplaceRole, identityError } from "../core/security/identity-policy.js";
+import {qaPasswordEmail} from "../modules/identity/qa-database.js";
 import { SESSION_COOKIE_NAME } from "@velnox/config";
 
 /**
  * Authentication Middleware: extracts & verifies JWT from Bearer header or Session Cookie
  */
 type SessionLookup=(env: Bindings, sid:string, userId:string)=>Promise<UserRecord|null>;
-const lookup:SessionLookup=(env,sid,userId)=>new SqlIdentityRepository(createNeonClient(env.DATABASE_URL!,env.ENVIRONMENT)).findActiveSession(sid,userId);
+const lookup:SessionLookup=(env,sid,userId)=>new SqlIdentityRepository(createNeonClient(env.DATABASE_URL!,env.ENVIRONMENT),qaPasswordEmail(env)).findActiveSession(sid,userId);
 export function createAuthMiddleware(findSession:SessionLookup=lookup):MiddlewareHandler<{Bindings:Bindings;Variables:Variables}> {
   return async(c,next)=>{
     const secret=identitySecret(c.env);
@@ -29,7 +30,9 @@ export function createAuthMiddleware(findSession:SessionLookup=lookup):Middlewar
         throw identityError(401,"UNAUTHORIZED","Invalid session token.");
       let user:UserRecord|null;
       try{user=await findSession(c.env,sid,payload.sub);}catch{throw identityError(503,"UNAVAILABLE","Session validation unavailable.");}
-      if(!user||user.status!=="active"||!user.email_verified_at||user.role!==payload.role)throw identityError(401,"UNAUTHORIZED","Session no longer active.");
+      const allowedQaEmail=qaPasswordEmail(c.env);
+      const eligible=user&&(allowedQaEmail ? user.role==="customer"&&user.email.toLowerCase()===allowedQaEmail : !!user.email_verified_at);
+      if(!user||user.status!=="active"||!eligible||user.role!==payload.role)throw identityError(401,"UNAUTHORIZED","Session no longer active.");
       if(!isMarketplaceRole(user.role))throw identityError(403,"FORBIDDEN","Staff authentication requires MFA.");
       payload={...payload,email:user.email,name:user.name,role:user.role};
     }

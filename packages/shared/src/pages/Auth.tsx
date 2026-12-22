@@ -11,7 +11,7 @@ import { Label } from "@velnox/shared/components/ui/label";
 import { Separator } from "@velnox/shared/components/ui/separator";
 
 import { Logo } from "@velnox/shared/components/Logo";
-import { SITE_URLS, authBaseUrl as apiBaseUrl, apiUrl, firstPartyAuth } from "@velnox/shared/lib/sites";
+import { SITE_URLS, authBaseUrl as apiBaseUrl, apiUrl, firstPartyAuth, qaAuthOnly } from "@velnox/shared/lib/sites";
 import {
   SUPPORTED_LANGUAGES,
   languageLabel,
@@ -152,6 +152,29 @@ function Auth() {
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
   const returnTo = searchParams.get("returnTo");
+  const qaPilot=qaAuthOnly&&searchParams.get("qa")==="1";
+  const [qaSession,setQaSession]=useState<{name?:string;email?:string;role?:string}|null>(null);
+  const [qaSessionBusy,setQaSessionBusy]=useState(false);
+  async function readQaSession(){
+    const get=()=>fetch(`${apiBaseUrl}/auth/me`,{credentials:"include",cache:"no-store",redirect:"error"});
+    let r=await get();
+    if(r.status===401){
+      const refresh=await fetch(`${apiBaseUrl}/auth/refresh`,{method:"POST",credentials:"include",headers:{"Content-Type":"application/json"},body:"{}",redirect:"error"});
+      if(refresh.ok)r=await get();
+    }
+    const data=await r.json().catch(()=>null);
+    if(!r.ok||data?.success!==true||!data?.data?.user?.id)return null;
+    return data.data.user;
+  }
+  useEffect(()=>{if(qaPilot)readQaSession().then(setQaSession).catch(()=>{});},[qaPilot]);
+  async function logoutQa(){
+    setQaSessionBusy(true);
+    try{const r=await fetch(`${apiBaseUrl}/auth/logout`,{method:"POST",credentials:"include",headers:{"Content-Type":"application/json"},body:"{}",redirect:"error"});
+      if(!r.ok)throw Error("logout");
+      setQaSession(null);setRegistrationNotice(null);setEmail("");setPassword("");
+    }catch{setError("ไม่สามารถยืนยันการออกจากระบบได้ กรุณาลองใหม่");}
+    finally{setQaSessionBusy(false);}
+  }
 
   const handleBack = () => {
     if (window.history.length > 1) {
@@ -177,12 +200,12 @@ function Auth() {
       signal: controller.signal, credentials:"omit", cache:"no-store", redirect:"error",
     }).then(async res => {
       if (!res.ok) throw new Error("Service unavailable");
-      const actual=parseAuthReadiness(await res.json(), firstPartyAuth && !publicOnly);
+      const actual=parseAuthReadiness(await res.json(), firstPartyAuth && (qaAuthOnly ? qaPilot : !publicOnly));
       if(active)setReadiness(actual);
     }).catch(() => {if(active)setReadiness(unavailableAuth);})
       .finally(() => {clearTimeout(timeout);if(active)setReadinessLoading(false);});
     return () => { active=false;clearTimeout(timeout); controller.abort(); };
-  }, []);
+  }, [qaPilot]);
 
   /** True while the visible error is the "complete the challenge" one. */
   const [turnstileBlockedMessage, setTurnstileBlockedMessage] = useState(false);
@@ -206,8 +229,9 @@ function Auth() {
 
   // An action-specific token must not survive a signup step or login mode change.
   const isCenter = currentSite() === "velcenter";
-  const modeAvailable = !isCenter && (mode === "login" ? readiness.passwordLogin : readiness.verifiedSignup);
-  const challengeAction = mode === "login" ? "password_login" : verificationSent ? "email_signup_complete" : "email_signup_start";
+  const qaPasswordSignup=qaPilot&&readiness.qaPasswordSignup===true;
+  const modeAvailable = !isCenter && (mode === "login" ? readiness.passwordLogin : readiness.verifiedSignup || qaPasswordSignup);
+  const challengeAction = mode === "login" ? "password_login" : qaPasswordSignup ? "password_register" : verificationSent ? "email_signup_complete" : "email_signup_start";
   const turnstile = useTurnstile({ action: challengeAction, enabled: modeAvailable });
   const turnstileRef = turnstile.containerRef;
   const turnstileReady = turnstile.ready;
@@ -470,6 +494,11 @@ function Auth() {
         const code = data?.error?.code as string | undefined;
         throw new Error(t(turnstileMessageKey(code) ?? credentialErrorKey(res.status, code, "login")));
       }
+      if(qaPilot){
+        const testUser=await readQaSession();
+        if(!testUser)throw new Error(t("auth.sessionUnavailable"));
+        setQaSession(testUser);setPassword("");turnstile.consume();return;
+      }
       const confirmedUser = await refetchCurrentUser();
       if (!confirmedUser) throw new Error(t("auth.sessionUnavailable"));
       const target =
@@ -494,22 +523,22 @@ function Auth() {
   const handleEmailPasswordRegister = async (e: React.FormEvent) => {
     e.preventDefault();
     if (submitting || signingIn || memberLoading) return;
-    if (!firstPartyAuth || !readiness.verifiedSignup) { setError(t("auth.serviceUnavailable")); return; }
+    if (!firstPartyAuth || (!readiness.verifiedSignup&&!qaPasswordSignup)) { setError(t("auth.serviceUnavailable")); return; }
     const token = resolveTurnstileToken();
     if (!token) { requireTurnstile(setError); return; }
-    if (verificationSent) {
+    if (verificationSent || qaPasswordSignup) {
       if (password.length < 15 || password.length > 128) {setError(t("auth.strongPassword"));return;}
       if (password !== confirmPassword) {setError(t("auth.passwordMismatch"));return;}
-      if (!displayName.trim() || !EMAIL_VERIFICATION_CODE.test(verificationCode.trim())) {
+      if (!displayName.trim() || (!qaPasswordSignup&&!EMAIL_VERIFICATION_CODE.test(verificationCode.trim()))) {
         setError(t("auth.registrationInvalid"));return;
       }
     }
     setSubmitting(true);setError(null);
     try {
-      const body = verificationSent ? {
+      const body = qaPasswordSignup ? {email:email.trim().toLowerCase(),name:displayName.trim(),password,turnstileToken:token} : verificationSent ? {
         token:verificationCode.trim().toLowerCase(), name:displayName.trim(), password,turnstileToken:token
       } : { email:email.trim().toLowerCase(),turnstileToken:token };
-      const res = await fetch(`${apiBaseUrl}/auth/email/${verificationSent?"complete":"start"}`, {
+      const res = await fetch(`${apiBaseUrl}/auth/${qaPasswordSignup?"password-register":verificationSent?"email/complete":"email/start"}`, {
         method:"POST", headers:{"Content-Type":"application/json"},credentials:"include",redirect:"error",
         body:JSON.stringify(body),
       });
@@ -518,11 +547,11 @@ function Auth() {
         const code=data?.error?.code;
         throw new Error(t(turnstileMessageKey(code)??credentialErrorKey(res.status,code,"register")));
       }
-      if (!verificationSent) {
+      if (!verificationSent&&!qaPasswordSignup) {
         setVerificationSent(true);setRegistrationNotice("auth.verificationSent");
       } else {
         setMode("login");setVerificationSent(false);setVerificationCode("");setPassword("");setConfirmPassword("");
-        setDisplayName("");setRegistrationNotice("auth.verificationComplete");
+        setDisplayName("");setRegistrationNotice(qaPasswordSignup?"auth.qaRegistrationComplete":"auth.verificationComplete");
       }
     } catch(err) {
       setError(err instanceof Error && !(err instanceof TypeError)?err.message:t("auth.serviceUnavailable"));
@@ -540,7 +569,7 @@ function Auth() {
   const busy = signingIn || memberLoading || submitting;
   /** VelCenter is staff-only: no Google, no self-registration. */
   const passwordsMatch = password.length > 0 && password === confirmPassword;
-  const registerMismatch = mode === "register" && verificationSent && !passwordsMatch;
+  const registerMismatch = mode === "register" && (verificationSent||qaPasswordSignup) && !passwordsMatch;
   const submitDisabled = busy || !modeAvailable || readinessLoading || !challengePassed || registerMismatch;
 
   // No login-form flash (spec §92–§97, §99–§100): while the session is still
@@ -548,6 +577,9 @@ function Auth() {
   // effect navigates — show a quiet loading state instead of the login form.
   // The auth state is the source of truth; the form only ever renders for a
   // confirmed UNAUTHENTICATED session.
+  if(qaPilot&&qaSession){
+    return <div className="min-h-screen flex flex-col items-center justify-center bg-background px-4"><Card className="w-full max-w-md"><CardHeader><Logo/><CardTitle>เข้าสู่ระบบทดสอบสำเร็จ</CardTitle><CardDescription>บัญชีทดสอบแยกจากข้อมูลจริง ไม่สามารถซื้อขายหรือเข้าถึงหลังบ้านได้</CardDescription></CardHeader><CardContent className="grid gap-3"><p>{qaSession.name}</p><p className="text-sm break-all">{qaSession.email}</p><p className="text-sm">บทบาท: {qaSession.role}</p>{error&&<p role="alert">{error}</p>}<Button disabled={qaSessionBusy} onClick={logoutQa}>ออกจากระบบทดสอบ</Button></CardContent></Card></div>;
+  }
   if (authLoading || isAuthenticated) {
     return (
       <div className="min-h-screen flex flex-col items-center justify-center bg-background px-4">
@@ -709,6 +741,7 @@ function Auth() {
           </CardHeader>
 
           <CardContent className="grid gap-2.5 px-4 pb-3 pt-2.5">
+            {qaPilot&&<div role="status" className="rounded-squircle-sm bg-amber-50 px-3 py-2 text-xs text-amber-900">สำหรับทดสอบเท่านั้น: ใช้บัญชีที่ได้รับอนุญาต ข้อมูลบัญชีแยกจากระบบจริง ห้ามใช้รหัสผ่านที่ใช้กับบริการอื่น{qaPasswordSignup&&" · สมัครโดยไม่ยืนยันว่าเป็นเจ้าของอีเมล"}</div>}
             {!readinessLoading && !modeAvailable && <div role="status" className="rounded-squircle-sm bg-slate-100 px-3 py-2 text-xs text-slate-600">{t(isCenter ? "auth.staffUnavailable" : "auth.serviceUnavailable")}</div>}
             {registrationNotice && <p role="status" className="text-xs text-brand-strong">{t(registrationNotice)}</p>}
             {!isCenter && (
@@ -849,14 +882,14 @@ function Auth() {
                   disabled={busy || !modeAvailable}
                 />
 
-                {mode === "register" && verificationSent && (
+                {mode === "register" && (verificationSent||qaPasswordSignup) && (
                   <>
                     <Input value={displayName} onChange={e=>setDisplayName(e.target.value)} placeholder={t("auth.displayName")} aria-label={t("auth.displayName")} required maxLength={100} autoComplete="name" disabled={busy || !modeAvailable}/>
-                    <Input value={verificationCode} onChange={e=>setVerificationCode(e.target.value)} placeholder={t("auth.verificationCode")} aria-label={t("auth.verificationCode")} required minLength={64} maxLength={64} autoComplete="one-time-code" disabled={busy || !modeAvailable}/>
-                    <button type="button" className="text-xs text-brand" onClick={()=>{setVerificationSent(false);setVerificationCode("");setRegistrationNotice(null);turnstile.consume();}} disabled={busy}>{t("auth.resendNow")}</button>
+                    {!qaPasswordSignup&&<><Input value={verificationCode} onChange={e=>setVerificationCode(e.target.value)} placeholder={t("auth.verificationCode")} aria-label={t("auth.verificationCode")} required minLength={64} maxLength={64} autoComplete="one-time-code" disabled={busy || !modeAvailable}/>
+                    <button type="button" className="text-xs text-brand" onClick={()=>{setVerificationSent(false);setVerificationCode("");setRegistrationNotice(null);turnstile.consume();}} disabled={busy}>{t("auth.resendNow")}</button></>}
                   </>
                 )}
-                {(mode === "login" || verificationSent) && <div className="grid gap-1">
+                {(mode === "login" || verificationSent || qaPasswordSignup) && <div className="grid gap-1">
                   <div className="relative">
                     <Input
                       id="password"
@@ -877,7 +910,7 @@ function Auth() {
                   )}
                 </div>}
 
-                {mode === "register" && verificationSent && (
+                {mode === "register" && (verificationSent||qaPasswordSignup) && (
                   <div className="grid gap-1">
                     <div className="relative">
                       <Input
@@ -918,7 +951,7 @@ function Auth() {
                       {mode === "login" ? t("auth.login.signingIn") : t("auth.register.signingUp")}
                     </>
                   ) : (
-                    mode === "register" && !verificationSent ? t("auth.sendVerification") : t(`auth.${mode}.submit`)
+                    mode === "register" && !verificationSent && !qaPasswordSignup ? t("auth.sendVerification") : t(`auth.${mode}.submit`)
                   )}
                 </Button>
               </form>

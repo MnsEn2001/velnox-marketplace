@@ -18,3 +18,13 @@ describe("identity release status with injected permission probe",()=>{
   expect((await identityReadiness(env,origin,async()=>{throw Error("db offline");})).passwordLogin).toBe(false);
  });
 });
+
+it("password-only signup is buyer QA-only, disables mail and requires an explicit isolated marker",async()=>{
+ const qa={...env,ENVIRONMENT:"qa",AUTH_QA_PASSWORD_SIGNUP:"1",AUTH_QA_EMAIL:"qa@example.invalid",AUTH_QA_DB_MARKER:"a".repeat(64)};
+ const probe=async()=>({login:true,signup:true});
+ expect((await identityReadiness(qa,origin,probe)).qaPasswordSignup).toBe(true);
+ expect((await identityReadiness(qa,origin,probe)).verifiedSignup).toBe(false);
+ expect((await identityReadiness({...qa,ENVIRONMENT:"production"},origin,probe)).passwordLogin).toBe(false);
+ expect((await identityReadiness({...qa,AUTH_QA_DB_MARKER:undefined},origin,probe)).passwordLogin).toBe(false);
+ expect((await identityReadiness(qa,"https://velseller.pages.dev",probe)).passwordLogin).toBe(false);
+});

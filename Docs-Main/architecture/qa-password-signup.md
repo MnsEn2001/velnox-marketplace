@@ -1,0 +1,6 @@
+# Temporary QA password signup (no messages)
+- Only the isolated `velnox-auth-qa` database with the exact marker, private Worker, and buyer Pages service binding can activate `AUTH_QA_PASSWORD_SIGNUP=1`. Set `AUTH_EMAIL_SIGNUP_ENABLED=0`; do not enable on production.
+- The existing exact QA email allowlist remains. A signup is an unverified test identity, customer only, with no proof of email possession. No email or SMS is sent, and no account linking, password recovery, commerce, seller or staff access is granted.
+- Require an actual Turnstile token with the exact password_register action, rate limit, hashed password, atomic account creation, and explicit login after signup. Session lookup and rotation restrict the QA branch to the same allowlisted buyer; production still requires verified email. Do not reuse real passwords.
+- Keep Google and LINE disabled until independent secure OAuth configuration, verified callback identity and replay/CSRF controls are in place.
+- Acceptance: local SQL concurrency/no-OTP/no ownership proof/production denial; live canonical signup after explicit QA enablement, correct and wrong password, logout/reload and role denial. Do not claim live flows before they actually run.

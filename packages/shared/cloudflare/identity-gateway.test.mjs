@@ -30,7 +30,7 @@ test("status keeps no cookies and never claims unsupported flows ready",async()=
 });
 test("unknown routes, redirect/query payload and mutation without exact origin never reach API",async()=>{
  const old=calls;
- for(const route of ["member-login","password-register","../customer","preauth","password-login?target=evil"]){
+ for(const route of ["member-login","../customer","preauth","password-login?target=evil"]){
   assert.equal((await identityGateway({request:request(route),env})).status,404);
  }
  assert.equal((await identityGateway({request:request("password-login",{method:"POST",headers:{"Content-Type":"application/json"},body:"{}"}),env})).status,403);
@@ -57,4 +57,19 @@ test("readiness only accepts actual booleans; error mapping localizes and no sec
  assert.equal(credentialErrorKey(429,"RATE_LIMITED","register"),"auth.rateLimited");
  assert.equal(EMAIL_VERIFICATION_CODE.test("123456"),false);
  assert.equal(EMAIL_VERIFICATION_CODE.test("a".repeat(64)),true);
+});
+
+test("QA password signup is explicitly advertised and doesn't forward role or tokens",async()=>{
+ const qa={VELNOX_API:{fetch:async r=>{
+  if(r.url.endsWith("/status"))return status({serviceConfigured:true,passwordLogin:true,qaPasswordSignup:true,verifiedSignup:false});
+  assert.deepEqual(await r.json(),{email:"qa@example.invalid",name:"QA",password:"test-password-not-real",turnstileToken:"fixture"});
+  return Response.json({success:true,data:{tokens:{accessToken:"not-visible"}}},{status:201});
+ }}};
+ const p=await (await identityGateway({request:request("status"),env:qa})).json();
+ assert.equal(parseAuthReadiness(p,true).qaPasswordSignup,true);
+ const input={email:"qa@example.invalid",name:"QA",password:"test-password-not-real",turnstileToken:"fixture"};
+ const post=body=>request("password-register",{method:"POST",headers:{"Content-Type":"application/json",Origin:site},body:JSON.stringify(body)});
+ const r=await identityGateway({request:post(input),env:qa});
+ assert.equal(r.status,201);assert.deepEqual(await r.json(),{success:true,data:{}});
+ assert.equal((await identityGateway({request:post({...input,role:"owner"}),env:qa})).status,400);
 });

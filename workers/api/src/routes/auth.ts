@@ -10,7 +10,7 @@ import { REFRESH_COOKIE_NAME } from "@velnox/config";
 import { createClearSessionCookies, createRefreshCookie, createSessionCookie, parseCookies } from "../core/security/cookies.js";
 import { authMiddleware } from "../middleware/auth.js";
 import { InMemoryIdentityRepository, SqlIdentityRepository } from "../modules/identity/identity-repository.js";
-import {requireQaDatabase} from "../modules/identity/qa-database.js";
+import {qaPasswordEmail,requireQaDatabase} from "../modules/identity/qa-database.js";
 import {configuredSignupMailer} from "../modules/identity/signup-mailer.js";
 import { EmailSignupService } from "../modules/identity/email-verification.js";
 import { SqlAuthRateLimiter, type AuthAction } from "../modules/identity/rate-limiter.js";
@@ -19,6 +19,7 @@ import { createNeonClient } from "../core/database/db-client.js";
 import { identitySecret, isLocalIdentity, identityUnavailable, isTrustedAuthOrigin } from "../core/security/identity-policy.js";
 import {identityReadiness} from "../modules/identity/readiness.js";
 import {verifyTurnstileToken,type AuthTurnstileAction} from "../core/security/turnstile.js";
+import {createQaPasswordBuyer} from "../modules/identity/qa-password-signup.js";
 import { verifyJwt } from "../core/security/jwt.js";
 import type { Bindings, Variables } from "../types.js";
 
@@ -32,7 +33,7 @@ function getIdentityService(c: any): IdentityService {
   const env = c.env as Bindings | undefined;
   const jwtSecret=identitySecret(env);
   // Never share a DB service instance or credentials across requests/environments.
-  if(env?.DATABASE_URL)return new IdentityService(new SqlIdentityRepository(createNeonClient(env.DATABASE_URL,env.ENVIRONMENT)),jwtSecret,!isLocalIdentity(env));
+  if(env?.DATABASE_URL)return new IdentityService(new SqlIdentityRepository(createNeonClient(env.DATABASE_URL,env.ENVIRONMENT),qaPasswordEmail(env)),jwtSecret,!isLocalIdentity(env),qaPasswordEmail(env));
 
   if (identityServiceInstance && cachedJwtSecret === jwtSecret) return identityServiceInstance;
 
@@ -77,6 +78,7 @@ async function rateLimit(c:any,action:AuthAction,subject:string) {
 }
 async function signupService(c:any) {
   identitySecret(c.env);
+  if(c.env?.AUTH_QA_PASSWORD_SIGNUP==="1")throw identityUnavailable();
   const mailer=configuredSignupMailer(c.env);
   if(!c.env?.DATABASE_URL||!mailer)throw identityUnavailable();
   const db=createNeonClient(c.env.DATABASE_URL,c.env.ENVIRONMENT);
@@ -116,7 +118,23 @@ authRoutes.post("/email/complete",async c=>{
 });
 
 async function handleRegister(c: any, isPasswordRegister = false) {
-  if(!isLocalIdentity(c.env))throw identityUnavailable();
+  if(!isLocalIdentity(c.env)){
+    const emailAllowed=qaPasswordEmail(c.env);
+    if(!isPasswordRegister||!emailAllowed||c.req.header("Origin")!=="https://velshop.pages.dev")throw identityUnavailable();
+    identitySecret(c.env);
+    const body=await c.req.json().catch(()=>null);
+    const schema=z.object({email:verifyEmailSchema,name:z.string().trim().min(1).max(100),password:passwordSchema.min(15).max(128),turnstileToken:z.string().min(1).max(2048)}).strict();
+    const checked=schema.safeParse(body);
+    if(!checked.success)return c.json({success:false,error:{code:"VALIDATION_ERROR",message:"Invalid registration details."}},400);
+    const {email,name,password}=checked.data;
+    if(email.toLowerCase()!==emailAllowed)throw identityUnavailable();
+    const db=createNeonClient(c.env.DATABASE_URL,c.env.ENVIRONMENT);
+    await requireQaDatabase(c.env,db);
+    await rateLimit(c,"email_start",emailAllowed); // registration shares the existing signup throttle
+    await requireTurnstile(c,body,"password_register");
+    if(!await createQaPasswordBuyer(db,c.env,{email,name,password}))return c.json({success:false,error:{code:"CONFLICT",message:"Account already exists."}},409);
+    return c.json({success:true,data:{message:"Test account created; sign in to continue."}},201);
+  }
   const rawBody = (await c.req.json().catch(() => ({}))) || {};
   const email = typeof rawBody.email === "string" ? rawBody.email.trim().toLowerCase() : "";
   const name =

@@ -11,7 +11,7 @@ import { useCallback, useEffect, useState } from "react";
 
 // ─── API Base URL ───────────────────────────────────────────────────────────
 
-import { apiBaseUrl as API_BASE, authBaseUrl as AUTH_BASE, firstPartyAuth } from "./sites";
+import { apiBaseUrl as API_BASE, authBaseUrl as AUTH_BASE, firstPartyAuth, qaAuthOnly } from "./sites";
 
 // ─── Types ──────────────────────────────────────────────────────────────────
 
@@ -107,7 +107,7 @@ function notifyAuthListeners() {
 
 let refreshInFlight: Promise<boolean> | null = null;
 export async function tryRefreshToken(): Promise<boolean> {
-  if (!firstPartyAuth || publicOnly) return false;
+  if (!firstPartyAuth || publicOnly || qaAuthOnly) return false;
   if (!refreshInFlight) {
     refreshInFlight = (async () => {
       try {
@@ -123,7 +123,7 @@ export async function tryRefreshToken(): Promise<boolean> {
 }
 
 async function fetchCurrentUser(): Promise<ApiUser | null> {
-  if (!firstPartyAuth || publicOnly) return null;
+  if (!firstPartyAuth || publicOnly || qaAuthOnly) return null;
   try {
     const token = getStoredAccessToken();
     const headers: Record<string, string> = {};
@@ -297,7 +297,7 @@ export function useAuth() {
 
   useEffect(() => {
     // If auth hasn't been initialized yet, or token exists but not authenticated, fetch now
-    if (publicOnly) return;
+    if (publicOnly || qaAuthOnly) return;
     const hasToken = getStoredAccessToken() !== null;
     if (authState.isLoading || (!authState.isAuthenticated && hasToken)) {
       initAuth().then(() => setState({ ...authState }));
@@ -306,9 +306,9 @@ export function useAuth() {
   }, []);
 
   return {
-    isLoading: publicOnly ? false : state.isLoading,
-    isAuthenticated: !publicOnly && state.isAuthenticated,
-    user: publicOnly ? null : state.user,
+    isLoading: publicOnly || qaAuthOnly ? false : state.isLoading,
+    isAuthenticated: !publicOnly && !qaAuthOnly && state.isAuthenticated,
+    user: publicOnly || qaAuthOnly ? null : state.user,
     signIn: async () => { throw new Error("Use redirect-based sign-in"); },
     signOut,
   };
