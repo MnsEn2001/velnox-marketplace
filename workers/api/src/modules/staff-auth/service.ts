@@ -17,6 +17,8 @@ export interface StaffAuthConfig{
  databaseMarker?:string;
  encryptionKey?:string;
  rateLimitKey?:string;
+ /** Optional service-level allowlist; mandatory for the HTTP prelaunch entry. */
+ allowedEmails?:readonly string[];
 }
 interface StaffRow{
  user_id:string;
@@ -54,13 +56,25 @@ export class StaffAuthService{
  private async assertEnabled(origin:string){
    const c=this.config;
    if(origin!==CENTER_ORIGIN||c.environment!=="qa"||c.enabled!=="1"||!SID.test(c.databaseMarker??"")||
-      !validStaffKey(c.encryptionKey)||!validStaffKey(c.rateLimitKey)||c.encryptionKey===c.rateLimitKey)throw identityUnavailable();
+      !validStaffKey(c.encryptionKey)||!validStaffKey(c.rateLimitKey)||c.encryptionKey===c.rateLimitKey||c.databaseMarker===c.encryptionKey||c.databaseMarker===c.rateLimitKey)throw identityUnavailable();
    // Marker must be explicitly present in the target database; no ordinary production activation.
    try{
      const marker=await this.db.query<{ok:boolean}>("SELECT EXISTS(SELECT 1 FROM public.velnox_qa_environment WHERE marker=$1) AS ok",[c.databaseMarker]);
      if(marker.rows[0]?.ok!==true)throw identityUnavailable();
    }catch{throw identityUnavailable();}
  }
+ async ready(origin:string):Promise<boolean>{
+   try {
+     await this.assertEnabled(origin);
+     // A valid marker by itself is not proof an operator is actually provisioned.
+     const result=await this.db.query<{ok:boolean}>(`SELECT EXISTS(SELECT 1
+       FROM public.center_staff_credentials a JOIN public.users u ON u.id=a.user_id
+       WHERE a.enabled AND u.status='active' AND u.role=a.assigned_role
+       AND ($1::text[] IS NULL OR lower(u.email)=ANY($1::text[]))) AS ok`,[this.config.allowedEmails??null]);
+     return result.rows[0]?.ok===true;
+   } catch { return false; }
+ }
+ private emailAllowed(email:string){return !this.config.allowedEmails||this.config.allowedEmails.includes(email.toLowerCase());}
  private async rateLimit(ip:string,email:string){
    if(!ip||ip.length>64||!/^[a-f0-9.:]+$/i.test(ip))throw INVALID();
    const [ipHash,accountHash]=await Promise.all([fingerprint(this.config.rateLimitKey!,"staff-ip:"+ip),fingerprint(this.config.rateLimitKey!,"staff-account:"+email)]);
@@ -78,9 +92,9 @@ export class StaffAuthService{
    const email=input.email.trim().toLowerCase();
    await this.rateLimit(ip,email);
    return this.db.transaction(async tx=>{
-     const row=(await tx.query<StaffRow>(`SELECT a.user_id,u.email,u.name,a.assigned_role,a.password_hash,a.totp_secret_box,a.credential_version,a.last_totp_counter
+     const row=this.emailAllowed(email)?(await tx.query<StaffRow>(`SELECT a.user_id,u.email,u.name,a.assigned_role,a.password_hash,a.totp_secret_box,a.credential_version,a.last_totp_counter
        FROM public.center_staff_login_user($1) u JOIN public.center_staff_credentials a ON a.user_id=u.id
-       WHERE u.role=a.assigned_role AND a.enabled FOR UPDATE OF a`,[email])).rows[0];
+       WHERE u.role=a.assigned_role AND a.enabled FOR UPDATE OF a`,[email])).rows[0]:undefined;
      // Always run PBKDF2, even when there is no explicitly provisioned account.
      const valid=await verifyPassword(input.password,row?.password_hash??DUMMY);
      if(!row||!valid||!STAFF_ROLES.has(row.assigned_role))throw INVALID();
@@ -110,7 +124,7 @@ export class StaffAuthService{
      WHERE s.token_hash=$1 AND s.audience='velcenter' AND s.revoked_at IS NULL AND s.expires_at>now()
        AND a.enabled AND a.credential_version=s.credential_version AND a.assigned_role=s.assigned_role
        AND u.status='active' AND u.role=a.assigned_role`,[await hashToken(token)])).rows[0];
-   if(!row||!STAFF_ROLES.has(row.assigned_role))throw INVALID();
+   if(!row||!STAFF_ROLES.has(row.assigned_role)||!this.emailAllowed(row.email))throw INVALID();
    return principal(row);
  }
  async logout(token:string,origin:string){

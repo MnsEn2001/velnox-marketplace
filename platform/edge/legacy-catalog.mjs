@@ -2,7 +2,7 @@ const ORIGIN="https://velshop.pages.dev";
 const ID=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const paths=new Set(["/api/products/catalog","/api/categories","/api/categories/tree","/api/categories/stats","/api/shops"]);
 const sorts={newest:"created_at DESC,id",popular:"review_count DESC,created_at DESC,id",rating:"rating DESC,created_at DESC,id",price_asc:"price_satang ASC,id",price_desc:"price_satang DESC,id"};
-export function matchLegacy(path){return paths.has(path)||(/^\/api\/products\/[^/]+$/.test(path)&&ID.test(path.split("/").at(-1)));}
+export function matchLegacy(path){return paths.has(path)||(/^\/api\/(?:products|shops)\/[^/]+$/.test(path)&&ID.test(path.split("/").at(-1)));}
 const json=(data,status=200,headers={})=>new Response(JSON.stringify(data),{status,headers:{"Content-Type":"application/json; charset=utf-8","Cache-Control":"no-store","Vary":"Origin","X-Content-Type-Options":"nosniff",...headers}});
 const err=(code,status,headers)=>json({success:false,error:{code}},status,headers);
 const ok=(data,headers)=>json({success:true,data},200,headers);
@@ -31,6 +31,18 @@ export function product(row,variants){
  if(variants)out.variants=variants.map(v=>({id:v.id,productId:v.product_id,name:v.name,price:Number(v.price_satang)/100,stock:Number(v.stock),sku:null,status:"active",sortOrder:0}));
  return out;
 }
+// Storefront metadata is derived exclusively from the published-product view.
+ // Unavailable profile/aggregate fields stay null instead of inventing data.
+export function publicShop(rows){
+ if(!rows.length)return null;
+ const first=rows[0],total=Number(first.product_count);
+ if(!Number.isSafeInteger(total)||total<rows.length||
+    rows.some(row=>row.shop_id!==first.shop_id||row.seller_id!==first.seller_id))throw Error("bad shop");
+ return {shop:{id:first.shop_id,sellerId:first.seller_id,name:first.store_name,slug:first.shop_slug,
+  description:null,logo:null,cover:null,imageUrl:null,announcement:null,status:"active",currency:"THB",
+  createdAt:null,productCount:total,orderCount:null,rating:null,reviewCount:null},
+  products:rows.map(row=>product(row)),total};
+}
 export function tree(rows){
  const map=new Map(rows.map(r=>[r.slug,{id:r.slug,slug:r.slug,name:r.name,display_name:r.name,parentId:r.parent_slug,level:r.level,productCount:Number(r.product_count),children:[]}]));
  const roots=[];for(const node of map.values()){if(node.parentId&&map.has(node.parentId))map.get(node.parentId).children.push(node);else roots.push(node);}return roots;
@@ -40,6 +52,10 @@ export async function readLegacy(connection,kind,params){
  try{
  if(kind==="categories")return tree(await sql`SELECT c.*, (SELECT count(*)::int FROM public.velnox_original_storefront_products p WHERE p.category_slug=c.slug) AS product_count FROM public.velnox_marketplace_public_categories c ORDER BY c.level,c.sort_order,c.slug LIMIT 256`);
  if(kind==="shops")return await sql`SELECT shop_id AS id,store_name AS name,count(*)::int AS "productCount" FROM public.velnox_original_storefront_products GROUP BY shop_id,store_name ORDER BY store_name,shop_id LIMIT 256`;
+ if(kind==="shop-detail"){
+   const rows=await sql`SELECT p.*,count(*) OVER() AS product_count FROM public.velnox_original_storefront_products p WHERE p.shop_id=${params.id} ORDER BY p.created_at DESC,p.id LIMIT 100`;
+   return publicShop(rows);
+ }
  if(kind==="detail"){const rows=await sql`SELECT * FROM public.velnox_original_storefront_products WHERE id=${params.id}`;if(!rows.length)return null;const vs=await sql`SELECT * FROM public.velnox_original_storefront_variants WHERE product_id=${params.id} ORDER BY id LIMIT 100`;return product(rows[0],vs);}
  const a=params;
  const filter=sql`FROM public.velnox_original_storefront_products p WHERE (${a.q}='' OR strpos(lower(title),lower(${a.q}))>0) AND (${a.category}='' OR category_slug IN(SELECT slug FROM public.velnox_marketplace_public_categories WHERE slug=${a.category} OR parent_slug=${a.category} OR root_slug=${a.category})) AND (${a.shop}='' OR shop_id=${a.shop}) AND price_satang BETWEEN ${a.min} AND ${a.max} AND (NOT ${a.inStock}::boolean OR stock>0) AND (NOT ${a.onSale}::boolean OR original_price>price_satang) AND rating>=${a.rating}`;
@@ -53,7 +69,7 @@ export function makeLegacy(read=readLegacy){return async(request,env,url)=>{
  const cors=origin?{"Access-Control-Allow-Origin":ORIGIN,"Access-Control-Allow-Credentials":"true"}:{};
  if(request.method==="OPTIONS"&&origin&&request.headers.get("Access-Control-Request-Method")==="GET")return new Response(null,{status:204,headers:{...cors,"Access-Control-Allow-Methods":"GET","Access-Control-Allow-Headers":"Authorization, Content-Type","Vary":"Origin"}});
  if(request.method!=="GET")return err("METHOD_NOT_ALLOWED",405,cors);
- let kind,params;try{if(url.pathname==="/api/products/catalog"){kind="list";params=parseLegacy(url.searchParams);}else if(url.pathname.startsWith("/api/categories"))kind="categories";else if(url.pathname==="/api/shops")kind="shops";else{kind="detail";params={id:url.pathname.split("/").at(-1)};}}catch{return err("INVALID_QUERY",400,cors);}
+ let kind,params;try{if(url.pathname==="/api/products/catalog"){kind="list";params=parseLegacy(url.searchParams);}else if(url.pathname.startsWith("/api/categories"))kind="categories";else if(url.pathname==="/api/shops")kind="shops";else if(url.pathname.startsWith("/api/shops/")){kind="shop-detail";params={id:url.pathname.split("/").at(-1)};}else{kind="detail";params={id:url.pathname.split("/").at(-1)};}}catch{return err("INVALID_QUERY",400,cors);}
  const dsn=env.CATALOG_DB?.connectionString;if(!dsn)return err("CATALOG_NOT_CONFIGURED",503,cors);
  try{const data=await read(dsn,kind,params);return data===null?err("NOT_FOUND",404,cors):ok(data,cors);}catch{return err("CATALOG_UNAVAILABLE",503,cors);}
 };}

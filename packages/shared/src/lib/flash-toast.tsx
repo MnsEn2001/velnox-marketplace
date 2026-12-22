@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect } from "react";
-import { useCenterFlash, type CenterFlashOptions, type CenterFlashTone } from "@velnox/shared/components/ui/center-flash";
+import { useCenterFlash, type CenterFlashOptions, type CenterFlashTone } from "../components/ui/center-flash";
 
 /**
  * flash-toast — ONE notification surface for the whole shop.

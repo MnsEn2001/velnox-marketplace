@@ -39,7 +39,7 @@ import {
   Trash2,
 } from "lucide-react";
 import { useCallback, useMemo, useState } from "react";
-import { Link, useNavigate } from "react-router";
+import { Link, Navigate, useNavigate } from "react-router";
 
 /**
  * Identity of a cart row for the QUANTITY stepper — `setQty` addresses a line
@@ -141,8 +141,7 @@ export default function ShopCart() {
 
   // ── Redirect unauthenticated ─────────────────────────────────────
   if (!isLoading && !isAuthenticated) {
-    navigate("/auth?returnTo=/cart", { replace: true });
-    return null;
+    return <Navigate to="/auth?returnTo=%2Fcart" replace />;
   }
 
   const handleSetQty = async (line: CartLine, qty: number) => {

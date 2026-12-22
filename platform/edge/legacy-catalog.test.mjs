@@ -22,3 +22,22 @@ test("exact price and stock mapped from public data, no private fields",()=>{
  assert.throws(()=>parseLegacy(new URLSearchParams("sortBy=invalid")));
  assert.deepEqual(tree([{slug:"root",name:"Root",parent_slug:null,level:1,product_count:0},{slug:"child",name:"Child",parent_slug:"root",level:2,product_count:1}])[0].children.map(x=>x.slug),["child"]);
 });
+
+test("public shop detail: published products only, scoped shop id, safe fields",async()=>{
+ const sid="de000000-0000-4000-8000-000000000300";
+ const row={id:"p",title:"test",shop_id:sid,seller_id:"seller",store_name:"Shop",shop_slug:"shop",price_satang:12900,stock:35,
+ original_price:null,created_at:"2026-01-01",updated_at:"2026-01-01",review_count:0,product_count:1,secret:"private"};
+ const {publicShop}=await import("./legacy-catalog.mjs");
+ const h=makeLegacy(async(_dsn,kind,p)=>{assert.equal(kind,"shop-detail");assert.equal(p.id,sid);return publicShop([row])});
+ const path="/api/shops/"+sid;
+ assert(matchLegacy(path));assert(!matchLegacy("/api/shops/not-an-id"));assert(!matchLegacy(path+"/orders"));
+ const response=await call(h,req(path));assert.equal(response.status,200);
+ const {data}=await response.json();assert.equal(data.shop.id,sid);assert.equal(data.shop.productCount,1);
+ assert.equal(data.shop.orderCount,null);assert.equal(data.shop.rating,null);assert.equal(data.products[0].price,129);
+ assert.equal(data.products[0].inventory.available,35);assert.equal(data.products[0].shopId,sid);
+ assert(!("secret" in data.products[0]));assert(!("secret" in data.shop));
+ assert.equal((await call(h,req(path,"GET",{Origin:"https://example.invalid"}))).status,403);
+ assert.equal((await call(h,req(path,"POST"))).status,405);
+ assert.equal((await call(makeLegacy(async()=>publicShop([])),req(path))).status,404);
+ assert.throws(()=>publicShop([row,{...row,shop_id:"different-shop"}]));
+});

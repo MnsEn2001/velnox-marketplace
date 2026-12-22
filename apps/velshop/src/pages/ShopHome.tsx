@@ -187,7 +187,16 @@ export default function ShopHome() {
     return () => { alive = false; };
   }, [isAuthenticated, myWishlist]);
 
-  const products = useMemo(() => productsData.data ?? [], [productsData.data]);
+  // The catalog API returns a paginated { items, total } envelope; the
+  // legacy endpoint can also return an array. Never iterate the envelope.
+  const products = useMemo<StoreProduct[]>(() => {
+    const raw: unknown = productsData.data;
+    if (Array.isArray(raw)) return raw;
+    if (raw && typeof raw === "object" && "items" in raw && Array.isArray(raw.items)) {
+      return raw.items;
+    }
+    return [];
+  }, [productsData.data]);
 
   const popularCategories = useMemo(() => {
     const counts = new globalThis.Map<string, number>();
