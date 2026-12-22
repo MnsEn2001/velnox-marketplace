@@ -174,6 +174,14 @@ export class IdentityService {
     return this.userToAuthUser(user);
   }
 
+  /** Only call with the result of the verified, isolated Google QA resolver. */
+  async issueQaGoogleSession(user:UserRecord):Promise<AuthSessionData>{
+    if(!this.strictMarketplace||!this.qaBuyerEmail||user.email.toLowerCase()!==this.qaBuyerEmail||
+       user.role!=="customer"||user.status!=="active"||!user.email_verified_at||user.password_hash)
+      throw Object.assign(new Error("Google account unavailable."),{status:401,code:"UNAUTHORIZED"});
+    return {user:this.userToAuthUser(user),tokens:await this.generateDualTokens(user)};
+  }
+
   async loginWithOAuth(
     provider: "google" | "line",
     providerUserId: string,

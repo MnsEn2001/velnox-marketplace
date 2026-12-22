@@ -1731,6 +1731,9 @@ export const my = {
     // ---- Google OAuth (primary login) ----
     welcome: "Velnox သို့ ကြိုဆိုပါသည်",
     googleDesc: "သင့်ဂူဂလ် အကောင့်ဖြင့် ဝင်ရောက်ပါ",
+    googleVerifyFirst: "လူသားဖြစ်ကြောင်း စစ်ဆေးပြီး Google ဖြင့် ဆက်လုပ်ပါ။",
+    usePasswordInstead: "စကားဝှက်သုံးမည်",
+    googleConflict: "ဤစမ်းသပ်အီးမေးလ်သည် အခြားဝင်ရောက်နည်းကို အသုံးပြုထားသည်။ မူရင်းနည်းဖြင့် ဝင်ပါ။",
     googleContinue: "ဂူဂလ်ဖြင့် ဆက်လက်လုပ်ဆောင်ပါ",
     signingInGoogle: "ဂူဂလ်နှင့် ဆက်ဆံနေသည်...",
     googleError: "ဂူဂလ်ဖြင့် ဝင်ရောက်လို့ မရပါ — ထပ်ကြိုးစားပါ",

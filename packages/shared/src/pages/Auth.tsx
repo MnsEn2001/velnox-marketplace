@@ -185,6 +185,7 @@ function Auth() {
   };
 
   const [mode, setMode] = useState<"login" | "register">("login");
+  const [googleIntent,setGoogleIntent]=useState(false);
   const [error, setError] = useState<string | null>(null);
   const [readiness, setReadiness] = useState(unavailableAuth);
   const [readinessLoading, setReadinessLoading] = useState(true);
@@ -231,8 +232,9 @@ function Auth() {
   const isCenter = currentSite() === "velcenter";
   const qaPasswordSignup=qaPilot&&readiness.qaPasswordSignup===true;
   const modeAvailable = !isCenter && (mode === "login" ? readiness.passwordLogin : readiness.verifiedSignup || qaPasswordSignup);
-  const challengeAction = mode === "login" ? "password_login" : qaPasswordSignup ? "password_register" : verificationSent ? "email_signup_complete" : "email_signup_start";
-  const turnstile = useTurnstile({ action: challengeAction, enabled: modeAvailable });
+  const googleReady=qaPilot&&currentSite()==="velshop"&&firstPartyAuth&&readiness.qaGoogleLogin===true;
+  const challengeAction = googleReady&&googleIntent ? "google_start" : mode === "login" ? "password_login" : qaPasswordSignup ? "password_register" : verificationSent ? "email_signup_complete" : "email_signup_start";
+  const turnstile = useTurnstile({ action: challengeAction, enabled: modeAvailable||(googleReady&&googleIntent) });
   const turnstileRef = turnstile.containerRef;
   const turnstileReady = turnstile.ready;
 
@@ -285,10 +287,16 @@ function Auth() {
   // challenge was not solved (or the proof expired), so say so plainly instead
   // of leaving the customer on a silent page.
   useEffect(() => {
+    if (qaPilot) {
+      const callbackError=searchParams.get("error");
+      const key=callbackError==="google_cancelled"?"auth.googleCancelled":callbackError==="google_conflict"?"auth.googleConflict":callbackError==="google_failed"?"auth.googleError":null;
+      if(key)setError(t(key));
+      return;
+    }
     if (searchParams.get("error") === "preauth_required") {
       setError(t("auth.turnstile.required"));
     }
-  }, [searchParams, t]);
+  }, [searchParams, t, qaPilot]);
 
   // Close the language menu on an outside click or Escape.
   useEffect(() => {
@@ -316,7 +324,7 @@ function Auth() {
   // Google's Account Chooser. The marker survives the navigation
   // (sessionStorage) and is removed once the state settles.
   useEffect(() => {
-    if (authLoading) return;
+    if (authLoading || qaPilot) return;
     const raw = sessionStorage.getItem(GOOGLE_AUTH_START_KEY);
     if (raw === null) return;
     const hasToken = getStoredAccessToken() !== null;
@@ -337,7 +345,7 @@ function Auth() {
       setError(t("auth.googleCancelled"));
     }, 4000);
     return () => window.clearTimeout(timer);
-  }, [authLoading, isAuthenticated, searchParams, t]);
+  }, [authLoading, isAuthenticated, searchParams, t, qaPilot]);
 
   /**
    * Start the Google OAuth flow.
@@ -367,59 +375,39 @@ function Auth() {
   );
 
   const handleGoogleSignIn = async () => {
-    if (!firstPartyAuth) return;
-    if (signingInRef.current) return;
-    const googleToken = resolveTurnstileToken();
-    if (!googleToken) {
-      requireTurnstile(setError);
+    if (!googleReady||signingInRef.current||submitting) return;
+    setError(null);
+    if (!googleIntent) {
+      // A password or registration token cannot authorize Google OAuth.
+      // The first click switches the existing widget to google_start.
+      setGoogleIntent(true);
+      setTurnstileBlockedMessage(false);
       return;
     }
-    signingInRef.current = true;
-    setSigningIn(true);
-    setError(null);
+    const googleToken=resolveTurnstileToken();
+    if(!googleToken){requireTurnstile(setError);return;}
+    signingInRef.current=true;setSigningIn(true);
     try {
-      // ── PRE-AUTH PROOF ────────────────────────────────────────────────
-      // GET /auth/google is a full-page navigation and cannot carry a body,
-      // so the challenge is exchanged for a short-lived one-time proof cookie
-      // first. The backend refuses to start OAuth without it, which is what
-      // stops anyone from driving the redirect directly.
-      const proofRes = await fetch(`${apiBaseUrl}/auth/preauth`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        credentials: "include",
-        body: JSON.stringify({ turnstileToken: googleToken }),
+      const res=await fetch(`${apiBaseUrl}/auth/google/start`,{
+        method:"POST",credentials:"include",headers:{"Content-Type":"application/json"},redirect:"error",
+        body:JSON.stringify({turnstileToken:googleToken}),
       });
-      if (!proofRes.ok) {
-        const payload = await proofRes.json().catch(() => null);
-        const code = payload?.error?.code as string | undefined;
-        turnstile.consume();
-        // Say what actually happened. Previously every rejection — including a
-        // missing server secret or a hostname mismatch — was reported as
-        // "please complete the bot verification first", which sent the
-        // customer round the loop even though the challenge was solved.
-        const messageKey = turnstileMessageKey(code);
-        throw new Error(messageKey ? t(messageKey) : t("auth.turnstile.notConfigured"));
+      const data=await res.json().catch(()=>null);
+      if(!res.ok||data?.success!==true){
+        const key=turnstileMessageKey(data?.error?.code);
+        throw new Error(t(key??(res.status===429?"auth.rateLimited":res.status>=500?"auth.serviceUnavailable":"auth.googleError")));
       }
-
-      sessionStorage.setItem(GOOGLE_AUTH_START_KEY, String(Date.now()));
-      const apiBase = apiBaseUrl;
-      const backendReturnTo = returnTo || "/";
-      const origin = window.location.origin;
-      window.location.href = `${apiBase}/auth/google?returnTo=${encodeURIComponent(backendReturnTo)}&origin=${encodeURIComponent(origin)}`;
-    } catch (error) {
-      const kind = classifyGoogleError(error);
-      console.error(`[auth] Google sign-in failed (${kind})`);
-      sessionStorage.removeItem(GOOGLE_AUTH_START_KEY);
-      // A custom message (turnstile failure) is more useful than the generic
-      // Google copy, so prefer it when present.
-      setError(
-        error instanceof Error && error.message && !/^Network|Failed to fetch/i.test(error.message)
-          ? error.message
-          : t(ERROR_MESSAGE_KEYS[kind]),
-      );
-    } finally {
-      signingInRef.current = false;
-      setSigningIn(false);
+      const target=new URL(data?.data?.authorizationUrl);
+      if(target.origin!=="https://accounts.google.com"||target.pathname!=="/o/oauth2/v2/auth"||
+         target.searchParams.get("redirect_uri")!=="https://velshop.pages.dev/api/auth/google/callback"||
+         target.username||target.password||target.hash)throw new Error(t("auth.googleError"));
+      window.location.assign(target.toString());
+    }catch(error){
+      const kind=classifyGoogleError(error);
+      setError(error instanceof Error&&!(error instanceof TypeError)?error.message:t(ERROR_MESSAGE_KEYS[kind]));
+      turnstile.consume();
+    }finally{
+      signingInRef.current=false;setSigningIn(false);
     }
   };
 
@@ -466,6 +454,7 @@ function Auth() {
 
   const handleEmailPasswordLogin = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (googleIntent) return;
     if (!firstPartyAuth || !readiness.passwordLogin) { setError(t("auth.serviceUnavailable")); return; }
     // Double-submit guard (a second Enter press while in flight).
     if (submitting || signingIn || memberLoading) return;
@@ -522,7 +511,7 @@ function Auth() {
 
   const handleEmailPasswordRegister = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (submitting || signingIn || memberLoading) return;
+    if (submitting || signingIn || memberLoading || googleIntent) return;
     if (!firstPartyAuth || (!readiness.verifiedSignup&&!qaPasswordSignup)) { setError(t("auth.serviceUnavailable")); return; }
     const token = resolveTurnstileToken();
     if (!token) { requireTurnstile(setError); return; }
@@ -570,7 +559,7 @@ function Auth() {
   /** VelCenter is staff-only: no Google, no self-registration. */
   const passwordsMatch = password.length > 0 && password === confirmPassword;
   const registerMismatch = mode === "register" && (verificationSent||qaPasswordSignup) && !passwordsMatch;
-  const submitDisabled = busy || !modeAvailable || readinessLoading || !challengePassed || registerMismatch;
+  const submitDisabled = busy || googleIntent || !modeAvailable || readinessLoading || !challengePassed || registerMismatch;
 
   // No login-form flash (spec §92–§97, §99–§100): while the session is still
   // loading — or right after authentication resolved but before the redirect
@@ -753,7 +742,7 @@ function Auth() {
                 <button
                   role="tab"
                   aria-selected={mode === "login"}
-                  onClick={() => { setMode("login"); setError(null); setRegistrationNotice(null); setVerificationSent(false); setVerificationCode(""); }}
+                  onClick={() => { setGoogleIntent(false); setMode("login"); setError(null); setRegistrationNotice(null); setVerificationSent(false); setVerificationCode(""); }}
                   className={`flex-1 rounded-squircle-sm py-1.5 text-xs font-medium transition-colors ${
                     mode === "login" ? "bg-white text-slate-900 shadow-sm" : "text-slate-500 hover:text-slate-700"
                   }`}
@@ -763,7 +752,7 @@ function Auth() {
                 <button
                   role="tab"
                   aria-selected={mode === "register"}
-                  onClick={() => { setMode("register"); setError(null); setRegistrationNotice(null); }}
+                  onClick={() => { setGoogleIntent(false); setMode("register"); setError(null); setRegistrationNotice(null); }}
                   className={`flex-1 rounded-squircle-sm py-1.5 text-xs font-medium transition-colors ${
                     mode === "register" ? "bg-white text-slate-900 shadow-sm" : "text-slate-500 hover:text-slate-700"
                   }`}
@@ -779,7 +768,7 @@ function Auth() {
                 variant="outline"
                 className="h-11 w-full gap-2.5 rounded-squircle border-slate-300 bg-white text-sm font-medium text-slate-700 shadow-sm transition-colors hover:bg-slate-50"
                 onClick={handleGoogleSignIn}
-                disabled
+                disabled={!googleReady||busy||(googleIntent&&!challengePassed)}
               >
                 {signingIn ? (
                   <>
@@ -804,6 +793,10 @@ function Auth() {
                 LINE Login
               </Button>
             </div>
+            {googleIntent&&googleReady&&<div role="status" className="text-xs text-muted-foreground">
+              {t("auth.googleVerifyFirst")}
+              <button type="button" className="ml-2 text-brand underline" disabled={busy} onClick={()=>{setGoogleIntent(false);setError(null);setTurnstileBlockedMessage(false);}}>{t("auth.usePasswordInstead")}</button>
+            </div>}
 
             <div className="relative">
               <div className="absolute inset-0 flex items-center">
@@ -845,7 +838,7 @@ function Auth() {
                   {passwordToggle(showPassword, () => setShowPassword(!showPassword), showPassword ? t("auth.hidePassword") : t("auth.showPassword"))}
                 </div>
 
-                {modeAvailable && turnstileBlock}
+                {(modeAvailable||(googleReady&&googleIntent)) && turnstileBlock}
 
                 {memberError && errorBox(memberError)}
 
@@ -936,7 +929,7 @@ function Auth() {
                   </div>
                 )}
 
-                {modeAvailable && turnstileBlock}
+                {(modeAvailable||(googleReady&&googleIntent)) && turnstileBlock}
 
                 {error && errorBox(error)}
 

@@ -2,15 +2,16 @@ import type {Bindings} from "../../types.js";
 import {createNeonClient} from "../../core/database/db-client.js";
 import {identitySecret,isTrustedAuthOrigin,isLocalIdentity} from "../../core/security/identity-policy.js";
 import {qaPasswordEmail,requireQaDatabase} from "./qa-database.js";
+import {qaGoogleConfig,GOOGLE_ORIGIN} from "./qa-google.js";
 import {configuredSignupMailer} from "./signup-mailer.js";
-type Ready={serviceConfigured:boolean;staffLogin:false;legacySignup:false;passwordLogin:boolean;verifiedSignup:boolean;qaPasswordSignup?:boolean};
+type Ready={serviceConfigured:boolean;staffLogin:false;legacySignup:false;passwordLogin:boolean;verifiedSignup:boolean;qaPasswordSignup?:boolean;qaGoogleLogin?:boolean};
 const disabled=():Ready=>({serviceConfigured:false,staffLogin:false,legacySignup:false,passwordLogin:false,verifiedSignup:false});
-type Probe=(env:Bindings)=>Promise<{login:boolean;signup:boolean}>;
+type Probe=(env:Bindings)=>Promise<{login:boolean;signup:boolean;google?:boolean}>;
 const probePermissions:Probe=async env=>{
  const db=createNeonClient(env.DATABASE_URL!,env.ENVIRONMENT);
  await requireQaDatabase(env,db);
  // Reads schema/permission metadata only, never personal details. Missing schema is not ready.
- const r=await db.query<{login:boolean;signup:boolean}>(`SELECT
+ const r=await db.query<{login:boolean;signup:boolean;google?:boolean}>(`SELECT
   (has_column_privilege('public.users','email_verified_at','SELECT')
    AND has_table_privilege('public.users','SELECT')
    AND has_table_privilege('public.refresh_tokens','SELECT')
@@ -23,7 +24,13 @@ const probePermissions:Probe=async env=>{
    AND has_table_privilege('public.auth_identities','INSERT')
    AND has_table_privilege('public.auth_signup_challenges','SELECT')
    AND has_table_privilege('public.auth_signup_challenges','INSERT')
-   AND has_table_privilege('public.auth_signup_challenges','UPDATE')) AS signup`);
+   AND has_table_privilege('public.auth_signup_challenges','UPDATE')) AS signup,
+  (has_table_privilege('public.auth_identities','SELECT')
+   AND has_table_privilege('public.auth_identities','INSERT')
+   AND has_table_privilege('public.users','INSERT')
+   AND has_table_privilege(to_regclass('public.velnox_qa_google_states'),'SELECT')
+   AND has_table_privilege(to_regclass('public.velnox_qa_google_states'),'INSERT')
+   AND has_table_privilege(to_regclass('public.velnox_qa_google_states'),'DELETE')) AS google`);
  return r.rows[0]??{login:false,signup:false};
 };
 export async function identityReadiness(env:Bindings|undefined,origin:string|undefined,probe:Probe=probePermissions):Promise<Ready>{
@@ -37,6 +44,7 @@ export async function identityReadiness(env:Bindings|undefined,origin:string|und
   const passwordLogin=result.login===true;
   const qaPasswordSignup=passwordLogin&&result.signup===true&&!!qaPasswordEmail(env)&&origin==="https://velshop.pages.dev";
   const verifiedSignup=passwordLogin&&result.signup===true&&env.AUTH_QA_PASSWORD_SIGNUP!=="1"&&configuredSignupMailer(env)!==null;
-  return {serviceConfigured:passwordLogin,staffLogin:false,legacySignup:false,passwordLogin,verifiedSignup,...(qaPasswordSignup?{qaPasswordSignup:true}: {})};
+  const qaGoogleLogin=passwordLogin&&result.google===true&&origin===GOOGLE_ORIGIN&&!!qaGoogleConfig(env);
+  return {serviceConfigured:passwordLogin,staffLogin:false,legacySignup:false,passwordLogin,verifiedSignup,...(qaPasswordSignup?{qaPasswordSignup:true}: {}),...(qaGoogleLogin?{qaGoogleLogin:true}:{})};
  }catch{return disabled();}
 }

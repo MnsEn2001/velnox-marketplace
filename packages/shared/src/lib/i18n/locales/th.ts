@@ -1622,6 +1622,9 @@ export const th = {
     // ---- Google OAuth (primary login) ----
     welcome: "ยินดีต้อนรับสู่ Velnox",
     googleDesc: "เข้าสู่ระบบด้วยบัญชี Google ของคุณ",
+    googleVerifyFirst: "ยืนยันว่าไม่ใช่บอท แล้วกดดำเนินการต่อด้วย Google อีกครั้ง",
+    usePasswordInstead: "ใช้รหัสผ่านแทน",
+    googleConflict: "อีเมลทดสอบนี้ใช้วิธีเข้าสู่ระบบอื่นอยู่แล้ว กรุณาใช้วิธีเดิม",
     googleContinue: "ดำเนินการต่อด้วย Google",
     signingInGoogle: "กำลังเชื่อมต่อกับ Google...",
     googleError: "ไม่สามารถเข้าสู่ระบบด้วย Google ได้ กรุณาลองใหม่",

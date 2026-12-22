@@ -18,6 +18,7 @@ export interface Bindings {
   AUTH_EMAIL_MODE?: string;
   AUTH_QA_EMAIL?: string;
   AUTH_QA_PASSWORD_SIGNUP?: string;
+  AUTH_QA_GOOGLE_ENABLED?: string;
   AUTH_QA_DB_MARKER?: string;
   RESEND_TEST_API_KEY?: string;
   AUTH_EMAIL?: {send(message:{to:string;from:string;subject:string;text:string}):Promise<unknown>};

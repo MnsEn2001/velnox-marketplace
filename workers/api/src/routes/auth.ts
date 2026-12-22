@@ -19,6 +19,7 @@ import { createNeonClient } from "../core/database/db-client.js";
 import { identitySecret, isLocalIdentity, identityUnavailable, isTrustedAuthOrigin } from "../core/security/identity-policy.js";
 import {identityReadiness} from "../modules/identity/readiness.js";
 import {verifyTurnstileToken,type AuthTurnstileAction} from "../core/security/turnstile.js";
+import {qaGoogleConfig,startQaGoogle,consumeQaGoogle,exchangeQaGoogleCode,resolveQaGoogleBuyer,GOOGLE_STATE_COOKIE,GOOGLE_ORIGIN,googleStateCookie} from "../modules/identity/qa-google.js";
 import {createQaPasswordBuyer} from "../modules/identity/qa-password-signup.js";
 import { verifyJwt } from "../core/security/jwt.js";
 import type { Bindings, Variables } from "../types.js";
@@ -239,6 +240,46 @@ authRoutes.post("/preauth", async (c) => {
   return c.json({ success: true, data: { preauth: true } }, 200);
 });
 
+/** Dedicated same-origin Google QA start. No legacy preauth cookie or token is accepted. */
+authRoutes.post("/google/start",async c=>{
+  const config=qaGoogleConfig(c.env);
+  if(!config||c.req.path!=="/api/auth/google/start"||c.req.header("Origin")!==GOOGLE_ORIGIN||
+     !(await identityReadiness(c.env,GOOGLE_ORIGIN)).qaGoogleLogin)throw identityUnavailable();
+  const raw=await c.req.json().catch(()=>null);
+  const checked=z.object({turnstileToken:z.string().min(1).max(2048)}).strict().safeParse(raw);
+  if(!checked.success)return c.json({success:false,error:{code:"VALIDATION_ERROR",message:"Invalid request."}},400);
+  // Sharing the existing signup IP throttle keeps state creation bounded.
+  await rateLimit(c,"email_start","google:"+config.email);
+  await requireTurnstile(c,checked.data,"google_start");
+  const db=createNeonClient(c.env.DATABASE_URL!,c.env.ENVIRONMENT);
+  const result=await startQaGoogle(db,c.env);
+  c.header("Set-Cookie",result.cookie);
+  c.header("Referrer-Policy","no-referrer");
+  return c.json({success:true,data:{authorizationUrl:result.authorizationUrl}});
+});
+
+async function handleQaGoogleCallback(c:any){
+  const config=qaGoogleConfig(c.env);
+  if(!config||c.req.path!=="/api/auth/google/callback"||c.req.header("Origin")!==GOOGLE_ORIGIN||
+    !(await identityReadiness(c.env,GOOGLE_ORIGIN)).qaGoogleLogin)throw identityUnavailable();
+  c.header("Referrer-Policy","no-referrer");
+  const finish=(error?:string)=>c.redirect(GOOGLE_ORIGIN+"/auth?qa=1"+(error?"&error="+error:""),303);
+  const q=new URL(c.req.url).searchParams;
+  if(q.getAll("state").length!==1||q.getAll("code").length>1||q.getAll("error").length>1)return finish("google_failed");
+  const db=createNeonClient(c.env.DATABASE_URL,c.env.ENVIRONMENT);
+  try{
+    const state=await consumeQaGoogle(db,c.env,q.get("state")??"",parseCookies(c.req.header("Cookie"))[GOOGLE_STATE_COOKIE]??"");
+    c.header("Set-Cookie",googleStateCookie(""));
+    if(q.has("error"))return finish(q.get("error")==="access_denied"&&!q.has("code")?"google_cancelled":"google_failed");
+    const identity=await exchangeQaGoogleCode(config,q.get("code")??"",state);
+    const user=await resolveQaGoogleBuyer(db,c.env,identity);
+    const session=await getIdentityService(c).issueQaGoogleSession(user);
+    c.header("Set-Cookie",createSessionCookie(session.tokens.accessToken,true),{append:true});
+    c.header("Set-Cookie",createRefreshCookie(session.tokens.refreshToken!,true),{append:true});
+    return finish();
+  }catch(err){return finish((err as {status?:number})?.status===409?"google_conflict":"google_failed");}
+}
+
 /**
  * GET /api/v1/auth/google (OAuth redirect entry point)
  */
@@ -288,7 +329,7 @@ authRoutes.get("/google", async (c) => {
  * GET /api/v1/auth/google/callback (OAuth exchange and session issuance)
  */
 authRoutes.get("/google/callback", async (c) => {
-  if(!isLocalIdentity(c.env))throw identityUnavailable();
+  if(!isLocalIdentity(c.env))return handleQaGoogleCallback(c);
   const env = c.env as Bindings | undefined;
   const clientId = env?.GOOGLE_CLIENT_ID;
   const clientSecret = env?.GOOGLE_CLIENT_SECRET;

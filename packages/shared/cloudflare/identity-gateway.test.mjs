@@ -73,3 +73,41 @@ test("QA password signup is explicitly advertised and doesn't forward role or to
  assert.equal(r.status,201);assert.deepEqual(await r.json(),{success:true,data:{}});
  assert.equal((await identityGateway({request:post({...input,role:"owner"}),env:qa})).status,400);
 });
+
+test("Google QA start allows only known provider authorize URL and only browser state cookie",async()=>{
+ const q=new URLSearchParams({client_id:"123-fixture.apps.googleusercontent.com",prompt:"select_account",redirect_uri:site+"/api/auth/google/callback",response_type:"code",scope:"openid email profile",code_challenge_method:"S256",state:"a".repeat(64),nonce:"b".repeat(64),code_challenge:"z".repeat(43)});
+ const authorizationUrl="https://accounts.google.com/o/oauth2/v2/auth?"+q;
+ const post=()=>request("google/start",{method:"POST",headers:{"Content-Type":"application/json",Origin:site,Cookie:"velnox_session=must-not-forward"},body:'{"turnstileToken":"fixture"}'});
+ const service=url=>({VELNOX_API:{fetch:async r=>{
+   assert.equal(r.headers.get("Cookie"),null);
+   assert.deepEqual(await r.json(),{turnstileToken:"fixture"});
+   return Response.json({success:true,data:{authorizationUrl:url,tokens:{accessToken:"not forwarded"}}},{headers:[["Set-Cookie","__Host-velnox_google_state="+"c".repeat(64)+"; Domain=example.invalid; Max-Age=9000"],["Set-Cookie","velnox_session=bad; Max-Age=900"]]});
+ }}});
+ const r=await identityGateway({request:post(),env:service(authorizationUrl)});
+ assert.equal(r.status,200);assert.deepEqual(await r.json(),{success:true,data:{authorizationUrl}});
+ assert.deepEqual(r.headers.getSetCookie(),["__Host-velnox_google_state="+"c".repeat(64)+"; Path=/; Secure; HttpOnly; SameSite=Lax; Max-Age=600"]);
+ assert.equal((await identityGateway({request:post(),env:service(authorizationUrl.replace("accounts.google.com","evil.invalid"))})).status,503);
+ assert.equal((await identityGateway({request:post(),env:service(authorizationUrl+"&state="+("d".repeat(64)))})).status,503);
+});
+test("Google callback accepts browser navigation with single bounded state/code and strips query, cookies, arbitrary redirects",async()=>{
+ const callback=request("google/callback?state="+"a".repeat(64)+"&code=fixture&origin=https%3A%2F%2Fevil.invalid",{headers:{"Sec-Fetch-Site":"cross-site",Cookie:"__Host-velnox_google_state="+"b".repeat(64)+"; velnox_session=old; other=ignored"}});
+ const service=(target)=>({VELNOX_API:{fetch:async r=>{
+   assert.equal(new URL(r.url).searchParams.get("origin"),null);
+   assert.equal(new URL(r.url).searchParams.get("code"),"fixture");
+   assert.equal(r.headers.get("Cookie"),"__Host-velnox_google_state="+"b".repeat(64));
+   assert.equal(r.headers.get("Origin"),site);
+   return new Response(null,{status:303,headers:[["Location",target],["Set-Cookie","__Host-velnox_google_state=; Max-Age=0"],["Set-Cookie","velnox_session=jwt; Domain=evil.invalid; Max-Age=900"],["Set-Cookie","velnox_refresh=refresh; Max-Age=604800"]]});
+ }}});
+ const r=await identityGateway({request:callback,env:service(site+"/auth?qa=1")});
+ assert.equal(r.status,303);assert.equal(r.headers.get("location"),site+"/auth?qa=1");
+ assert.equal(r.headers.getSetCookie().length,3);
+ assert(r.headers.getSetCookie().every(x=>x.includes("HttpOnly")&&!x.includes("Domain")));
+ const bad=await identityGateway({request:callback,env:service("https://evil.invalid/")});
+ assert.equal(bad.status,503);assert.equal(bad.headers.getSetCookie().length,0);
+ const failed=await identityGateway({request:callback,env:service(site+"/auth?qa=1&error=google_failed")});
+ assert.equal(failed.status,303);assert.equal(failed.headers.getSetCookie().length,1);
+ const duplicate=await identityGateway({request:request("google/callback?state="+"a".repeat(64)+"&code=x&code=y"),env});
+ assert.equal(duplicate.status,400);
+ const seller=new Request("https://velseller.pages.dev/api/auth/google/callback?state="+"a".repeat(64)+"&code=x");
+ assert.equal((await identityGateway({request:seller,env})).status,404);
+});

@@ -2,6 +2,7 @@ import { Hono } from "hono";
 import { cors } from "hono/cors";
 import { bodyLimit } from "hono/body-limit";
 import {qaPasswordEmail,requireQaDatabase} from "./modules/identity/qa-database.js";
+import {qaGoogleConfig} from "./modules/identity/qa-google.js";
 import {createNeonClient} from "./core/database/db-client.js";
 import { isLocalIdentity, isTrustedAuthOrigin } from "./core/security/identity-policy.js";
 import { errorHandler, notFoundHandler } from "./middleware/error.js";
@@ -40,7 +41,8 @@ export function createApplication() {
     if(!local){
       const path=c.req.path;
       const health=/^\/(?:api\/(?:v1\/)?)?health(?:\/(?:live|ready))?$/.test(path);
-      const auth=/^\/(?:api\/(?:v1\/)?)?auth\/(?:register|password-register|login|password-login|email\/start|email\/complete|refresh|logout|me|status)$/.test(path);
+      const google=!!qaGoogleConfig(c.env)&&/^\/api\/auth\/google\/(?:start|callback)$/.test(path);
+      const auth=google||/^\/(?:api\/(?:v1\/)?)?auth\/(?:register|password-register|login|password-login|email\/start|email\/complete|refresh|logout|me|status)$/.test(path);
       if(!health&&!auth)return c.json({success:false,error:{code:"UNAVAILABLE",message:"This route is not enabled."}},503);
       if(auth&&!["GET","OPTIONS"].includes(c.req.method)&&!origin)
         return c.json({success:false,error:{code:"FORBIDDEN",message:"Trusted origin is required."}},403);
