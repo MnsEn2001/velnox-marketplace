@@ -1,12 +1,13 @@
 // Explicit same-origin auth gateway for existing Cloudflare Pages portals.
 // No credentials, token values or request bodies are logged.
 const ORIGINS = new Set(["https://velshop.pages.dev","https://velseller.pages.dev","https://velcenter.pages.dev"]);
-const METHODS = new Map([["status","GET"],["me","GET"],["password-login","POST"],["email/start","POST"],["email/complete","POST"],["refresh","POST"],["logout","POST"]]);
+const METHODS = new Map([["status","GET"],["me","GET"],["password-login","POST"],["password-register","POST"],["email/start","POST"],["email/complete","POST"],["refresh","POST"],["logout","POST"]]);
 const UPSTREAM = "https://velnox-api.ma0979354966-js91934.workers.dev";
 const COOKIE_NAMES = new Set(["velnox_session","velnox_refresh"]);
 const MAX = 16 * 1024;
 const BODY_FIELDS = new Map([
   ["password-login", ["email","password","turnstileToken"]],
+  ["password-register", ["email","name","password","turnstileToken"]],
   ["email/start", ["email","turnstileToken"]],
   ["email/complete", ["token","name","password","phone","turnstileToken"]],
   ["refresh", []], ["logout", []],
@@ -92,7 +93,7 @@ export async function identityGateway({request,env}) {
     // Only these fields are returned to the browser. Never forward access or refresh token JSON.
     const data=payload.data||{};
     const safeData= route==="status"?{
-      serviceConfigured:data.serviceConfigured===true,staffLogin:false,legacySignup:false,passwordLogin:data.passwordLogin===true,verifiedSignup:data.verifiedSignup===true
+      serviceConfigured:data.serviceConfigured===true,staffLogin:false,legacySignup:false,passwordLogin:data.passwordLogin===true,verifiedSignup:data.verifiedSignup===true,...(data.qaPasswordSignup===true&&url.origin==="https://velshop.pages.dev"?{qaPasswordSignup:true}:{})
     }:route==="me"?{user:publicUser(data.user??data)}:route==="password-login"?{user:publicUser(data.user)}:{};
     return Response.json({success:true,data:safeData},{status:res.status,headers:outHeaders});
   } catch {return unavailable();}

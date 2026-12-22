@@ -1664,6 +1664,7 @@ export const th = {
     registrationInvalid: "กรุณาตรวจสอบรหัสยืนยันและข้อมูลสมัครสมาชิก",
     strongPassword: "ตั้งรหัสผ่านตั้งแต่ 15 ถึง 128 ตัวอักษร",
     verificationSent: "หากอีเมลของคุณสามารถสมัครได้ ระบบจะส่งรหัสยืนยันให้",
+    qaRegistrationComplete: 'สร้างบัญชีทดสอบแล้ว กรุณาเข้าสู่ระบบ',
     verificationComplete: "ยืนยันอีเมลแล้ว กรุณาเข้าสู่ระบบ",
     displayName: "ชื่อที่แสดง",
     verificationCode: "รหัสยืนยันจากอีเมล",

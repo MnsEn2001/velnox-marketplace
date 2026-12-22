@@ -1620,6 +1620,7 @@ export const en: Dict = {
     registrationInvalid: "Enter a valid verification code and registration details.",
     strongPassword: "Use a password between 15 and 128 characters.",
     verificationSent: "If your email address is eligible, a verification code will be sent.",
+    qaRegistrationComplete: 'Test account created. Please sign in.',
     verificationComplete: "Email verified. Sign in to continue.",
     displayName: "Display name",
     verificationCode: "Verification code from email",

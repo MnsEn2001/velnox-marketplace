@@ -1,10 +1,10 @@
-export type AuthReadiness = { passwordLogin: boolean; verifiedSignup: boolean };
+export type AuthReadiness = { passwordLogin: boolean; verifiedSignup: boolean; qaPasswordSignup?: boolean };
 export const unavailableAuth: AuthReadiness = { passwordLogin: false, verifiedSignup: false };
 export function parseAuthReadiness(payload: unknown, firstParty: boolean): AuthReadiness {
   if (!firstParty || !payload || typeof payload !== "object") return unavailableAuth;
-  const result = payload as { success?: unknown; data?: { serviceConfigured?: unknown; passwordLogin?: unknown; verifiedSignup?: unknown } };
+  const result = payload as { success?: unknown; data?: { serviceConfigured?: unknown; passwordLogin?: unknown; verifiedSignup?: unknown; qaPasswordSignup?: unknown } };
   if (result.success !== true || result.data?.serviceConfigured !== true) return unavailableAuth;
-  return { passwordLogin: result.data.passwordLogin === true, verifiedSignup: result.data.verifiedSignup === true };
+  return { passwordLogin: result.data.passwordLogin === true, verifiedSignup: result.data.verifiedSignup === true, ...(result.data.qaPasswordSignup===true?{qaPasswordSignup:true}:{}) };
 }
 /** Render controlled translation keys only, without leaking server messages. */
 export function credentialErrorKey(status: number, code: unknown, mode: "login" | "register"): string {
