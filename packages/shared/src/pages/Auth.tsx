@@ -1,4 +1,5 @@
 import { Button } from "@velnox/shared/components/ui/button";
+import PortalQaAuth, { portalQaKind } from "./PortalQaAuth";
 import {
   Card,
   CardContent,
@@ -990,9 +991,11 @@ function Auth() {
 }
 
 export default function AuthPage() {
+  const portal = portalQaKind(typeof window === "undefined" ? "" : window.location.hostname,
+    import.meta.env.VITE_PORTAL_QA_AUTH === "1");
   return (
     <Suspense>
-      <Auth />
+      {portal ? <PortalQaAuth portal={portal} /> : <Auth />}
     </Suspense>
   );
 }

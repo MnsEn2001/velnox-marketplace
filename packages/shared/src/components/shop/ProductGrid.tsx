@@ -113,9 +113,9 @@ export function ProductGrid({
     };
     if (category !== "all") params.category = category;
     if (query) params.q = query;
-    if (shopId) params.shop = shopId;
-    if (minPrice) params.min = minPrice;
-    if (maxPrice) params.max = maxPrice;
+    if (shopId) params.shopId = shopId;
+    if (minPrice) params.minPrice = minPrice;
+    if (maxPrice) params.maxPrice = maxPrice;
     if (inStock) params.inStock = "1";
     if (minRating) params.minRating = minRating;
     if (onSale) params.onSale = "true";

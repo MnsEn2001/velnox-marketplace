@@ -1,0 +1,102 @@
+// VelCenter same-origin allowlist; never forwards marketplace cookies or bearer tokens.
+const ORIGIN="https://velcenter.pages.dev";
+const INTERNAL="https://velnox-center-qa.internal";
+const NAME="__Host-velcenter_staff";
+const METHODS=new Map([["status","GET"],["login","POST"],["me","GET"],["logout","POST"]]);
+const MAX=4096;
+const HEADERS={"Cache-Control":"no-store","X-Content-Type-Options":"nosniff","Referrer-Policy":"no-referrer"};
+const fail=(status,code,message)=>Response.json({success:false,error:{code,message}},{status,headers:HEADERS});
+const unavailable=()=>fail(503,"UNAVAILABLE","Center identity is not ready.");
+const ROLES=new Set(["center_staff","center_admin","center_superadmin","staff","admin","owner"]);
+const UUID=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+function ownCookie(raw){
+ if(!raw||raw.length>8192)return null;
+ const found=raw.split(";").map(x=>x.trim()).filter(x=>x.startsWith(NAME+"="));
+ if(found.length!==1||!new RegExp("^"+NAME+"=[a-f0-9]{64}$").test(found[0]))return null;
+ return found[0];
+}
+async function readBounded(req){
+ if(!req.body||Number(req.headers.get("Content-Length"))>MAX)throw Error();
+ const reader=req.body.getReader(), decoder=new TextDecoder("utf-8",{fatal:true});
+ let size=0,text="";
+ try{
+  for(;;){
+   const {done,value}=await reader.read();
+   if(done)break;
+   size+=value.length;
+   if(size>MAX){await reader.cancel();throw Error();}
+   text+=decoder.decode(value,{stream:true});
+  }
+  return JSON.parse(text+decoder.decode());
+ }finally{reader.releaseLock();}
+}
+function loginBody(body){
+ return !!body&&typeof body==="object"&&!Array.isArray(body)&&Object.keys(body).length===3&&
+ typeof body.email==="string"&&body.email.length<=254&&typeof body.password==="string"&&body.password.length>=15&&body.password.length<=128&&
+ typeof body.totp==="string"&&/^\d{6}$/.test(body.totp);
+}
+function safeUser(data){
+ const u=data?.user;
+ if(!u||typeof u!=="object"||!UUID.test(u.id)||typeof u.name!=="string"||u.name.length>255||typeof u.email!=="string"||u.email.length>254||
+    !ROLES.has(u.role)||u.audience!=="velcenter"||u.method!=="password+totp")return null;
+ return {id:u.id,name:u.name,email:u.email,role:u.role,audience:"velcenter",method:"password+totp"};
+}
+function setCookies(headers){
+ return typeof headers.getSetCookie==="function"?headers.getSetCookie():typeof headers.getAll==="function"?headers.getAll("Set-Cookie"):headers.has("Set-Cookie")?[headers.get("Set-Cookie")]:[];
+}
+function cookieFor(route,res){
+ const cookies=setCookies(res.headers);
+ if(cookies.length!==1)return null;
+ const raw=cookies[0];
+ const value=route==="login"?raw.match(new RegExp("^"+NAME+"=([a-f0-9]{64}); Path=/; Secure; HttpOnly; SameSite=Strict; Max-Age=900$"))?.[1]:
+ route==="logout"&&raw===NAME+"=; Path=/; Secure; HttpOnly; SameSite=Strict; Max-Age=0"?"":null;
+ if(value===undefined||value===null)return null;
+ return NAME+"="+value+"; Path=/; Secure; HttpOnly; SameSite=Strict; Max-Age="+(route==="login"?900:0);
+}
+/** @param {{request:Request,env:{VELNOX_CENTER_QA?:{fetch:(request:Request)=>Promise<Response>}}}} ctx */
+export async function centerQaGateway({request,env}){
+ try{
+  const url=new URL(request.url);
+  if(url.origin!==ORIGIN||url.search||!url.pathname.startsWith("/api/center-qa/"))return fail(404,"NOT_FOUND","Not found.");
+  const route=url.pathname.slice("/api/center-qa/".length);
+  const method=METHODS.get(route);
+  if(!method)return fail(404,"NOT_FOUND","Not found.");
+  if(request.method!==method)return fail(405,"METHOD_NOT_ALLOWED","Method not allowed.");
+  const origin=request.headers.get("Origin"), site=request.headers.get("Sec-Fetch-Site");
+  if((origin&&origin!==ORIGIN)||(method==="POST"&&origin!==ORIGIN)||(site&&site!=="same-origin"&&site!=="none"))return fail(403,"FORBIDDEN","Origin not allowed.");
+  if(!env?.VELNOX_CENTER_QA)return unavailable();
+  let body;
+  if(method==="POST"){
+   if(!/^application\/json(?:\s*;|$)/i.test(request.headers.get("Content-Type")??""))return fail(415,"VALIDATION_ERROR","Expected JSON.");
+   try{
+    const parsed=await readBounded(request);
+    if(route==="login"?!loginBody(parsed):!parsed||typeof parsed!=="object"||Array.isArray(parsed)||Object.keys(parsed).length!==0)return fail(400,"VALIDATION_ERROR","Unexpected request fields.");
+    body=JSON.stringify(parsed);
+   }catch{return fail(400,"VALIDATION_ERROR","Invalid request.");}
+  }
+  const headers=new Headers({Origin:ORIGIN,Accept:"application/json"});
+  if(body!==undefined)headers.set("Content-Type","application/json");
+  const ip=request.headers.get("CF-Connecting-IP");
+  if(route==="login"&&(!ip||ip.length>64||!/^[a-f0-9.:]+$/i.test(ip)))return unavailable();
+  if(route==="login")headers.set("CF-Connecting-IP",ip);
+  if(route==="me"||route==="logout"){const own=ownCookie(request.headers.get("Cookie"));if(own)headers.set("Cookie",own);}
+  const res=await env.VELNOX_CENTER_QA.fetch(new Request(INTERNAL+url.pathname,{method,headers,body,redirect:"manual"}));
+  if(res.status>=300&&res.status<400)return unavailable();
+  const payload=await res.json();
+  if(!res.ok||payload?.success!==true){
+   if(res.status===401)return fail(401,"UNAUTHORIZED","Invalid staff credentials or session.");
+   if(res.status===429)return fail(429,"RATE_LIMITED","Try again later.");
+   if([400,403,404,405,415].includes(res.status))return fail(res.status,"REQUEST_FAILED","Request could not be completed.");
+   return unavailable();
+  }
+  if(route==="status")return Response.json({success:true,data:{serviceConfigured:payload.data?.serviceConfigured===true,staffLogin:payload.data?.staffLogin===true&&payload.data?.serviceConfigured===true}},{headers:HEADERS});
+  const outHeaders=new Headers(HEADERS);
+  if(route==="login"||route==="logout"){
+   const cookie=cookieFor(route,res);if(cookie===null)return unavailable();
+   outHeaders.set("Set-Cookie",cookie);
+  }
+  if(route==="logout")return Response.json({success:true,data:{}},{headers:outHeaders});
+  const user=safeUser(payload.data);if(!user)return unavailable();
+  return Response.json({success:true,data:{user}},{headers:outHeaders});
+ }catch{return unavailable();}
+}
