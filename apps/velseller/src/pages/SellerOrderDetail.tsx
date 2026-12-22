@@ -21,13 +21,6 @@ import {
 } from "@velnox/shared/components/ui/dialog";
 import { Input } from "@velnox/shared/components/ui/input";
 import { Label } from "@velnox/shared/components/ui/label";
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "@velnox/shared/components/ui/select";
 import { Skeleton } from "@velnox/shared/components/ui/skeleton";
 import { ApiError, api, useAction } from "@velnox/shared/lib/api-routes";
 import {
@@ -130,18 +123,9 @@ export default function SellerOrderDetail() {
    * collected BEFORE the request — the server refuses the move without them.
    */
   const [shipDialogOpen, setShipDialogOpen] = useState(false);
-  const [shipCarrier, setShipCarrier] = useState("J&T Express");
+  const [buyerDelivery,setBuyerDelivery]=useState<{carrierName:string;serviceName:string;carrierCode:string;feeSatang:string;testOnly:boolean}|null>(null);
+  const loadBuyerDelivery=useAction(api.seller.orderDelivery);
   const [shipTracking, setShipTracking] = useState("");
-
-  /** The carriers a seller may send with — resolved to a code server-side. */
-  const SHIP_CARRIER_OPTIONS = [
-    "J&T Express",
-    "Flash Express",
-    "Kerry Express",
-    "Thailand Post",
-    "SPX Express",
-    "TNT Express",
-  ];
 
   /** Refresh the parcel from its carrier (seller's own order only). */
   const trackingRefresh = useAction(api.seller.orderTrackingRefresh);
@@ -237,9 +221,15 @@ export default function SellerOrderDetail() {
     void load();
   }, [load]);
 
+  useEffect(()=>{
+    let active=true;setBuyerDelivery(null);
+    if(orderId)loadBuyerDelivery({id:orderId}).then(data=>{if(active&&data?.carrierCode)setBuyerDelivery(data);}).catch(()=>{if(active)setBuyerDelivery(null);});
+    return ()=>{active=false;};
+  },[orderId,loadBuyerDelivery]);
+
   const handleStatusChange = async (
     next: StoreOrderStatus,
-    shipment?: { carrier: string; trackingNumber: string },
+    shipment?: { trackingNumber: string },
   ) => {
     if (!order) return;
     setBusyStatus(next);
@@ -250,12 +240,11 @@ export default function SellerOrderDetail() {
       await setOrderStatus({
         orderId: order.id,
         status: next,
-        ...(shipment ? { carrier: shipment.carrier, trackingNumber: shipment.trackingNumber } : {}),
+        ...(shipment ? { trackingNumber: shipment.trackingNumber } : {}),
       });
       toast.success(t("sellerOrders.statusUpdated"));
       setConfirmStatus(null);
       setShipDialogOpen(false);
-      setShipCarrier("");
       setShipTracking("");
       await load();
     } catch (err) {
@@ -273,6 +262,7 @@ export default function SellerOrderDetail() {
       return;
     }
     if (next === "shipped") {
+      if(!buyerDelivery||buyerDelivery.testOnly){toast.error(t("checkout.buyerCarrierMissing"));return;}
       setShipDialogOpen(true);
       return;
     }
@@ -566,6 +556,11 @@ export default function SellerOrderDetail() {
 
           <div className="mt-5 border-t border-slate-100 pt-4">
             <h3 className="text-sm font-semibold text-slate-700">{t("orderDetail.shipmentTitle")}</h3>
+            {buyerDelivery&&<div className="mt-3 rounded-xl border border-slate-200 p-3">
+              <p className="text-xs text-slate-500">{t("checkout.buyerCarrier")}</p>
+              <div className="mt-1 flex flex-wrap justify-between gap-2 text-sm font-medium"><span>{buyerDelivery.carrierName} · {buyerDelivery.serviceName}</span><span>{formatBaht(Number(buyerDelivery.feeSatang)/100)}</span></div>
+              {buyerDelivery.testOnly&&<p className="text-xs text-amber-700">{t("checkout.shippingTestOnly")}</p>}
+            </div>}
             {shipments.length === 0 ? (
               <div className="mt-3 flex flex-col items-center rounded-xl border border-dashed border-slate-200 bg-slate-50 px-4 py-6 text-center">
                 <Truck className="size-6 text-slate-300" />
@@ -743,6 +738,7 @@ export default function SellerOrderDetail() {
         </AlertDialogContent>
       </AlertDialog>
 
+      {/* Buyer selection is server-owned; seller only provides tracking number. */}
       {/*
         Marking an order as shipped requires a REAL shipment: the backend refuses
         `packing → shipped` without a carrier and a tracking number, because
@@ -755,7 +751,6 @@ export default function SellerOrderDetail() {
         onOpenChange={(open) => {
           if (open) return;
           setShipDialogOpen(false);
-          setShipCarrier("");
           setShipTracking("");
         }}
       >
@@ -766,20 +761,10 @@ export default function SellerOrderDetail() {
           </DialogHeader>
           <div className="grid gap-4">
             <div className="grid gap-2">
-              <Label htmlFor="ship-carrier">{t("orderFulfillment.carrier")}</Label>
-              <Select value={shipCarrier} onValueChange={setShipCarrier} disabled={busyStatus !== null}>
-                <SelectTrigger id="ship-carrier" className="h-10 w-full rounded-md border-slate-200 bg-white text-sm">
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent className="bg-white">
-                  {SHIP_CARRIER_OPTIONS.map((name) => (
-                    <SelectItem key={name} value={name}>
-                      {name}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-            </div>
+              <Label>{t("checkout.buyerCarrier")}</Label>
+              <p className="rounded-md border border-slate-200 bg-slate-50 p-3 text-sm text-slate-900">
+                {buyerDelivery?buyerDelivery.carrierName+" · "+buyerDelivery.serviceName:t("checkout.buyerCarrierMissing")}
+              </p>            </div>
             <div className="grid gap-2">
               <Label htmlFor="ship-tracking">{t("orderFulfillment.trackingField")}</Label>
               <Input
@@ -802,10 +787,9 @@ export default function SellerOrderDetail() {
             </Button>
             <Button
               className="gap-1.5 bg-brand text-white hover:bg-emerald-600"
-              disabled={busyStatus !== null || !shipCarrier.trim() || !shipTracking.trim()}
+              disabled={busyStatus !== null || !buyerDelivery || buyerDelivery.testOnly || !shipTracking.trim()}
               onClick={() =>
                 void handleStatusChange("shipped", {
-                  carrier: shipCarrier.trim(),
                   trackingNumber: shipTracking.trim(),
                 })
               }

@@ -243,6 +243,8 @@ const ACTION_MAP: Record<string, (args?: any) => Promise<any>> = {
   "api.customer.orderTracking": (a) => apiGet(`/api/customer/orders/${a.orderId}/tracking`),
   "api.customer.orderTrackingRefresh": (a) => apiPost(`/api/customer/orders/${a.orderId}/tracking/refresh`),
   // Multi-carrier tracking (seller)
+  "api.seller.orderDelivery": (a) => apiGetFresh(`/api/seller/orders/${a.id}/delivery`),
+  "api.customer.orderDelivery": (a) => apiGetFresh(`/api/customer/orders/${a.id}/delivery`),
   "api.seller.orderTracking": (a) => apiGet(`/api/seller/orders/${a.id}/tracking`),
   "api.seller.orderTrackingRefresh": (a) => apiPost(`/api/seller/orders/${a.id}/tracking/refresh`),
   "api.customer.myWishlist": () => apiGet("/api/customer/wishlist"),

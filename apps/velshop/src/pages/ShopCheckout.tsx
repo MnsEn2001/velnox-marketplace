@@ -1,3 +1,4 @@
+import { useId } from "react";
 import { ShopFooter } from "@/components/shop/ShopFooter";
 import { ShopHeader } from "@/components/shop/ShopHeader";
 import { useLanguage } from "@/lib/i18n";
@@ -147,6 +148,41 @@ interface ShippingQuotePayload {
   }>;
 }
 
+interface BuyerDeliveryOption {
+  offerId: string; carrierName: string; serviceName: string; fee: string;
+  minDays: number; maxDays: number; testOnly: boolean;
+}
+interface BuyerDeliveryShop {shopId: string; shopName: string; options: BuyerDeliveryOption[]; selectedOfferId: string | null;}
+type DeliveryOptionsPayload=Omit<ShippingQuotePayload,"quoteId"|"expiresAt"|"total"|"shippingTotal"|"discount"|"shops"> & {
+  quoteId:string|null;expiresAt:string|null;total:string|null;shippingTotal:string|null;discount:string|null;
+  shops:BuyerDeliveryShop[];testOnly:boolean;
+};
+export function BuyerDeliverySelector({shops,choices,onChoose,t,disabled,testOnly}:{
+  shops:BuyerDeliveryShop[];choices:Record<string,string>;onChoose:(shopId:string,offerId:string)=>void;
+  t:(key:string,vars?:Record<string,string|number>)=>string;disabled:boolean;testOnly:boolean;
+}){
+ const groupId=useId();
+ return <div className="min-w-0 space-y-3">
+  <h2 className="text-sm font-semibold text-slate-900">{t("checkout.chooseCarrier")}</h2>
+  <p className="text-xs leading-5 text-slate-500">{t("checkout.buyerPaysShipping")}</p>
+  {testOnly&&<p className="rounded-lg bg-amber-50 px-3 py-2 text-xs text-amber-800">{t("checkout.shippingTestOnly")}</p>}
+  {shops.map(shop=><fieldset key={shop.shopId} className="min-w-0 space-y-1.5" disabled={disabled}>
+   <legend className="truncate text-xs font-semibold text-slate-600">{shop.shopName}</legend>
+   {shop.options.map(opt=>{
+    const checked=choices[shop.shopId]===opt.offerId;
+    return <label key={opt.offerId} className={`flex min-w-0 cursor-pointer items-start gap-2.5 rounded-xl border p-3 ${checked?"border-brand bg-brand/5":"border-slate-200 bg-white"}`}>
+     <input className="mt-1 size-4 shrink-0 accent-current" type="radio" name={`carrier-${groupId}-${shop.shopId}`} checked={checked} onChange={()=>onChoose(shop.shopId,opt.offerId)}/>
+     <span className="min-w-0 flex-1 break-words">
+      <span className="block text-sm font-medium text-slate-900">{opt.carrierName} · {opt.serviceName}</span>
+      <span className="block text-xs text-slate-500">{t("checkout.deliveryDays",{min:opt.minDays,max:opt.maxDays})}</span>
+     </span>
+     <span className="shrink-0 text-sm font-semibold tabular-nums text-slate-900">{formatBaht(Number(opt.fee))}</span>
+    </label>;
+   })}
+  </fieldset>)}
+ </div>;
+}
+
 /**
  * Payment methods are DISCOVERED from the backend — never hardcoded here.
  *
@@ -237,6 +273,7 @@ function PriceSummary({
   itemCount,
   t,
   size = "sm",
+  needsCarrier=false,
 }: {
   quote: ShippingQuotePayload | null;
   status: "idle" | "loading" | "error";
@@ -245,6 +282,7 @@ function PriceSummary({
   itemCount: number;
   t: (key: string, vars?: Record<string, string | number>) => string;
   size?: "sm" | "lg";
+  needsCarrier?: boolean;
 }) {
   const rowClass = "flex min-w-0 items-center justify-between gap-2";
   const labelClass = "min-w-0 truncate text-slate-500";
@@ -270,7 +308,7 @@ function PriceSummary({
           onClick={onRetry}
           className="inline-flex min-h-8 shrink-0 items-center rounded-md px-1 text-xs font-semibold text-brand-deep underline decoration-dotted underline-offset-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand/40"
         >
-          {status === "error" ? t("checkout.shippingRetry") : t("checkout.shippingPickAddress")}
+          {status === "error" ? t("checkout.shippingRetry") : needsCarrier ? t("checkout.shippingPickCarrier") : t("checkout.shippingPickAddress")}
         </button>
       );
     }
@@ -476,6 +514,9 @@ export default function ShopCheckout() {
    */
   const shippingQuoteAction = useAction(api.customer.shippingQuoteAction);
   const [quote, setQuote] = useState<ShippingQuotePayload | null>(null);
+  const [deliveryOptions,setDeliveryOptions]=useState<{context:string;payload:DeliveryOptionsPayload}|null>(null);
+  const [deliveryChoices,setDeliveryChoices]=useState<{context:string;values:Record<string,string>}|null>(null);
+  const [confirmedSignature,setConfirmedSignature]=useState("");
   const [quoteStatus, setQuoteStatus] = useState<"idle" | "loading" | "error">("idle");
   const [quoteError, setQuoteError] = useState<string | null>(null);
   const [quoteNonce, setQuoteNonce] = useState(0);
@@ -503,10 +544,18 @@ export default function ShopCheckout() {
 
   // Stable identity for "the same request": re-quote when the address, the
   // selected lines or their quantities/prices change — not on every render.
-  const quoteSignature = useMemo(
+  const deliveryContext = useMemo(
     () => JSON.stringify([quoteRequest, checkoutLines.map((l) => [l.id, l.qty, l.price])]),
     [quoteRequest, checkoutLines],
   );
+  const choices=deliveryChoices?.context===deliveryContext?deliveryChoices.values:{};
+  const selections=Object.entries(choices).sort(([a],[b])=>a.localeCompare(b)).map(([shopId,offerId])=>({shopId,offerId}));
+  const quoteSignature=JSON.stringify([deliveryContext,selections]);
+  const options=deliveryOptions?.context===deliveryContext?deliveryOptions.payload:null;
+  const chooseCarrier=(shopId:string,offerId:string)=>{
+    setDeliveryChoices({context:deliveryContext,values:{...choices,[shopId]:offerId}});
+    setQuote(null);setConfirmedSignature("");setQuoteStatus("loading");
+  };
 
   const shippingQuoteRef = useRef(shippingQuoteAction);
   shippingQuoteRef.current = shippingQuoteAction;
@@ -515,12 +564,15 @@ export default function ShopCheckout() {
 
   useEffect(() => {
     if (!quoteRequest) {
+      ++quoteSeq.current;
+      setDeliveryOptions(null);setConfirmedSignature("");
       setQuote(null);
       setQuoteStatus("idle");
       setQuoteError(null);
       return;
     }
     const seq = ++quoteSeq.current;
+    setQuote(null);setConfirmedSignature("");
     setQuoteStatus("loading");
     setQuoteError(null);
     // Small debounce: changing quantity on the cart screen or tapping through
@@ -529,31 +581,33 @@ export default function ShopCheckout() {
       // Read through refs: the action and translator are rebuilt on render, and
       // depending on them directly would re-run this effect (and re-quote) on
       // every render.
-      shippingQuoteRef.current(quoteRequest)
+      shippingQuoteRef.current({...quoteRequest,selections})
         .then((res: unknown) => {
           if (seq !== quoteSeq.current) return;
-          const payload = res as ShippingQuotePayload;
-          if (!payload || typeof payload.quoteId !== "string") {
-            // A response without a quote id cannot be redeemed — treat it as a
-            // failure rather than showing a total the server will not honour.
-            setQuote(null);
-            setQuoteStatus("error");
-            setQuoteError(tRef.current("checkout.shippingUnavailable"));
+          const payload=res as DeliveryOptionsPayload;
+          if(!payload||payload.method!=="buyer_selected_carrier"||!Array.isArray(payload.shops)||!payload.shops.length
+            ||payload.shops.some(shop=>!Array.isArray(shop.options)||!shop.options.length)){
+            setQuote(null);setDeliveryOptions(null);setQuoteStatus("error");setQuoteError(tRef.current("checkout.shippingUnavailable"));
             return;
           }
-          setQuote(payload);
+          setDeliveryOptions({context:deliveryContext,payload});
+          const complete=payload.shops.every(shop=>Boolean(choices[shop.shopId])&&shop.selectedOfferId===choices[shop.shopId]);
+          if(complete&&typeof payload.quoteId==="string"&&payload.expiresAt&&typeof payload.total==="string"&&typeof payload.shippingTotal==="string"&&typeof payload.discount==="string"){
+            setQuote(payload as unknown as ShippingQuotePayload);setConfirmedSignature(quoteSignature);
+          }else{setQuote(null);setConfirmedSignature("");}
           setQuoteStatus("idle");
         })
         .catch((err: unknown) => {
           if (seq !== quoteSeq.current) return;
-          setQuote(null);
+          setQuote(null);setConfirmedSignature("");
+          if(selections.length){setDeliveryChoices(null);setDeliveryOptions(null);}
           setQuoteStatus("error");
           setQuoteError(
             err instanceof Error && err.message ? err.message : tRef.current("checkout.shippingUnavailable"),
           );
         });
     }, 180);
-    return () => clearTimeout(timer);
+    return () => {clearTimeout(timer);if(quoteSeq.current===seq)++quoteSeq.current;};
   }, [quoteSignature, quoteNonce]);
 
   // Refresh shortly BEFORE expiry, so a customer who keeps the tab open pays the
@@ -566,7 +620,8 @@ export default function ShopCheckout() {
     return () => clearTimeout(timer);
   }, [quote]);
 
-  const quoteReady = quote !== null && quoteStatus === "idle";
+  const quoteReady = quote !== null && quoteStatus === "idle" && confirmedSignature===quoteSignature;
+  const payableQuote=quoteReady?quote:null;
 
   const refreshQuote = useCallback(() => setQuoteNonce((n) => n + 1), []);
 
@@ -642,6 +697,7 @@ export default function ShopCheckout() {
     // No quote, no order. The server requires it (428) and the customer must
     // have SEEN the delivery charge before being asked to pay it.
     if (!quoteReady || !quote) { toast.error(t("checkout.shippingQuoteRequired")); return; }
+    if(options?.testOnly){toast.error(t("checkout.shippingTestOnly"));return;}
 
     submitRef.current = true;
     setSubmitting(true);
@@ -1013,6 +1069,7 @@ export default function ShopCheckout() {
             )}
           </section>
 
+          {options&&<section className="border-t border-slate-100 bg-white px-4 py-3"><BuyerDeliverySelector shops={options.shops} choices={choices} onChoose={chooseCarrier} t={t} disabled={submitting} testOnly={options.testOnly}/></section>}
           {/* ── Payment (radio list) ── */}
           <section className="border-t border-slate-100 bg-white px-4 py-3">
             <p className="text-xs font-semibold text-slate-500">{t("checkout.paymentTitle")}</p>
@@ -1061,7 +1118,8 @@ export default function ShopCheckout() {
           {/* ── Summary (mobile) ── */}
           <section className="border-t border-slate-100 bg-white px-4 py-3">
             <PriceSummary
-              quote={quote}
+              quote={payableQuote}
+              needsCarrier={Boolean(options&&!payableQuote)}
               status={quoteStatus}
               error={quoteStatus === "error" ? quoteError : null}
               onRetry={refreshQuote}
@@ -1113,6 +1171,7 @@ export default function ShopCheckout() {
               )}
             </section>
 
+            {options&&<section className="overflow-hidden rounded-2xl border border-slate-200 bg-white p-6"><BuyerDeliverySelector shops={options.shops} choices={choices} onChoose={chooseCarrier} t={t} disabled={submitting} testOnly={options.testOnly}/></section>}
             {/* Payment card */}
             <section className="overflow-hidden rounded-2xl border border-slate-200 bg-white p-6">
               <h2 className="flex min-w-0 items-center gap-2 text-base font-bold tracking-tight text-slate-900">
@@ -1199,7 +1258,8 @@ export default function ShopCheckout() {
               </div>
               <div className="mt-4 border-t border-slate-100 pt-4">
                 <PriceSummary
-                  quote={quote}
+                  quote={payableQuote}
+              needsCarrier={Boolean(options&&!payableQuote)}
                   status={quoteStatus}
                   error={quoteStatus === "error" ? quoteError : null}
                   onRetry={refreshQuote}
@@ -1208,8 +1268,8 @@ export default function ShopCheckout() {
                   size="lg"
                 />
               </div>
-              <Button className="mt-5 w-full gap-1.5 bg-slate-900 text-white hover:bg-slate-800" onClick={handleSubmit} disabled={submitting || checkoutCount === 0 || addresses === null || !quoteReady || (methodOptions !== null && enabledMethods.length === 0)} aria-busy={submitting}>
-                {submitting ? (<><Loader2 className="size-4 animate-spin" />{isStripeMethod ? t("checkout.preparingPayment") : t("checkout.submitting")}</>) : (<><ShieldCheck className="size-4" />{t("checkout.submit", { total: quote ? formatBaht(Number(quote.total)) : "—" })}</>)}
+              <Button className="mt-5 w-full gap-1.5 bg-slate-900 text-white hover:bg-slate-800" onClick={handleSubmit} disabled={submitting || checkoutCount === 0 || addresses === null || !quoteReady || Boolean(options?.testOnly) || (methodOptions !== null && enabledMethods.length === 0)} aria-busy={submitting}>
+                {submitting ? (<><Loader2 className="size-4 animate-spin" />{isStripeMethod ? t("checkout.preparingPayment") : t("checkout.submitting")}</>) : (<><ShieldCheck className="size-4" />{t("checkout.submit", { total: payableQuote ? formatBaht(Number(payableQuote.total)) : "—" })}</>)}
               </Button>
               <p className="mt-3 text-center text-2xs leading-5 text-slate-400">{t("checkout.priceNote")}</p>
             </div>
@@ -1223,10 +1283,10 @@ export default function ShopCheckout() {
           <div className="mx-auto flex w-full max-w-md items-center justify-between gap-2 rounded-2xl border border-slate-200/80 bg-white/95 p-2.5 shadow-overlay backdrop-blur sm:p-3">
             <div className="min-w-0 shrink-0">
               <p className="text-2xs text-slate-400">{t("checkout.total")}</p>
-              <p className="text-lg font-bold tabular-nums tracking-tight text-slate-900">{quote ? formatBaht(Number(quote.total)) : "—"}</p>
+              <p className="text-lg font-bold tabular-nums tracking-tight text-slate-900">{payableQuote ? formatBaht(Number(payableQuote.total)) : "—"}</p>
             </div>
-            <Button className="h-11 flex-1 gap-1.5 rounded-xl bg-slate-900 text-white hover:bg-slate-800" style={{ minWidth: 0, flexShrink: 1 }} onClick={handleSubmit} disabled={submitting || checkoutCount === 0 || addresses === null || !quoteReady || (methodOptions !== null && enabledMethods.length === 0)} aria-busy={submitting}>
-              {submitting ? (<><Loader2 className="size-4 shrink-0 animate-spin" /><span className="min-w-0 truncate">{isStripeMethod ? t("checkout.preparingPayment") : t("checkout.submitting")}</span></>) : (<><ShieldCheck className="size-4 shrink-0" /><span className="min-w-0 truncate">{t("checkout.submit", { total: quote ? formatBaht(Number(quote.total)) : "—" })}</span></>)}
+            <Button className="h-11 flex-1 gap-1.5 rounded-xl bg-slate-900 text-white hover:bg-slate-800" style={{ minWidth: 0, flexShrink: 1 }} onClick={handleSubmit} disabled={submitting || checkoutCount === 0 || addresses === null || !quoteReady || Boolean(options?.testOnly) || (methodOptions !== null && enabledMethods.length === 0)} aria-busy={submitting}>
+              {submitting ? (<><Loader2 className="size-4 shrink-0 animate-spin" /><span className="min-w-0 truncate">{isStripeMethod ? t("checkout.preparingPayment") : t("checkout.submitting")}</span></>) : (<><ShieldCheck className="size-4 shrink-0" /><span className="min-w-0 truncate">{t("checkout.submit", { total: payableQuote ? formatBaht(Number(payableQuote.total)) : "—" })}</span></>)}
             </Button>
           </div>
         </div>

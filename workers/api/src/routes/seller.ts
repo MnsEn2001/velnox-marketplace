@@ -7,6 +7,8 @@ import {
   NeonSellerRepository,
 } from "../modules/sellers/seller-repository.js";
 import { SellerService } from "../modules/sellers/seller-service.js";
+import { BuyerShippingService } from "../modules/shipping/buyer-shipping.js";
+import { isLocalIdentity } from "../core/security/identity-policy.js";
 import { MediaService } from "../modules/media/media-service.js";
 import type { Bindings, Variables } from "../types.js";
 
@@ -402,17 +404,22 @@ sellerRoutes.get("/orders/:id", async (c) => {
 /**
  * PATCH /api/v1/seller/orders/:id/status
  */
+sellerRoutes.get("/orders/:id/delivery",requireRole("seller"),async c=>{
+ const db=getDb(c),orderId=c.req.param("id");
+ if(!db||!isLocalIdentity(c.env))return c.json({success:false,error:{code:"SHIPPING_NOT_CONFIGURED",message:"Delivery details unavailable."}},503);
+ if(!/^[0-9a-f-]{36}$/i.test(orderId))return c.json({success:false,error:{code:"NOT_FOUND",message:"Order not found."}},404);
+ try{const data=await new BuyerShippingService(db,true).orderDelivery(c.get("user").sub,orderId,"seller");
+ return data?c.json({success:true,data}):c.json({success:false,error:{code:"NOT_FOUND",message:"Order not found."}},404);}
+ catch{return c.json({success:false,error:{code:"SHIPPING_UNAVAILABLE",message:"Delivery details unavailable."}},503);}
+});
 sellerRoutes.patch("/orders/:id/status", async (c) => {
   const orderId = c.req.param("id");
   const body = (await c.req.json().catch(() => null)) as any;
   const db = getDb(c);
 
-  if (db && body?.status) {
-    await db.query(
-      `UPDATE orders SET status = $1, updated_at = NOW() WHERE id = $2`,
-      [body.status, orderId],
-    );
-  }
+  // The previous real-DB handler allowed an arbitrary seller to update any order ID.
+  // Keep fulfillment writes closed until the owner-scoped state machine uses the immutable buyer's delivery snapshot.
+  if(db||!isLocalIdentity(c.env))return c.json({success:false,error:{code:"FULFILLMENT_NOT_READY",message:"Seller fulfillment is not enabled."}},503);
 
   return c.json({
     success: true,

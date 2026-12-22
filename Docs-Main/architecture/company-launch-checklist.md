@@ -9,7 +9,8 @@ This is the ordered release gate checklist, not a claim of production readiness.
 - [ ] Staff MFA enrollment, challenge, recovery, permission grants, session revocation, audit events; verify user isolation and cross-shop denial.
 ## Stage 2 — First real commerce loop
 - [ ] Seller onboarding and identity approval through company, catalog management with scoped R2 media and moderation; buyer search and product detail.
-- [ ] Cart uses server-owned stock/pricing; per-package buyer-selected carrier, exact quote, whole-baht payable total and reconciliation.
+- [x] Local buyer delivery candidate: selection per shop, exact shipping and one whole-baht rounding discount, immutable order snapshot; original UI controls updated on main.
+- [ ] Production cart/order redemption, real carrier rates and eligibility, booking/tracking, stock expiry/cancel, reconciliation and full end-to-end QA. No test-only options in production.
 - [ ] Order reservation with idempotency and expiry, cancellation/return/refund, delivery tracking. Test failures, duplicate requests and concurrent stock races.
 - [ ] Stripe Sandbox payment and refund, webhook signature/replays, ledger and reconciliation; real money stays off until approved.
 ## Stage 3 — Operations and scale
