@@ -1,3 +1,4 @@
+import {identityGateway,matchPrivate} from "./identity-gateway.mjs";
 import {makeLegacy,matchLegacy} from "./legacy-catalog.mjs";
 import {createCatalogHandler,readFromNeon} from "./catalog.mjs";
 
@@ -23,6 +24,7 @@ export function makeWorker(call=globalThis.fetch,readCatalog=readFromNeon,readCa
       const path=url.pathname;
       if(matchLegacy(path))return legacy(request,env,url);
       if(path==="/api/v1/catalog/products"||path==="/api/v1/catalog/categories")return catalog(request,env,url);
+      if(matchPrivate(path))return identityGateway(request,env,url);
       if(path!=="/health/live"&&path!=="/health/ready")return json({error:"not_found"},404);
       if(request.method!=="GET")return json({error:"method_not_allowed"},405,{Allow:"GET"});
       if(path==="/health/live")return json({ok:true,service:"velnox-api",layer:"edge"});

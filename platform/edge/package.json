@@ -5,7 +5,7 @@
   "type": "module",
   "scripts": {
     "build": "esbuild worker.mjs --bundle --platform=browser --conditions=workerd --external:node:* --external:cloudflare:* --format=esm --minify --outfile=dist/worker.mjs",
-    "test": "node --test worker.test.mjs catalog.test.mjs"
+    "test": "node --test worker.test.mjs catalog.test.mjs legacy-catalog.test.mjs identity-gateway.test.mjs"
   },
   "dependencies": {
     "@neondatabase/serverless": "1.2.1",
