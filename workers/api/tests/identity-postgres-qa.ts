@@ -4,6 +4,7 @@ import { readdirSync,readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { Hono } from "hono";
 import { SqlIdentityRepository } from "../src/modules/identity/identity-repository.js";
+import {requireQaDatabase} from "../src/modules/identity/qa-database.js";
 import { EmailSignupService } from "../src/modules/identity/email-verification.js";
 import { SqlAuthRateLimiter } from "../src/modules/identity/rate-limiter.js";
 import { IdentityService } from "../src/modules/identity/identity-service.js";
@@ -28,6 +29,15 @@ function adapter(conn:any):IDatabaseClient{
 try {
  for(const file of readdirSync("database/clean-migrations").filter(x=>x.endsWith(".sql")).sort())
    await pool.query(readFileSync("database/clean-migrations/"+file,"utf8"));
+ // Real PostgreSQL marker must be absent in the normal production-shaped schema.
+ const qaEnv={ENVIRONMENT:"qa",AUTH_EMAIL_MODE:"resend-test",AUTH_QA_DB_MARKER:"b".repeat(64)};
+ await assert.rejects(requireQaDatabase(qaEnv,adapter(pool)),{status:503});
+ await pool.query("CREATE TABLE public.velnox_qa_environment(marker text PRIMARY KEY)");
+ await pool.query("INSERT INTO public.velnox_qa_environment(marker) VALUES($1)",[qaEnv.AUTH_QA_DB_MARKER]);
+ await requireQaDatabase(qaEnv,adapter(pool));
+ await assert.rejects(requireQaDatabase({...qaEnv,AUTH_QA_DB_MARKER:"c".repeat(64)},adapter(pool)),{status:503});
+ await assert.rejects(requireQaDatabase({...qaEnv,ENVIRONMENT:"production"},adapter(pool)),{status:503});
+ console.log("PASS domainless mail QA DB marker: production-shaped DB rejected, only explicitly marked isolated DB accepted.");
  const repo=new SqlIdentityRepository(adapter(pool)),secret="qa-only-"+crypto.randomUUID();
  const service=new IdentityService(repo,secret,true);
  const credentials={email:"qa-buyer@example.invalid",name:"Local QA",password:"fixture-Password-123!",role:"seller" as const};

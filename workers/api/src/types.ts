@@ -15,6 +15,10 @@ export interface Bindings {
   AUTH_RATE_LIMIT_KEY?: string;
   AUTH_EMAIL_FROM?: string;
   AUTH_EMAIL_SIGNUP_ENABLED?: string;
+  AUTH_EMAIL_MODE?: string;
+  AUTH_QA_EMAIL?: string;
+  AUTH_QA_DB_MARKER?: string;
+  RESEND_TEST_API_KEY?: string;
   AUTH_EMAIL?: {send(message:{to:string;from:string;subject:string;text:string}):Promise<unknown>};
   TURNSTILE_SECRET_KEY?: string;
   GOOGLE_CLIENT_ID?: string;

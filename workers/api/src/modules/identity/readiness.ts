@@ -1,12 +1,14 @@
 import type {Bindings} from "../../types.js";
 import {createNeonClient} from "../../core/database/db-client.js";
 import {identitySecret,isTrustedAuthOrigin,isLocalIdentity} from "../../core/security/identity-policy.js";
-import {emailSchema} from "@velnox/validation";
+import {requireQaDatabase} from "./qa-database.js";
+import {configuredSignupMailer} from "./signup-mailer.js";
 type Ready={serviceConfigured:boolean;staffLogin:false;legacySignup:false;passwordLogin:boolean;verifiedSignup:boolean};
 const disabled=():Ready=>({serviceConfigured:false,staffLogin:false,legacySignup:false,passwordLogin:false,verifiedSignup:false});
 type Probe=(env:Bindings)=>Promise<{login:boolean;signup:boolean}>;
 const probePermissions:Probe=async env=>{
  const db=createNeonClient(env.DATABASE_URL!,env.ENVIRONMENT);
+ await requireQaDatabase(env,db);
  // Reads schema/permission metadata only, never personal details. Missing schema is not ready.
  const r=await db.query<{login:boolean;signup:boolean}>(`SELECT
   (has_column_privilege('public.users','email_verified_at','SELECT')
@@ -32,7 +34,7 @@ export async function identityReadiness(env:Bindings|undefined,origin:string|und
   if(!key||key.length<32||key===env.JWT_SECRET||!env.TURNSTILE_SECRET_KEY||/^[123]x0000/.test(env.TURNSTILE_SECRET_KEY))return disabled();
   const result=await probe(env);
   const passwordLogin=result.login===true;
-  const verifiedSignup=passwordLogin&&result.signup===true&&env.AUTH_EMAIL_SIGNUP_ENABLED==="1"&&typeof env.AUTH_EMAIL?.send==="function"&&emailSchema.safeParse(env.AUTH_EMAIL_FROM).success;
+  const verifiedSignup=passwordLogin&&result.signup===true&&configuredSignupMailer(env)!==null;
   return {serviceConfigured:passwordLogin,staffLogin:false,legacySignup:false,passwordLogin,verifiedSignup};
  }catch{return disabled();}
 }

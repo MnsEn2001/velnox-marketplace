@@ -10,6 +10,8 @@ import { REFRESH_COOKIE_NAME } from "@velnox/config";
 import { createClearSessionCookies, createRefreshCookie, createSessionCookie, parseCookies } from "../core/security/cookies.js";
 import { authMiddleware } from "../middleware/auth.js";
 import { InMemoryIdentityRepository, SqlIdentityRepository } from "../modules/identity/identity-repository.js";
+import {requireQaDatabase} from "../modules/identity/qa-database.js";
+import {configuredSignupMailer} from "../modules/identity/signup-mailer.js";
 import { EmailSignupService } from "../modules/identity/email-verification.js";
 import { SqlAuthRateLimiter, type AuthAction } from "../modules/identity/rate-limiter.js";
 import { IdentityService } from "../modules/identity/identity-service.js";
@@ -73,18 +75,13 @@ async function rateLimit(c:any,action:AuthAction,subject:string) {
     throw Object.assign(new Error("Too many attempts. Please try again later."),{status:429,code:"RATE_LIMITED"});
   }
 }
-function signupService(c:any) {
+async function signupService(c:any) {
   identitySecret(c.env);
-  const email=c.env?.AUTH_EMAIL;
-  const from=c.env?.AUTH_EMAIL_FROM;
-  if(c.env?.AUTH_EMAIL_SIGNUP_ENABLED!=="1"||!c.env?.DATABASE_URL||!email||typeof from!=="string"||!emailSchema.safeParse(from).success)throw identityUnavailable();
-  return new EmailSignupService(createNeonClient(c.env.DATABASE_URL,c.env.ENVIRONMENT),{
-    async sendCode(to,code){
-      await email.send({to,from,subject:"Velnox: ยืนยันการสมัครสมาชิก",text:
-        "รหัสสำหรับสมัครสมาชิก Velnox (ใช้ได้ครั้งเดียวใน 15 นาที): "+code+
-        "\nหากคุณไม่ได้ขอสมัครบัญชี ไม่ต้องดำเนินการใด ๆ ห้ามแชร์รหัสนี้กับผู้อื่น"});
-    }
-  });
+  const mailer=configuredSignupMailer(c.env);
+  if(!c.env?.DATABASE_URL||!mailer)throw identityUnavailable();
+  const db=createNeonClient(c.env.DATABASE_URL,c.env.ENVIRONMENT);
+  await requireQaDatabase(c.env,db);
+  return {service:new EmailSignupService(db,mailer),accepts:mailer.accepts};
 }
 authRoutes.get("/status",async c=>c.json({success:true,data:await identityReadiness(c.env,c.req.header("Origin"))}));
 const verifyEmailSchema=emailSchema.refine(value=>value.length<=254);
@@ -98,12 +95,12 @@ authRoutes.post("/email/start",async c=>{
   if(!parsed.success)return c.json({success:false,error:{code:"VALIDATION_ERROR",message:"Invalid email."}},400);
   // Validate provider even for existing accounts; never send an actual message in local fixture mode.
   if(isLocalIdentity(c.env))throw identityUnavailable();
-  const service=signupService(c);
+  const {service,accepts}=await signupService(c);
   await rateLimit(c,"email_start",parsed.data);
   await requireTurnstile(c,body,"email_signup_start");
   // Return the same response without waiting for provider delivery or account lookup.
   // The candidate is a real Worker; waitUntil keeps the bounded provider operation alive.
-  c.executionCtx.waitUntil(service.start(parsed.data).catch(()=>console.warn("signup verification delivery unavailable")));
+  if(accepts(parsed.data))c.executionCtx.waitUntil(service.start(parsed.data).catch(()=>console.warn("signup verification delivery unavailable")));
   return c.json({success:true,data:{message:"If the address is eligible, a verification code will be sent."}},202);
 });
 authRoutes.post("/email/complete",async c=>{
@@ -111,7 +108,7 @@ authRoutes.post("/email/complete",async c=>{
   const parsed=completeEmailSchema.safeParse(raw);
   if(!parsed.success)return c.json({success:false,error:{code:"VALIDATION_ERROR",message:"Invalid verification or registration details."}},400);
   if(isLocalIdentity(c.env))throw identityUnavailable();
-  const service=signupService(c);
+  const {service}=await signupService(c);
   await rateLimit(c,"email_complete",parsed.data.token);
   await requireTurnstile(c,raw,"email_signup_complete");
   if(!await service.complete(parsed.data))return c.json({success:false,error:{code:"VALIDATION_ERROR",message:"Verification invalid or expired."}},400);
@@ -141,7 +138,7 @@ async function handleRegister(c: any, isPasswordRegister = false) {
   const service = getIdentityService(c);
   const session = await service.register(validated);
 
-  const isProd = c.env?.ENVIRONMENT === "production";
+  const isProd = !isLocalIdentity(c.env);
   c.header("Set-Cookie", createSessionCookie(session.tokens.accessToken, isProd));
   c.header("Set-Cookie", createRefreshCookie(session.tokens.refreshToken!, isProd), { append: true });
 
@@ -162,7 +159,7 @@ async function handleLogin(c: any) {
   const service = getIdentityService(c);
   const session = await service.login(validated);
 
-  const isProd = c.env?.ENVIRONMENT === "production";
+  const isProd = !isLocalIdentity(c.env);
   c.header("Set-Cookie", createSessionCookie(session.tokens.accessToken, isProd));
   c.header("Set-Cookie", createRefreshCookie(session.tokens.refreshToken!, isProd), { append: true });
 
@@ -206,7 +203,7 @@ authRoutes.post("/member-login", async (c) => {
   const service = getIdentityService(c);
   const session = await service.login({ email: identifier, password });
 
-  const isProd = c.env?.ENVIRONMENT === "production";
+  const isProd = !isLocalIdentity(c.env);
   c.header("Set-Cookie", createSessionCookie(session.tokens.accessToken, isProd));
   c.header("Set-Cookie", createRefreshCookie(session.tokens.refreshToken!, isProd), { append: true });
 
@@ -219,7 +216,7 @@ authRoutes.post("/member-login", async (c) => {
 authRoutes.post("/preauth", async (c) => {
   const rawBody = (await c.req.json().catch(() => ({}))) || {};
   if(!isLocalIdentity(c.env))throw identityUnavailable();
-  const isProd = c.env?.ENVIRONMENT === "production";
+  const isProd = !isLocalIdentity(c.env);
   c.header("Set-Cookie", `velnox_preauth=1; Path=/; HttpOnly; ${isProd ? "Secure; SameSite=None" : "SameSite=Lax"}; Max-Age=300`);
   return c.json({ success: true, data: { preauth: true } }, 200);
 });
@@ -334,7 +331,7 @@ authRoutes.get("/google/callback", async (c) => {
       userInfo.picture || ""
     );
 
-    const isProd = c.env?.ENVIRONMENT === "production";
+    const isProd = !isLocalIdentity(c.env);
     c.header("Set-Cookie", createSessionCookie(session.tokens.accessToken, isProd));
     c.header("Set-Cookie", createRefreshCookie(session.tokens.refreshToken!, isProd), { append: true });
 
@@ -461,7 +458,7 @@ authRoutes.get("/line/callback", async (c) => {
       profile.pictureUrl || ""
     );
 
-    const isProd = c.env?.ENVIRONMENT === "production";
+    const isProd = !isLocalIdentity(c.env);
     c.header("Set-Cookie", createSessionCookie(session.tokens.accessToken, isProd));
     c.header("Set-Cookie", createRefreshCookie(session.tokens.refreshToken!, isProd), { append: true });
 
@@ -504,7 +501,7 @@ authRoutes.post("/refresh", async (c) => {
   const service = getIdentityService(c);
   const tokens = await service.refresh(refreshToken);
 
-  const isProd = c.env?.ENVIRONMENT === "production";
+  const isProd = !isLocalIdentity(c.env);
   c.header("Set-Cookie", createSessionCookie(tokens.accessToken, isProd));
   if (tokens.refreshToken) {
     c.header("Set-Cookie", createRefreshCookie(tokens.refreshToken, isProd), { append: true });
@@ -599,7 +596,7 @@ authRoutes.post("/google", async (c) => {
   const service = getIdentityService(c);
   const session = await service.loginWithOAuth("google", googleSub, googleEmail, googleName, googlePicture);
 
-  const isProd = c.env?.ENVIRONMENT === "production";
+  const isProd = !isLocalIdentity(c.env);
   c.header("Set-Cookie", createSessionCookie(session.tokens.accessToken, isProd));
   c.header("Set-Cookie", createRefreshCookie(session.tokens.refreshToken!, isProd), { append: true });
 
