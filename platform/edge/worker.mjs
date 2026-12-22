@@ -1,3 +1,4 @@
+import {makeLegacy,matchLegacy} from "./legacy-catalog.mjs";
 import {createCatalogHandler,readFromNeon} from "./catalog.mjs";
 
 const json=(body,status=200,headers={})=>new Response(JSON.stringify(body),{
@@ -14,11 +15,13 @@ function readinessTarget(value){
 }
 
 export function makeWorker(call=globalThis.fetch,readCatalog=readFromNeon,readCategories){
+  const legacy=makeLegacy();
   const catalog=createCatalogHandler(readCatalog,readCategories);
   return {
     async fetch(request,env={}){
       const url=new URL(request.url);
       const path=url.pathname;
+      if(matchLegacy(path))return legacy(request,env,url);
       if(path==="/api/v1/catalog/products"||path==="/api/v1/catalog/categories")return catalog(request,env,url);
       if(path!=="/health/live"&&path!=="/health/ready")return json({error:"not_found"},404);
       if(request.method!=="GET")return json({error:"method_not_allowed"},405,{Allow:"GET"});

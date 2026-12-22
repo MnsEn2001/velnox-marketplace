@@ -73,6 +73,20 @@ async function main() {
       const matched=(await db.query("SELECT slug FROM public.velnox_marketplace_public_categories WHERE slug=$1 OR parent_slug=$1 OR root_slug=$1",["fashion"])).rows.map(row=>row.slug);
       assert(matched.includes("men-fashion")&&matched.includes("visible-qa-child"));
       assert(!matched.includes("inactive-qa")&&!matched.includes("child-of-inactive-qa"));
+      // Exercise the unmodified storefront API against real disposable PostgreSQL.
+      await db.query("CREATE ROLE storefront_reader NOLOGIN").catch(e=>{if(e.code!=="42710")throw e;});
+      await db.query("GRANT SELECT ON public.velnox_original_storefront_products,public.velnox_original_storefront_variants,public.velnox_marketplace_public_categories TO storefront_reader");
+      await db.query("SET ROLE storefront_reader");
+      await assert.rejects(db.query("SELECT email FROM users"),{code:"42501"});
+      await db.query("RESET ROLE");
+      const {readLegacy,parseLegacy}=await import("../../platform/edge/legacy-catalog.mjs");
+      const url="postgres://velnox_qa@127.0.0.1:"+port+"/"+name+"?sslmode=disable";
+      const list=await readLegacy(url,"list",parseLegacy(new URLSearchParams("q=Visible&minPrice=100&maxPrice=150&category=fashion")));
+      assert.equal(list.total,1);assert.equal(list.items[0].price,149);assert.equal(list.items[0].inventory.available,5);
+      assert.equal((await readLegacy(url,"detail",{id:list.items[0].id})).name,"Visible QA");
+      assert.equal(await readLegacy(url,"detail",{id:randomUUID()}),null);
+      assert.equal((await readLegacy(url,"shops"))[0].productCount,1);
+      assert((await readLegacy(url,"categories")).some(x=>x.slug==="fashion"));
       results.push(await snapshot(db));
     }finally{await db.end();}
   }
