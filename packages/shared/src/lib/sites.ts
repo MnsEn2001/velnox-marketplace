@@ -56,6 +56,15 @@ export const apiUrl: string = normalizeSiteUrl(
  */
 export const apiBaseUrl: string = `${apiUrl.replace(/\/+$/, "")}/api`;
 
+/** Auth transport uses first-party Pages Functions only when explicitly built
+ * with that gateway. The fallback URL supports public readiness diagnostics,
+ * never credential submission. Public catalog keeps using apiBaseUrl. */
+export const firstPartyAuth = import.meta.env.VITE_AUTH_SAME_ORIGIN === "1" &&
+  typeof window !== "undefined" && window.location.protocol === "https:";
+export const qaAuthOnly = firstPartyAuth && import.meta.env.VITE_AUTH_QA_ONLY === "1";
+export const authBaseUrl = firstPartyAuth ? `${window.location.origin}/api` : apiBaseUrl;
+
+
 /**
  * Router basename for a site entry. Each app owns its own routes under its own
  * domain root; set VITE_SITE_BASENAME when the app is served from a sub-path

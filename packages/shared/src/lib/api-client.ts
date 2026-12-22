@@ -1,3 +1,4 @@
+import { publicOnly } from "./public-catalog";
 /**
  * Velnox API Client
  *
@@ -10,7 +11,7 @@ import { useCallback, useEffect, useState } from "react";
 
 // ─── API Base URL ───────────────────────────────────────────────────────────
 
-import { apiBaseUrl as API_BASE } from "./sites";
+import { apiBaseUrl as API_BASE, authBaseUrl as AUTH_BASE, firstPartyAuth, qaAuthOnly } from "./sites";
 
 // ─── Types ──────────────────────────────────────────────────────────────────
 
@@ -62,68 +63,36 @@ interface AuthState {
   user: ApiUser | null;
 }
 
-// ─── Token Storage & Cross-Origin Fallback ───────────────────────────────
+// ─── Cookie-only browser sessions ─────────────────────────────────────────
+// Retain compatibility names for old callers, but never expose or store a JWT.
+// Production web auth is first-party only; other clients have their own transport.
 const ACCESS_TOKEN_KEY = "velnox_access_token";
 const REFRESH_TOKEN_KEY = "velnox_refresh_token";
-
-export function getStoredAccessToken(): string | null {
-  try {
-    return typeof localStorage !== "undefined" ? localStorage.getItem(ACCESS_TOKEN_KEY) : null;
-  } catch {
-    return null;
-  }
+export function getStoredAccessToken(): string | null { return null; }
+export function getStoredRefreshToken(): string | null { return null; }
+export function setAuthTokens(_accessToken: string, _refreshToken?: string | null): void {
+  clearAuthTokens();
 }
-
-export function getStoredRefreshToken(): string | null {
-  try {
-    return typeof localStorage !== "undefined" ? localStorage.getItem(REFRESH_TOKEN_KEY) : null;
-  } catch {
-    return null;
-  }
-}
-
-export function setAuthTokens(accessToken: string, refreshToken?: string | null): void {
-  try {
-    if (typeof localStorage !== "undefined") {
-      localStorage.setItem(ACCESS_TOKEN_KEY, accessToken);
-      if (refreshToken) {
-        localStorage.setItem(REFRESH_TOKEN_KEY, refreshToken);
-      }
-    }
-  } catch { /* ignore storage errors */ }
-}
-
 export function clearAuthTokens(): void {
   try {
-    if (typeof localStorage !== "undefined") {
-      localStorage.removeItem(ACCESS_TOKEN_KEY);
-      localStorage.removeItem(REFRESH_TOKEN_KEY);
-    }
-  } catch { /* ignore */ }
+    localStorage.removeItem(ACCESS_TOKEN_KEY);
+    localStorage.removeItem(REFRESH_TOKEN_KEY);
+  } catch { /* storage unavailable */ }
 }
-
+/** Remove legacy query-token parameters but never consume them as credentials. */
 export function checkAndConsumeUrlToken(): boolean {
   if (typeof window === "undefined") return false;
   try {
     const url = new URL(window.location.href);
-    const token = url.searchParams.get("token");
-    const refreshToken = url.searchParams.get("refresh_token");
-    if (token) {
-      setAuthTokens(token, refreshToken);
-      try {
-        sessionStorage.removeItem("velnox.googleAuthStart");
-      } catch {}
+    if (url.searchParams.has("token") || url.searchParams.has("refresh_token")) {
       url.searchParams.delete("token");
       url.searchParams.delete("refresh_token");
-      const cleanUrl = url.pathname + (url.searchParams.toString() ? `?${url.searchParams.toString()}` : "") + url.hash;
-      window.history.replaceState({}, document.title, cleanUrl);
-      return true;
+      window.history.replaceState({}, document.title, url.pathname + url.search + url.hash);
     }
-  } catch {}
+  } catch { /* no browser history */ }
   return false;
 }
-
-// Synchronously consume token from URL upon script execution
+clearAuthTokens();
 checkAndConsumeUrlToken();
 
 // ─── Auth Context (singleton) ───────────────────────────────────────────────
@@ -136,37 +105,32 @@ function notifyAuthListeners() {
   authListeners.forEach((l) => l());
 }
 
+let refreshInFlight: Promise<boolean> | null = null;
 export async function tryRefreshToken(): Promise<boolean> {
-  const refreshToken = getStoredRefreshToken();
-  try {
-    const res = await fetch(`${API_BASE}/auth/refresh`, {
-      method: "POST",
-      credentials: "include",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(refreshToken ? { refreshToken } : {}),
-    });
-    if (!res.ok) {
-      if (refreshToken) clearAuthTokens();
-      return false;
-    }
-    const json = await res.json();
-    const tokens = json?.data;
-    if (tokens?.accessToken) {
-      setAuthTokens(tokens.accessToken, tokens.refreshToken);
-      return true;
-    }
-  } catch {}
-  return false;
+  if (!firstPartyAuth || publicOnly || qaAuthOnly) return false;
+  if (!refreshInFlight) {
+    refreshInFlight = (async () => {
+      try {
+        const res = await fetch(`${AUTH_BASE}/auth/refresh`, {
+          method: "POST", credentials: "include", redirect: "error",
+          headers: { "Content-Type": "application/json" }, body: "{}",
+        });
+        return res.ok && (await res.json())?.success === true;
+      } catch { return false; }
+    })().finally(() => { refreshInFlight = null; });
+  }
+  return refreshInFlight;
 }
 
 async function fetchCurrentUser(): Promise<ApiUser | null> {
+  if (!firstPartyAuth || publicOnly || qaAuthOnly) return null;
   try {
     const token = getStoredAccessToken();
     const headers: Record<string, string> = {};
     if (token) {
       headers["Authorization"] = `Bearer ${token}`;
     }
-    const res = await fetch(`${API_BASE}/auth/me`, {
+    const res = await fetch(`${AUTH_BASE}/auth/me`, {
       credentials: "include",
       headers,
     });
@@ -176,7 +140,7 @@ async function fetchCurrentUser(): Promise<ApiUser | null> {
         if (refreshed) {
           const retryToken = getStoredAccessToken();
           const retryHeaders: Record<string, string> = retryToken ? { Authorization: `Bearer ${retryToken}` } : {};
-          const retryRes = await fetch(`${API_BASE}/auth/me`, {
+          const retryRes = await fetch(`${AUTH_BASE}/auth/me`, {
             credentials: "include",
             headers: retryHeaders,
           });
@@ -241,10 +205,7 @@ async function fetchCurrentUser(): Promise<ApiUser | null> {
  * Uses a singleton promise so concurrent calls share the same fetch.
  */
 export async function initAuth(): Promise<void> {
-  const tokenConsumed = checkAndConsumeUrlToken();
-  if (tokenConsumed) {
-    authInitPromise = null;
-  }
+  checkAndConsumeUrlToken();
   if (authInitPromise) return authInitPromise;
 
   authInitPromise = (async () => {
@@ -309,35 +270,20 @@ export async function signInWithGoogle(_code?: string): Promise<ApiUser> {
   throw new Error("Use redirect-based Google sign-in: window.location.href = apiUrl + '/auth/google?returnTo=...'");
 }
 
-/** Sign out — invalidate server session and clear all local auth state. */
+/** Sign out only after the server confirms revocation and clears cookies. */
 export async function signOut(): Promise<void> {
   clearAuthTokens();
-  try {
-    await fetch(`${API_BASE}/auth/logout`, {
-      method: "POST",
-      credentials: "include",
+  if (firstPartyAuth) {
+    const res = await fetch(`${AUTH_BASE}/auth/logout`, {
+      method: "POST", credentials: "include", redirect:"error",
+      headers: {"Content-Type":"application/json"}, body:"{}",
     });
-  } catch { /* logout request failed — still clear local state */ }
-
-  // Clear all auth-related state
+    if (!res.ok || (await res.json().catch(()=>null))?.success!==true)
+      throw new Error("ไม่สามารถยืนยันการออกจากระบบได้ กรุณาลองอีกครั้ง");
+  }
   authState = { isLoading: false, isAuthenticated: false, user: null };
   authInitPromise = null;
-
-  // Clear sessionStorage markers (Google auth flow, etc.)
-  try {
-    sessionStorage.removeItem("velnox.googleAuthStart");
-  } catch { /* ignore */ }
-
-  // Verify session is actually cleared by checking /api/auth/me
-  try {
-    const verifyRes = await fetch(`${API_BASE}/auth/me`, { credentials: "include" });
-    if (verifyRes.ok) {
-      // Session still valid — this shouldn't happen but handle gracefully
-      console.warn("[auth] Session still valid after logout — retrying");
-      await fetch(`${API_BASE}/auth/logout`, { method: "POST", credentials: "include" });
-    }
-  } catch { /* expected — session cleared */ }
-
+  try { sessionStorage.removeItem("velnox.googleAuthStart"); } catch {}
   notifyAuthListeners();
 }
 
@@ -351,6 +297,7 @@ export function useAuth() {
 
   useEffect(() => {
     // If auth hasn't been initialized yet, or token exists but not authenticated, fetch now
+    if (publicOnly || qaAuthOnly) return;
     const hasToken = getStoredAccessToken() !== null;
     if (authState.isLoading || (!authState.isAuthenticated && hasToken)) {
       initAuth().then(() => setState({ ...authState }));
@@ -359,9 +306,9 @@ export function useAuth() {
   }, []);
 
   return {
-    isLoading: state.isLoading,
-    isAuthenticated: state.isAuthenticated,
-    user: state.user,
+    isLoading: publicOnly || qaAuthOnly ? false : state.isLoading,
+    isAuthenticated: !publicOnly && !qaAuthOnly && state.isAuthenticated,
+    user: publicOnly || qaAuthOnly ? null : state.user,
     signIn: async () => { throw new Error("Use redirect-based sign-in"); },
     signOut,
   };
@@ -378,7 +325,8 @@ export async function apiFetch<T>(path: string, options?: RequestInit): Promise<
     ...(token ? { Authorization: `Bearer ${token}` } : {}),
     ...(options?.headers as Record<string, string>),
   };
-  const res = await fetch(`${API_BASE}${p}`, {
+  const base = p.startsWith("/auth/") ? AUTH_BASE : API_BASE;
+  const res = await fetch(`${base}${p}`, {
     credentials: "include",
     ...options,
     headers,
