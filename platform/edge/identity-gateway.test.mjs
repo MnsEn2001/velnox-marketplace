@@ -38,3 +38,17 @@ test("service binding is opt-in, only reviewed paths forwarded, browser cannot o
  assert.equal((await w.fetch(request("/api/auth/login?url=https://attacker.example","POST",shop,{"Content-Type":"application/json"},"{}"),env)).status,400);
  assert.equal(seen.length,1);
 });
+test("readiness reflects verified bound service capabilities only; Center remains closed",async()=>{
+ let count=0;
+ const env={IDENTITY_ENABLED:"1",IDENTITY_API:{async fetch(req){
+  count++;assert.equal(req.url,"https://velnox-identity.internal/api/auth/status");
+  return Response.json({success:true,data:{serviceConfigured:true,passwordLogin:true,verifiedSignup:false,staffLogin:true,legacySignup:true}});
+ }}};
+ const w=makeWorker();
+ const s=await w.fetch(request("/api/auth/status","GET",shop),env);
+ assert.deepEqual((await s.json()).data,{serviceConfigured:true,staffLogin:false,legacySignup:false,passwordLogin:true,verifiedSignup:false});
+ const c=await w.fetch(request("/api/auth/status","GET",center),env);
+ assert.equal((await c.json()).data.passwordLogin,false);
+ assert.equal((await w.fetch(request("/api/auth/password-login","POST",center,{"Content-Type":"application/json"},"{}"),env)).status,503);
+ assert.equal(count,1);
+});

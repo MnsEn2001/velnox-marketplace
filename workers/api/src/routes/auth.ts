@@ -15,6 +15,8 @@ import { SqlAuthRateLimiter, type AuthAction } from "../modules/identity/rate-li
 import { IdentityService } from "../modules/identity/identity-service.js";
 import { createNeonClient } from "../core/database/db-client.js";
 import { identitySecret, isLocalIdentity, identityUnavailable, isTrustedAuthOrigin } from "../core/security/identity-policy.js";
+import {identityReadiness} from "../modules/identity/readiness.js";
+import {verifyTurnstileToken,type AuthTurnstileAction} from "../core/security/turnstile.js";
 import { verifyJwt } from "../core/security/jwt.js";
 import type { Bindings, Variables } from "../types.js";
 
@@ -46,24 +48,13 @@ export function setTestIdentityService(service: IdentityService | null) {
   cachedJwtSecret = null;
 }
 
-async function verifyTurnstileToken(token: unknown, secretKey: string | undefined, ip: string|undefined, origin: string | undefined): Promise<boolean> {
-  if(typeof token!=="string"||!token||token.length>2048||!secretKey||/^[123]x0000/.test(secretKey)||!origin)return false;
-  try{
-    const form=new URLSearchParams({secret:secretKey,response:token});
-    if(ip)form.set("remoteip",ip);
-    const res=await fetch("https://challenges.cloudflare.com/turnstile/v0/siteverify",{method:"POST",body:form,redirect:"error",signal:AbortSignal.timeout(5000)});
-    if(!res.ok)return false;
-    const outcome=await res.json() as {success?:boolean;hostname?:string};
-    return outcome.success===true&&outcome.hostname===new URL(origin).hostname;
-  }catch{return false;}
-}
-async function requireTurnstile(c:any,rawBody:any) {
+async function requireTurnstile(c:any,rawBody:any,action:AuthTurnstileAction) {
   if(isLocalIdentity(c.env))return;
   // Production password flows stay closed unless explicitly enabled, with verified challenge.
   identitySecret(c.env);
   const origin=c.req.header("Origin");
   if(!c.env?.TURNSTILE_SECRET_KEY||!isTrustedAuthOrigin(origin,c.env))throw identityUnavailable();
-  if(!await verifyTurnstileToken(rawBody.turnstileToken,c.env.TURNSTILE_SECRET_KEY,c.req.header("CF-Connecting-IP"),origin))
+  if(!await verifyTurnstileToken(rawBody.turnstileToken,c.env.TURNSTILE_SECRET_KEY,c.req.header("CF-Connecting-IP"),origin,action))
     throw Object.assign(new Error("Bot verification failed."),{status:400,code:"VALIDATION_ERROR"});
 }
 
@@ -86,7 +77,7 @@ function signupService(c:any) {
   identitySecret(c.env);
   const email=c.env?.AUTH_EMAIL;
   const from=c.env?.AUTH_EMAIL_FROM;
-  if(!c.env?.DATABASE_URL||!email||typeof from!=="string"||!emailSchema.safeParse(from).success)throw identityUnavailable();
+  if(c.env?.AUTH_EMAIL_SIGNUP_ENABLED!=="1"||!c.env?.DATABASE_URL||!email||typeof from!=="string"||!emailSchema.safeParse(from).success)throw identityUnavailable();
   return new EmailSignupService(createNeonClient(c.env.DATABASE_URL,c.env.ENVIRONMENT),{
     async sendCode(to,code){
       await email.send({to,from,subject:"Velnox: ยืนยันการสมัครสมาชิก",text:
@@ -95,6 +86,7 @@ function signupService(c:any) {
     }
   });
 }
+authRoutes.get("/status",async c=>c.json({success:true,data:await identityReadiness(c.env,c.req.header("Origin"))}));
 const verifyEmailSchema=emailSchema.refine(value=>value.length<=254);
 const completeEmailSchema=z.object({
   token:z.string().regex(/^[a-f0-9]{64}$/),name:z.string().trim().min(1).max(100),
@@ -108,7 +100,7 @@ authRoutes.post("/email/start",async c=>{
   if(isLocalIdentity(c.env))throw identityUnavailable();
   const service=signupService(c);
   await rateLimit(c,"email_start",parsed.data);
-  await requireTurnstile(c,body);
+  await requireTurnstile(c,body,"email_signup_start");
   // Return the same response without waiting for provider delivery or account lookup.
   // The candidate is a real Worker; waitUntil keeps the bounded provider operation alive.
   c.executionCtx.waitUntil(service.start(parsed.data).catch(()=>console.warn("signup verification delivery unavailable")));
@@ -121,7 +113,7 @@ authRoutes.post("/email/complete",async c=>{
   if(isLocalIdentity(c.env))throw identityUnavailable();
   const service=signupService(c);
   await rateLimit(c,"email_complete",parsed.data.token);
-  await requireTurnstile(c,raw);
+  await requireTurnstile(c,raw,"email_signup_complete");
   if(!await service.complete(parsed.data))return c.json({success:false,error:{code:"VALIDATION_ERROR",message:"Verification invalid or expired."}},400);
   return c.json({success:true,data:{message:"Email verified. Sign in to continue."}},201);
 });
@@ -137,7 +129,7 @@ async function handleRegister(c: any, isPasswordRegister = false) {
         ? email.split("@")[0]
         : "Customer";
 
-  await requireTurnstile(c, rawBody);
+  await requireTurnstile(c, rawBody,"password_register");
 
   const validated = registerInputSchema.parse({
     ...rawBody,
@@ -164,7 +156,7 @@ async function handleLogin(c: any) {
   const checked = loginInputSchema.safeParse({...rawBody,email});
   if(!checked.success||checked.data.password.length>128)return c.json({success:false,error:{code:"VALIDATION_ERROR",message:"Invalid login details."}},400);
   await rateLimit(c,"login",checked.data.email);
-  await requireTurnstile(c,rawBody);
+  await requireTurnstile(c,rawBody,"password_login");
   const validated=checked.data;
 
   const service = getIdentityService(c);

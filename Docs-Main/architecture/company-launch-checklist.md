@@ -4,10 +4,12 @@ This is the ordered release gate checklist, not a claim of production readiness.
 - [x] Original Pages deployed; public catalog reads actual PostgreSQL, labeled synthetic inventory only.
 - [x] Local identity baseline: single-use DB session rotation, revocation, role drift blocked, no self-promotion.
 - [x] Local candidate email challenge and DB-backed throttles, including replay, expiry, concurrent attempts.
+- [x] Candidate first-party auth transport, explicit readiness and action-bound Turnstile; three web typechecks and gateway unit tests.
 - [ ] Production secure first-party cookie/session transport; no refresh credentials in browser storage.
 - [ ] Verified transactional sending, genuine bot verification, recovery + account verification; no production migration or live auth until tests pass.
 - [ ] Staff MFA enrollment, challenge, recovery, permission grants, session revocation, audit events; verify user isolation and cross-shop denial.
 ## Stage 2 — First real commerce loop
+- [x] Local verified-seller status and owner-scoped product reads; company moderation mutation with verified admin/owner and atomic audit, tested with disposable PostgreSQL.
 - [ ] Seller onboarding and identity approval through company, catalog management with scoped R2 media and moderation; buyer search and product detail.
 - [x] Local buyer delivery candidate: selection per shop, exact shipping and one whole-baht rounding discount, immutable order snapshot; original UI controls updated on main.
 - [ ] Production cart/order redemption, real carrier rates and eligibility, booking/tracking, stock expiry/cancel, reconciliation and full end-to-end QA. No test-only options in production.

@@ -1,6 +1,9 @@
 import { Hono } from "hono";
 import { authMiddleware, requireRole } from "../middleware/auth.js";
 import { neon } from "@neondatabase/serverless";
+import { createNeonClient } from "../core/database/db-client.js";
+import { ProductReviewService,parseReviewDecision } from "../modules/moderation/product-review.js";
+import { isLocalIdentity,identityUnavailable } from "../core/security/identity-policy.js";
 import { hashPassword } from "../core/security/password.js";
 import type { Bindings, Variables } from "../types.js";
 
@@ -484,9 +487,12 @@ adminRoutes.get("/products/moderation", requireRole("admin"), async (c) => {
   if (!env?.DATABASE_URL) {
     return c.json({ success: true, data: { products: [], items: [], total: 0, pagination: { page: 1, limit: 25, total: 0, totalPages: 0, hasMore: false } } });
   }
+  const db=createNeonClient(env.DATABASE_URL,env.ENVIRONMENT);
+  await db.transaction(tx=>new ProductReviewService(db).authorize(tx,c.get("user")));
   const sql = neon(env.DATABASE_URL);
   try {
-    const status = c.req.query("status") || "pending_review";
+    const filter = c.req.query("status") || "pending_review";
+    const status = filter === "rejected" ? "delisted" : filter;
     const rows = status === "all"
       ? await sql`
           SELECT p.*, s.name as shop_name, s.slug as shop_slug, s.status as shop_status,
@@ -511,7 +517,7 @@ adminRoutes.get("/products/moderation", requireRole("admin"), async (c) => {
         `;
     const formatted = rows.map((r: any) => ({
       ...r,
-      price: String(r.price ?? 0),
+      price: (Number(r.price ?? 0)/100).toFixed(2),
       currency: r.currency || "THB",
       unit: r.unit || "ชิ้น",
       shop_id: r.shop_id,
@@ -538,8 +544,8 @@ adminRoutes.get("/products/moderation", requireRole("admin"), async (c) => {
       },
     });
   } catch (err) {
-    console.error("[admin] products moderation error:", err);
-    return c.json({ success: true, data: { products: [], items: [], total: 0, pagination: { page: 1, limit: 25, total: 0, totalPages: 0, hasMore: false } } });
+    console.error("[admin] products moderation unavailable");
+    return c.json({success:false,error:{code:"UNAVAILABLE",message:"Product review queue cannot be loaded."}},503);
   }
 });
 
@@ -564,6 +570,8 @@ adminRoutes.get("/products/:productId/moderation-detail", requireRole("admin"), 
       },
     });
   }
+  const db=createNeonClient(env.DATABASE_URL,env.ENVIRONMENT);
+  await db.transaction(tx=>new ProductReviewService(db).authorize(tx,c.get("user")));
   try {
     const sql = neon(env.DATABASE_URL);
     const rows = await sql`
@@ -580,7 +588,14 @@ adminRoutes.get("/products/:productId/moderation-detail", requireRole("admin"), 
       return c.json({ success: false, error: { code: "NOT_FOUND", message: "Product not found" } }, 404);
     }
     const p = rows[0];
-    const images = await sql`SELECT id, image_url as url, alt_text as alt, sort_order FROM product_images WHERE product_id = ${productId} ORDER BY sort_order ASC`;
+    const images = (Array.isArray(p.images) ? p.images : []).flatMap((img:any,index:number)=>{
+      const url=typeof img==="string"?img:img?.url;
+      return typeof url==="string"&&url.length>0?[{id:"gallery-"+index,url,alt:typeof img?.alt==="string"?img.alt:"",sort_order:index}]:[];
+    });
+    const variants=await sql`SELECT id,name,sku,price,stock FROM product_variants WHERE product_id=${productId} ORDER BY id`;
+    const history=await sql`SELECT e.id,e.next_status AS action,e.reason,u.name AS moderator_name,e.created_at
+      FROM product_moderation_events e JOIN users u ON u.id=e.actor_user_id
+      WHERE e.product_id=${productId} ORDER BY e.created_at DESC,e.id DESC LIMIT 100`;
     return c.json({
       success: true,
       data: {
@@ -589,12 +604,12 @@ adminRoutes.get("/products/:productId/moderation-detail", requireRole("admin"), 
           name: p.name,
           description: p.description || "",
           short_description: p.short_description || "",
-          price: Number(p.price ?? 0),
-          compare_at_price: p.compare_at_price ? Number(p.compare_at_price) : undefined,
+          price: Number(p.price ?? 0)/100,
+          compare_at_price: p.original_price == null ? undefined : Number(p.original_price)/100,
           currency: p.currency || "THB",
           unit: p.unit || "ชิ้น",
           status: p.status,
-          rejection_reason: p.rejection_reason || undefined,
+          rejection_reason: history[0]?.action==="delisted"?history[0].reason:undefined,
           category_id: p.category_id,
           category_name: p.category_name,
           created_at: p.created_at,
@@ -602,10 +617,10 @@ adminRoutes.get("/products/:productId/moderation-detail", requireRole("admin"), 
         },
         images: images.map((img: any) => ({ id: img.id, url: img.url, alt: img.alt || "", sort_order: img.sort_order || 0, image_type: "gallery" })),
         primaryImage: p.primary_image_url ? { id: "primary", url: p.primary_image_url, alt: p.name } : null,
-        variants: [],
+        variants: variants.map(v=>({...v,price:Number(v.price)/100})),
         optionGroups: [],
         attributes: [],
-        inventory: { quantity: Number(p.stock_quantity ?? 0), reserved: 0, reorder_level: 0 },
+        inventory: { quantity: Number(p.total_quantity ?? 0), reserved: Number(p.reserved_quantity ?? 0), reorder_level: 0 },
         shop: {
           id: p.shop_id,
           name: p.shop_name,
@@ -614,12 +629,12 @@ adminRoutes.get("/products/:productId/moderation-detail", requireRole("admin"), 
           seller_name: p.seller_name || "ผู้ขาย",
           seller_email: p.seller_email || "",
         },
-        moderationHistory: [],
+        moderationHistory: history,
       },
     });
-  } catch (err: any) {
-    console.error("[admin] product moderation detail error:", err);
-    return c.json({ success: false, error: { code: "INTERNAL_ERROR", message: err?.message || "Failed to get detail" } }, 500);
+  } catch {
+    console.error("[admin] product moderation detail unavailable");
+    return c.json({ success: false, error: { code: "UNAVAILABLE", message: "Product review detail cannot be loaded." } }, 503);
   }
 });
 
@@ -628,14 +643,17 @@ adminRoutes.get("/products/:productId/moderation-detail", requireRole("admin"), 
  */
 adminRoutes.patch("/products/:productId/moderation", requireRole("admin"), async (c) => {
   const productId = c.req.param("productId");
-  const body = (await c.req.json().catch(() => ({}))) || {};
-  const status = body.status === "approved" ? "published" : body.status === "rejected" ? "delisted" : body.status || "published";
+  const body = await c.req.json().catch(() => null);
   const env = c.env as Bindings | undefined;
-  if (env?.DATABASE_URL) {
-    const sql = neon(env.DATABASE_URL);
-    await sql`UPDATE products SET status = ${status}, updated_at = NOW() WHERE id = ${productId}`;
+  // Production remains gated until the separate staff MFA/session flow is ready.
+  if (!isLocalIdentity(env)) throw identityUnavailable();
+  if (!env?.DATABASE_URL) {
+    if (env?.ENVIRONMENT !== "test") throw identityUnavailable();
+    const {status}=parseReviewDecision(body,productId);
+    return c.json({ success: true, data: { productId, status } });
   }
-  return c.json({ success: true, data: { productId, status } });
+  const service = new ProductReviewService(createNeonClient(env.DATABASE_URL,env.ENVIRONMENT));
+  return c.json({success:true,data:await service.decide(c.get("user"),productId,body)});
 });
 
 /**

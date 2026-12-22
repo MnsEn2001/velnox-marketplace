@@ -1,6 +1,7 @@
 /// <reference types="vite/client" />
 
 interface ImportMetaEnv {
+  readonly VITE_AUTH_SAME_ORIGIN?: string;
   readonly VITE_VELSHOP_URL?: string;
   readonly VITE_VELSELLER_URL?: string;
   readonly VITE_VELCENTER_URL?: string;

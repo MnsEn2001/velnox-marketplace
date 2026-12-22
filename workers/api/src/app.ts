@@ -38,7 +38,7 @@ export function createApplication() {
     if(!local){
       const path=c.req.path;
       const health=/^\/(?:api\/(?:v1\/)?)?health(?:\/(?:live|ready))?$/.test(path);
-      const auth=/^\/(?:api\/(?:v1\/)?)?auth\/(?:register|password-register|login|password-login|email\/start|email\/complete|refresh|logout|me)$/.test(path);
+      const auth=/^\/(?:api\/(?:v1\/)?)?auth\/(?:register|password-register|login|password-login|email\/start|email\/complete|refresh|logout|me|status)$/.test(path);
       if(!health&&!auth)return c.json({success:false,error:{code:"UNAVAILABLE",message:"This route is not enabled."}},503);
       if(auth&&!["GET","OPTIONS"].includes(c.req.method)&&!origin)
         return c.json({success:false,error:{code:"FORBIDDEN",message:"Trusted origin is required."}},403);

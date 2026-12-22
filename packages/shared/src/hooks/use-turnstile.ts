@@ -76,6 +76,8 @@ interface TurnstileRenderOptions {
 }
 
 export interface UseTurnstileOptions {
+  /** Only mount the challenge when the backend capability is ready. */
+  enabled?: boolean;
   /**
    * Challenge action name. Must match the action the backend expects for this
    * form (`password_login`, `password_register`, `member_login`, `google_start`).
@@ -181,14 +183,16 @@ function releaseScript(): void {
 }
 
 export function useTurnstile(options: UseTurnstileOptions = {}): UseTurnstileResult {
-  const { action } = options;
-  const key = siteKey();
+  const { action, enabled = true } = options;
+  const key = enabled ? siteKey() : undefined;
 
   const [state, setState] = useState<TurnstileState>(key ? "loading" : "unavailable");
   const [token, setToken] = useState<string | null>(null);
 
   const containerRef = useRef<HTMLDivElement | null>(null);
   const widgetIdRef = useRef<string | null>(null);
+  const widgetActionRef = useRef<string | undefined>(undefined);
+  const widgetGeneration = useRef(0);
   /** Guards against a widget being rendered after unmount. */
   const cancelledRef = useRef(false);
   /** True once this hook has mounted — stops render loops from stale closures. */
@@ -198,6 +202,8 @@ export function useTurnstile(options: UseTurnstileOptions = {}): UseTurnstileRes
   const removeWidget = useCallback(() => {
     const id = widgetIdRef.current;
     widgetIdRef.current = null;
+    widgetActionRef.current = undefined;
+    ++widgetGeneration.current;
     if (id && window.turnstile) {
       try {
         window.turnstile.remove(id);
@@ -215,13 +221,15 @@ export function useTurnstile(options: UseTurnstileOptions = {}): UseTurnstileRes
     if (widgetIdRef.current) return;
 
     setState("verifying");
+    const generation = ++widgetGeneration.current;
+    widgetActionRef.current = action;
     try {
       widgetIdRef.current = window.turnstile.render(container, {
         sitekey: key,
         ...(action ? { action } : {}),
         theme: "light",
         callback: (nextToken: string) => {
-          if (cancelledRef.current) return;
+          if (cancelledRef.current || widgetGeneration.current !== generation) return;
           if (typeof nextToken !== "string" || nextToken.length === 0) {
             setToken(null);
             setState("error");
@@ -231,13 +239,13 @@ export function useTurnstile(options: UseTurnstileOptions = {}): UseTurnstileRes
           setState("verified");
         },
         "error-callback": () => {
-          if (cancelledRef.current) return;
+          if (cancelledRef.current || widgetGeneration.current !== generation) return;
           setToken(null);
           setState("error");
           return true; // let Turnstile retry on its own
         },
         "expired-callback": () => {
-          if (cancelledRef.current) return;
+          if (cancelledRef.current || widgetGeneration.current !== generation) return;
           // The token is worthless the moment it expires: drop it first, then
           // reset so a fresh challenge is already on screen.
           setToken(null);
@@ -251,12 +259,12 @@ export function useTurnstile(options: UseTurnstileOptions = {}): UseTurnstileRes
           }
         },
         "timeout-callback": () => {
-          if (cancelledRef.current) return;
+          if (cancelledRef.current || widgetGeneration.current !== generation) return;
           setToken(null);
           setState("expired");
         },
         "unsupported-callback": () => {
-          if (cancelledRef.current) return;
+          if (cancelledRef.current || widgetGeneration.current !== generation) return;
           setToken(null);
           setState("unavailable");
         },
@@ -270,6 +278,7 @@ export function useTurnstile(options: UseTurnstileOptions = {}): UseTurnstileRes
   // ── Mount / unmount ────────────────────────────────────────────────────
   useEffect(() => {
     cancelledRef.current = false;
+    setToken(null);
 
     // No site key: no widget, no token, no way to proceed. This is the
     // "unavailable" state — deliberately NOT a bypass.
@@ -282,19 +291,21 @@ export function useTurnstile(options: UseTurnstileOptions = {}): UseTurnstileRes
     mountedRef.current = true;
     scriptRefCount += 1;
     let released = false;
+    let cancelled = false;
 
     loadScript()
       .then(() => {
-        if (cancelledRef.current) return;
+        if (cancelled || cancelledRef.current) return;
         renderWidget();
       })
       .catch(() => {
-        if (cancelledRef.current) return;
+        if (cancelled || cancelledRef.current) return;
         setToken(null);
         setState("unavailable");
       });
 
     return () => {
+      cancelled = true;
       cancelledRef.current = true;
       mountedRef.current = false;
       removeWidget();
@@ -365,19 +376,20 @@ export function useTurnstile(options: UseTurnstileOptions = {}): UseTurnstileRes
    */
   const peek = useCallback((): string | null => {
     const id = widgetIdRef.current;
-    if (!id || !window.turnstile?.getResponse) return null;
+    if (!key || widgetActionRef.current !== action || !id || !window.turnstile?.getResponse) return null;
     try {
       const live = window.turnstile.getResponse(id);
       return typeof live === "string" && live.length > 0 ? live : null;
     } catch {
       return null;
     }
-  }, []);
+  }, [action, key]);
 
+  const currentToken = key && widgetActionRef.current === action ? token : null;
   return {
     state,
-    token,
-    ready: state === "verified" && token !== null,
+    token: currentToken,
+    ready: state === "verified" && currentToken !== null,
     containerRef,
     reset,
     consume,

@@ -7,6 +7,7 @@ import {
   NeonSellerRepository,
 } from "../modules/sellers/seller-repository.js";
 import { SellerService } from "../modules/sellers/seller-service.js";
+import { SellerReadService } from "../modules/sellers/seller-read.js";
 import { BuyerShippingService } from "../modules/shipping/buyer-shipping.js";
 import { isLocalIdentity } from "../core/security/identity-policy.js";
 import { MediaService } from "../modules/media/media-service.js";
@@ -47,6 +48,22 @@ export function setTestSellerService(service: SellerService | null) {
 
 // Protected routes: All require valid session/JWT
 sellerRoutes.use("*", authMiddleware);
+// Real database routes stay closed unless explicitly reviewed against the current
+// schema and owner-scoped authorization. No-DB local fixtures retain legacy mocks.
+sellerRoutes.use("*", async (c, next) => {
+  if (c.env?.DATABASE_URL || !isLocalIdentity(c.env)) {
+    const path = c.req.path.replace(/^\/api(?:\/v1)?\/seller(?=\/)/, "");
+    const reviewedRead = c.req.method === "GET" && (
+      ["/status", "/profile", "/products"].includes(path) ||
+      /^\/orders\/[^/]+\/delivery$/.test(path)
+    );
+    if (!reviewedRead || !c.env?.DATABASE_URL) {
+      return c.json({ success: false, error: { code: "SELLER_ROUTE_NOT_READY", message: "Seller operation is not enabled." } }, 503);
+    }
+    c.header("Cache-Control", "no-store");
+  }
+  return next();
+});
 
 /**
  * GET /api/v1/seller/status
@@ -54,6 +71,8 @@ sellerRoutes.use("*", authMiddleware);
  */
 sellerRoutes.get("/status", async (c) => {
   const user = c.get("user");
+  const db = getDb(c);
+  if (db) return c.json({ success: true, ...await new SellerReadService(db).status(user.sub) });
   const service = getSellerService(c);
   const profile = await service.getSellerProfile(user.sub);
 
@@ -127,6 +146,8 @@ sellerRoutes.post("/apply", async (c) => {
  */
 sellerRoutes.get("/profile", async (c) => {
   const user = c.get("user");
+  const db = getDb(c);
+  if (db) return c.json({ success: true, data: await new SellerReadService(db).profile(user.sub) });
   const service = getSellerService(c);
   const profile = await service.getSellerProfile(user.sub);
 
@@ -519,18 +540,7 @@ sellerRoutes.get("/reorder-suggestions", async (c) => {
 sellerRoutes.get("/products", async (c) => {
   const user = c.get("user");
   const db = getDb(c);
-  if (db) {
-    const res = await db.query<any>(
-      `SELECT p.id, p.title, p.price, p.status, p.created_at as "createdAt"
-       FROM products p
-       JOIN shops s ON s.id = p.shop_id
-       JOIN sellers sel ON sel.id = s.seller_id
-       WHERE sel.user_id = $1
-       ORDER BY p.created_at DESC`,
-      [user.sub],
-    );
-    return c.json({ success: true, data: res.rows });
-  }
+  if (db) return c.json({ success: true, data: await new SellerReadService(db).products(user.sub) });
   return c.json({ success: true, data: [] });
 });
 

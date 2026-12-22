@@ -24,10 +24,17 @@ async function execute(request,env,url){
  const action=url.pathname.match(AUTH)?.[1];
  const configured=env.IDENTITY_ENABLED==="1"&&typeof env.IDENTITY_API?.fetch==="function";
  // Production clients may discover that a form is intentionally unavailable without submitting a password.
- if(action==="status"&&request.method==="GET")return json({success:true,data:{
-  serviceConfigured:configured, staffLogin:false, legacySignup:false, passwordLogin: false, verifiedSignup:false,
-  // These capabilities remain false until the service's own verified readiness contract is integrated.
- }},200,cors);
+ if(action==="status"&&request.method==="GET"){
+  const closed={serviceConfigured:false,staffLogin:false,legacySignup:false,passwordLogin:false,verifiedSignup:false};
+  if(!configured||!origin||origin==="https://velcenter.pages.dev")return json({success:true,data:closed},200,cors);
+  try{
+   const r=await env.IDENTITY_API.fetch(new Request("https://velnox-identity.internal/api/auth/status",{headers:{Origin:origin},signal:AbortSignal.timeout(4000),redirect:"manual"}));
+   if(r.ok){const b=await r.json();if(b?.success===true&&b.data?.serviceConfigured===true){
+      return json({success:true,data:{...closed,serviceConfigured:true,passwordLogin:b.data.passwordLogin===true,verifiedSignup:b.data.verifiedSignup===true}},200,cors);
+   }}
+  }catch{}
+  return json({success:true,data:closed},200,cors);
+ }
  // Authenticate only at the specific approved candidate endpoints. Everything else is closed.
  const allowedMethod=METHODS.get(action);
  if(request.method==="OPTIONS"){
@@ -39,7 +46,7 @@ async function execute(request,env,url){
  }
  // Do not accept a write from a caller with no trusted browser origin.
  if(request.method!=="GET"&&!origin)return fail("ORIGIN_REQUIRED","Trusted origin is required.",403,cors);
- if(!configured||!allowedMethod)return fail("SERVICE_NOT_READY",unavailable,503,cors);
+ if(!configured||!allowedMethod||origin==="https://velcenter.pages.dev")return fail("SERVICE_NOT_READY",unavailable,503,cors);
  if(request.method!==allowedMethod)return fail("METHOD_NOT_ALLOWED","Method not allowed.",405,{...cors,Allow:allowedMethod});
  if(!origin)return fail("ORIGIN_REQUIRED","Trusted origin is required.",403,cors);
  if(url.search)return fail("INVALID_REQUEST","Unexpected query parameters.",400,cors);

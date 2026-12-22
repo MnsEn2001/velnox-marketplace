@@ -14,6 +14,7 @@ export interface Bindings {
   AUTH_PASSWORD_ENABLED?: string;
   AUTH_RATE_LIMIT_KEY?: string;
   AUTH_EMAIL_FROM?: string;
+  AUTH_EMAIL_SIGNUP_ENABLED?: string;
   AUTH_EMAIL?: {send(message:{to:string;from:string;subject:string;text:string}):Promise<unknown>};
   TURNSTILE_SECRET_KEY?: string;
   GOOGLE_CLIENT_ID?: string;
