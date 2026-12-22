@@ -38,6 +38,7 @@ export const errorHandler: ErrorHandler<{ Bindings: Bindings; Variables: Variabl
     message = err.message || "A conflict occurred with current system state.";
   }
 
+  if(statusCode===429)message="Too many attempts. Please try again later.";
   const envelope = createErrorResponse(errorCode, message, details);
   return c.json(envelope, statusCode as any);
 };

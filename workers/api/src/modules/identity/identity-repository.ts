@@ -101,7 +101,7 @@ export class SqlIdentityRepository implements IIdentityRepository {
   async findActiveSession(sessionId: string, userId: string): Promise<UserRecord | null> {
     const result = await this.db.query<UserRecord>(
       `SELECT u.* FROM users u JOIN refresh_tokens t ON t.user_id=u.id
-       WHERE t.id=$1 AND u.id=$2 AND u.status='active' AND t.revoked=FALSE AND t.expires_at>NOW()`, [sessionId,userId]);
+       WHERE t.id=$1 AND u.id=$2 AND u.status='active' AND u.email_verified_at IS NOT NULL AND t.revoked=FALSE AND t.expires_at>NOW()`, [sessionId,userId]);
     return result.rows[0] ?? null;
   }
   async revokeRefreshTokenById(id: string,userId: string): Promise<void> {
@@ -165,6 +165,7 @@ export class InMemoryIdentityRepository implements IIdentityRepository {
       role: user.role ?? "customer",
       status: "active",
       password_hash: user.password_hash ?? null,
+      email_verified_at: user.email_verified_at ?? null,
       created_at: new Date(),
       updated_at: new Date(),
     };

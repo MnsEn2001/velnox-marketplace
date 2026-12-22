@@ -1,5 +1,6 @@
 import { Hono } from "hono";
 import { cors } from "hono/cors";
+import { bodyLimit } from "hono/body-limit";
 import { isLocalIdentity, isTrustedAuthOrigin } from "./core/security/identity-policy.js";
 import { errorHandler, notFoundHandler } from "./middleware/error.js";
 import { healthRoutes } from "./routes/health.js";
@@ -37,11 +38,12 @@ export function createApplication() {
     if(!local){
       const path=c.req.path;
       const health=/^\/(?:api\/(?:v1\/)?)?health(?:\/(?:live|ready))?$/.test(path);
-      const auth=/^\/(?:api\/(?:v1\/)?)?auth\/(?:register|password-register|login|password-login|refresh|logout|me)$/.test(path);
+      const auth=/^\/(?:api\/(?:v1\/)?)?auth\/(?:register|password-register|login|password-login|email\/start|email\/complete|refresh|logout|me)$/.test(path);
       if(!health&&!auth)return c.json({success:false,error:{code:"UNAVAILABLE",message:"This route is not enabled."}},503);
       if(auth&&!["GET","OPTIONS"].includes(c.req.method)&&!origin)
         return c.json({success:false,error:{code:"FORBIDDEN",message:"Trusted origin is required."}},403);
       if(auth&&c.req.method!=="OPTIONS")c.header("Cache-Control","no-store");
+
     }
     const allowed=cors({
       origin:(value)=>isTrustedAuthOrigin(value,c.env)?value:null,
@@ -50,6 +52,13 @@ export function createApplication() {
       exposeHeaders:["X-Request-Id","X-Response-Time"],credentials:true,maxAge:600,
     });
     return allowed(c,next);
+  });
+
+  app.use("*", async(c,next)=>{
+    if(!isLocalIdentity(c.env)&&/\/auth\//.test(c.req.path)&&!["GET","OPTIONS"].includes(c.req.method)){
+      return bodyLimit({maxSize:16*1024,onError:ctx=>ctx.json({success:false,error:{code:"PAYLOAD_TOO_LARGE",message:"Request is too large."}},413)})(c,next);
+    }
+    return next();
   });
 
   // Register Global Error & 404 Handlers

@@ -29,7 +29,7 @@ export function createAuthMiddleware(findSession:SessionLookup=lookup):Middlewar
         throw identityError(401,"UNAUTHORIZED","Invalid session token.");
       let user:UserRecord|null;
       try{user=await findSession(c.env,sid,payload.sub);}catch{throw identityError(503,"UNAVAILABLE","Session validation unavailable.");}
-      if(!user||user.status!=="active"||user.role!==payload.role)throw identityError(401,"UNAUTHORIZED","Session no longer active.");
+      if(!user||user.status!=="active"||!user.email_verified_at||user.role!==payload.role)throw identityError(401,"UNAUTHORIZED","Session no longer active.");
       if(!isMarketplaceRole(user.role))throw identityError(403,"FORBIDDEN","Staff authentication requires MFA.");
       payload={...payload,email:user.email,name:user.name,role:user.role};
     }

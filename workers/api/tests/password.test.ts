@@ -12,7 +12,7 @@ describe("Web Crypto PBKDF2 Password & Token Hashing", () => {
     const password = "SecurePassword123!";
     const hash = await hashPassword(password);
 
-    expect(hash.startsWith("$pbkdf2-sha256$i=100000$")).toBe(true);
+    expect(hash.startsWith("$pbkdf2-sha256$i=600000$")).toBe(true);
 
     const isMatch = await verifyPassword(password, hash);
     expect(isMatch).toBe(true);

@@ -11,6 +11,7 @@ export interface UserRecord {
   role: "customer" | "seller" | "center_staff" | "center_admin" | "center_superadmin" | "owner" | "admin" | "staff";
   status: "active" | "suspended" | "deactivated";
   password_hash: string | null;
+  email_verified_at?: Date | string | null;
   created_at: Date | string;
   updated_at: Date | string;
 }
@@ -38,6 +39,7 @@ export interface NewUser {
   name: string;
   role?: UserRecord["role"];
   password_hash?: string;
+  email_verified_at?: Date | string | null;
   avatar_url?: string;
   phone?: string;
 }

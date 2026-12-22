@@ -24,7 +24,10 @@ export class IdentityService {
   }
 
   private async generateDualTokens(user: UserRecord, oldRefreshHash?: string): Promise<AuthTokens> {
-    if (this.strictMarketplace) assertMarketplaceRole(user.role);
+    if (this.strictMarketplace) {
+      assertMarketplaceRole(user.role);
+      if(!user.email_verified_at)throw Object.assign(new Error("Invalid email or password."),{status:401,code:"UNAUTHORIZED"});
+    }
     const rawRefreshToken=generateSecureToken(32);
     const tokenHash=await hashToken(rawRefreshToken);
     const refreshInput={user_id:user.id,token_hash:tokenHash,expires_at:new Date(Date.now()+7*24*60*60*1000)};
@@ -43,6 +46,7 @@ export class IdentityService {
   }
 
   async register(input: RegisterInput): Promise<AuthSessionData> {
+    if(this.strictMarketplace)throw Object.assign(new Error("Email verification required."),{status:503,code:"UNAVAILABLE"});
     const existing = await this.repo.findUserByEmail(input.email);
     if (existing) {
       const err = new Error("An account with this email address already exists.");
@@ -78,26 +82,12 @@ export class IdentityService {
 
   async login(input: LoginInput): Promise<AuthSessionData> {
     const user = await this.repo.findUserByEmail(input.email);
-    if (!user || !user.password_hash) {
-      const err = new Error("Invalid email or password.");
-      (err as any).status = 401;
-      (err as any).code = "UNAUTHORIZED";
-      throw err;
-    }
-
-    if (user.status !== "active") {
-      const err = new Error(`Account is ${user.status}. Please contact support.`);
-      (err as any).status = 403;
-      (err as any).code = "FORBIDDEN";
-      throw err;
-    }
-
-    const isValid = await verifyPassword(input.password, user.password_hash);
-    if (!isValid) {
-      const err = new Error("Invalid email or password.");
-      (err as any).status = 401;
-      (err as any).code = "UNAUTHORIZED";
-      throw err;
+    // Use comparable password work even if the email does not exist; never reveal account state.
+    const dummy="$pbkdf2-sha256$i=600000$"+"00".repeat(16)+"$"+"00".repeat(32);
+    const stored=user?.password_hash||dummy;
+    const isValid=await verifyPassword(input.password,stored);
+    if(!user||!user.password_hash||!isValid||user.status!=="active"||(this.strictMarketplace&&!user.email_verified_at)){
+      throw Object.assign(new Error("Invalid email or password."),{status:401,code:"UNAUTHORIZED"});
     }
 
     const tokens = await this.generateDualTokens(user);

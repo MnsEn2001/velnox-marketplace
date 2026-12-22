@@ -5,11 +5,13 @@ import {
   registerResponseSchema,
   tokenRefreshResponseSchema,
 } from "@velnox/api-contract";
-import { loginInputSchema, registerInputSchema } from "@velnox/validation";
+import { loginInputSchema, registerInputSchema, emailSchema, passwordSchema, phoneSchema, z } from "@velnox/validation";
 import { REFRESH_COOKIE_NAME } from "@velnox/config";
 import { createClearSessionCookies, createRefreshCookie, createSessionCookie, parseCookies } from "../core/security/cookies.js";
 import { authMiddleware } from "../middleware/auth.js";
 import { InMemoryIdentityRepository, SqlIdentityRepository } from "../modules/identity/identity-repository.js";
+import { EmailSignupService } from "../modules/identity/email-verification.js";
+import { SqlAuthRateLimiter, type AuthAction } from "../modules/identity/rate-limiter.js";
 import { IdentityService } from "../modules/identity/identity-service.js";
 import { createNeonClient } from "../core/database/db-client.js";
 import { identitySecret, isLocalIdentity, identityUnavailable, isTrustedAuthOrigin } from "../core/security/identity-policy.js";
@@ -65,7 +67,67 @@ async function requireTurnstile(c:any,rawBody:any) {
     throw Object.assign(new Error("Bot verification failed."),{status:400,code:"VALIDATION_ERROR"});
 }
 
+async function rateLimit(c:any,action:AuthAction,subject:string) {
+  if(isLocalIdentity(c.env))return;
+  identitySecret(c.env);
+  const key=c.env?.AUTH_RATE_LIMIT_KEY;
+  const ip=c.req.header("CF-Connecting-IP");
+  if(typeof key!=="string"||key.length<32||key===c.env.JWT_SECRET||!ip)throw identityUnavailable();
+  const db=createNeonClient(c.env.DATABASE_URL,c.env.ENVIRONMENT);
+  const limiter=new SqlAuthRateLimiter(db,key);
+  let allowed:boolean;
+  try{allowed=await limiter.consume(action,ip,subject);}catch{throw identityUnavailable();}
+  if(!allowed){
+    c.header("Retry-After","900");
+    throw Object.assign(new Error("Too many attempts. Please try again later."),{status:429,code:"RATE_LIMITED"});
+  }
+}
+function signupService(c:any) {
+  identitySecret(c.env);
+  const email=c.env?.AUTH_EMAIL;
+  const from=c.env?.AUTH_EMAIL_FROM;
+  if(!c.env?.DATABASE_URL||!email||typeof from!=="string"||!emailSchema.safeParse(from).success)throw identityUnavailable();
+  return new EmailSignupService(createNeonClient(c.env.DATABASE_URL,c.env.ENVIRONMENT),{
+    async sendCode(to,code){
+      await email.send({to,from,subject:"Velnox: ยืนยันการสมัครสมาชิก",text:
+        "รหัสสำหรับสมัครสมาชิก Velnox (ใช้ได้ครั้งเดียวใน 15 นาที): "+code+
+        "\nหากคุณไม่ได้ขอสมัครบัญชี ไม่ต้องดำเนินการใด ๆ ห้ามแชร์รหัสนี้กับผู้อื่น"});
+    }
+  });
+}
+const verifyEmailSchema=emailSchema.refine(value=>value.length<=254);
+const completeEmailSchema=z.object({
+  token:z.string().regex(/^[a-f0-9]{64}$/),name:z.string().trim().min(1).max(100),
+  password:passwordSchema.min(15,"Use at least 15 characters."),phone:phoneSchema.optional()
+});
+authRoutes.post("/email/start",async c=>{
+  const body=await c.req.json().catch(()=>null);
+  const parsed=verifyEmailSchema.safeParse(body?.email);
+  if(!parsed.success)return c.json({success:false,error:{code:"VALIDATION_ERROR",message:"Invalid email."}},400);
+  // Validate provider even for existing accounts; never send an actual message in local fixture mode.
+  if(isLocalIdentity(c.env))throw identityUnavailable();
+  const service=signupService(c);
+  await rateLimit(c,"email_start",parsed.data);
+  await requireTurnstile(c,body);
+  // Return the same response without waiting for provider delivery or account lookup.
+  // The candidate is a real Worker; waitUntil keeps the bounded provider operation alive.
+  c.executionCtx.waitUntil(service.start(parsed.data).catch(()=>console.warn("signup verification delivery unavailable")));
+  return c.json({success:true,data:{message:"If the address is eligible, a verification code will be sent."}},202);
+});
+authRoutes.post("/email/complete",async c=>{
+  const raw=await c.req.json().catch(()=>null);
+  const parsed=completeEmailSchema.safeParse(raw);
+  if(!parsed.success)return c.json({success:false,error:{code:"VALIDATION_ERROR",message:"Invalid verification or registration details."}},400);
+  if(isLocalIdentity(c.env))throw identityUnavailable();
+  const service=signupService(c);
+  await rateLimit(c,"email_complete",parsed.data.token);
+  await requireTurnstile(c,raw);
+  if(!await service.complete(parsed.data))return c.json({success:false,error:{code:"VALIDATION_ERROR",message:"Verification invalid or expired."}},400);
+  return c.json({success:true,data:{message:"Email verified. Sign in to continue."}},201);
+});
+
 async function handleRegister(c: any, isPasswordRegister = false) {
+  if(!isLocalIdentity(c.env))throw identityUnavailable();
   const rawBody = (await c.req.json().catch(() => ({}))) || {};
   const email = typeof rawBody.email === "string" ? rawBody.email.trim().toLowerCase() : "";
   const name =
@@ -99,12 +161,11 @@ async function handleLogin(c: any) {
   const rawBody = (await c.req.json().catch(() => ({}))) || {};
   const email = typeof rawBody.email === "string" ? rawBody.email.trim().toLowerCase() : "";
 
-  await requireTurnstile(c, rawBody);
-
-  const validated = loginInputSchema.parse({
-    ...rawBody,
-    email,
-  });
+  const checked = loginInputSchema.safeParse({...rawBody,email});
+  if(!checked.success||checked.data.password.length>128)return c.json({success:false,error:{code:"VALIDATION_ERROR",message:"Invalid login details."}},400);
+  await rateLimit(c,"login",checked.data.email);
+  await requireTurnstile(c,rawBody);
+  const validated=checked.data;
 
   const service = getIdentityService(c);
   const session = await service.login(validated);
@@ -446,6 +507,8 @@ authRoutes.post("/refresh", async (c) => {
     throw err;
   }
 
+  if(typeof refreshToken!=="string"||refreshToken.length>256)return c.json({success:false,error:{code:"VALIDATION_ERROR",message:"Invalid refresh token."}},400);
+  await rateLimit(c,"refresh",refreshToken);
   const service = getIdentityService(c);
   const tokens = await service.refresh(refreshToken);
 
