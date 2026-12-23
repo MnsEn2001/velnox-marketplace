@@ -1,4 +1,14 @@
-# Optional first-party Neon Node KDF (candidate only)
+# Velnox Neon Node password KDF
+
+## 2026-12-23 prelaunch deployment and evidence
+
+- The owner's existing Singapore Neon project is on Free. The KDF-only function was deployed on the existing primary branch (no additional database or test storage); its code has no DB calls. It is reachable over HTTPS but requires a dedicated HMAC secret. Cloudflare Workers remains the public API gateway, and `velnox-identity-qa` remains private with workers.dev and previews disabled.
+- Real hosted Node24 synthetic tests: 600,000-iteration known answer matches; wrong password returns false; unsigned/replayed requests return 403; newly generated hash matches independently calculated PBKDF2. No real customer password or record was used. Observed successful provider calls were 2.3–4.6 seconds including network.
+- Deployed code from main `6b64eaf770c74b8169b6b5faba1e703235e95368` and original UI release `0e2ed938355f345fc485375a36373976ff1f9479`. Canonical Pages all succeeded. VelShop /api/auth/status returned passwordLogin and qaPasswordSignup true, guest /me 401, malformed login 400. The browser's /auth?qa=1 signup form has enabled email/name/password/confirm fields and no email or SMS OTP. Positive signup/login is **not verified** yet because the real Turnstile challenge must be completed; only the approved test email can register. Google remains disabled until its own verified OAuth configuration.
+- Seller's categories/draft UI and restricted Center overview are deployed. Both disposable PostgreSQL lineages passed; live Seller categories denies a guest (401); successful seller login/draft on the real site awaits Turnstile. Both Center admin and owner actually logged in with MFA, read the real aggregate (2 test sellers, 2 shops, 10 published test products, 0 orders), logged out, and their revoked sessions could not read the overview (401). No payments, real deliveries or Cloudflare Stream enabled.
+- Before launch: complete actual buyer/seller sessions and security review, do not mark unverified emails verified, rotate prelaunch test credentials, remove test-only flags and fixtures only with owner approval. A production KDF service must be reviewed for capacity/rate controls, provider limits, fail-closed behavior and secret rotation. Do not interpret the current status capability as evidence of a successful login.
+
+## Original design and release gates
 
 The deployed Cloudflare Workers Free runtime may reject PBKDF2 at 600,000 iterations even though Miniflare accepts it (cloudflare/workerd#1346). A lower iteration count or JS/WASM workaround is **not** acceptable; actual Free CPU limits are 10ms/request. The KDF is not the authentication service: Pages, Workers, sessions, identity records, CAPTCHA, rate limits, email verification and RBAC remain unchanged. This candidate only offloads PBKDF2 to a trusted service on the owner's existing Neon project, in the same region. It preserves every existing PBKDF2 format without replacing or modifying a user hash. New hashes remain PBKDF2-SHA256/600,000/16-byte salt/32-byte output.
 
