@@ -234,8 +234,9 @@ function Auth() {
   const qaPasswordSignup=qaPilot&&readiness.qaPasswordSignup===true;
   const modeAvailable = !isCenter && (mode === "login" ? readiness.passwordLogin : readiness.verifiedSignup || qaPasswordSignup);
   const googleReady=qaPilot&&currentSite()==="velshop"&&firstPartyAuth&&readiness.qaGoogleLogin===true;
+  const passwordChallengeRequired = !(qaPasswordSignup && readiness.qaPasswordTurnstileRequired === false);
   const challengeAction = googleReady&&googleIntent ? "google_start" : mode === "login" ? "password_login" : qaPasswordSignup ? "password_register" : verificationSent ? "email_signup_complete" : "email_signup_start";
-  const turnstile = useTurnstile({ action: challengeAction, enabled: modeAvailable||(googleReady&&googleIntent) });
+  const turnstile = useTurnstile({ action: challengeAction, enabled: (modeAvailable&&passwordChallengeRequired)||(googleReady&&googleIntent) });
   const turnstileRef = turnstile.containerRef;
   const turnstileReady = turnstile.ready;
 
@@ -248,7 +249,7 @@ function Auth() {
    * widget closes that window: the value is Cloudflare's own response, so a
    * button enabled by it is still gated on a real challenge — never a bypass.
    */
-  const challengePassed = turnstileReady || turnstile.peek() !== null;
+  const challengePassed = (!googleIntent&&!passwordChallengeRequired) || turnstileReady || turnstile.peek() !== null;
 
   /**
    * Clear the "please verify first" message once a real token exists.
@@ -460,8 +461,8 @@ function Auth() {
     // Double-submit guard (a second Enter press while in flight).
     if (submitting || signingIn || memberLoading) return;
     // Real gate: no token, no request. There is no placeholder token any more.
-    const token = resolveTurnstileToken();
-    if (!token) {
+    const token = passwordChallengeRequired ? resolveTurnstileToken() : "";
+    if (passwordChallengeRequired && !token) {
       requireTurnstile(setError);
       return;
     }
@@ -471,7 +472,7 @@ function Auth() {
       const body: Record<string, string> = {
         email: email.trim().toLowerCase(),
         password,
-        turnstileToken: token,
+        turnstileToken: token ?? "",
       };
       const res = await fetch(`${apiBaseUrl}/auth/password-login`, {
         method: "POST",
@@ -514,10 +515,10 @@ function Auth() {
     e.preventDefault();
     if (submitting || signingIn || memberLoading || googleIntent) return;
     if (!firstPartyAuth || (!readiness.verifiedSignup&&!qaPasswordSignup)) { setError(t("auth.serviceUnavailable")); return; }
-    const token = resolveTurnstileToken();
-    if (!token) { requireTurnstile(setError); return; }
+    const token = passwordChallengeRequired ? resolveTurnstileToken() : "";
+    if (passwordChallengeRequired && !token) { requireTurnstile(setError); return; }
     if (verificationSent || qaPasswordSignup) {
-      if (password.length < 15 || password.length > 128) {setError(t("auth.strongPassword"));return;}
+      if (password.length < (qaPasswordSignup?8:15) || password.length > 128 || !/[A-Za-z]/.test(password) || !/[0-9]/.test(password)) {setError(t(qaPasswordSignup?"auth.qaStrongPassword":"auth.strongPassword"));return;}
       if (password !== confirmPassword) {setError(t("auth.passwordMismatch"));return;}
       if (!displayName.trim() || (!qaPasswordSignup&&!EMAIL_VERIFICATION_CODE.test(verificationCode.trim()))) {
         setError(t("auth.registrationInvalid"));return;
@@ -525,9 +526,9 @@ function Auth() {
     }
     setSubmitting(true);setError(null);
     try {
-      const body = qaPasswordSignup ? {email:email.trim().toLowerCase(),name:displayName.trim(),password,turnstileToken:token} : verificationSent ? {
+      const body = qaPasswordSignup ? {email:email.trim().toLowerCase(),name:displayName.trim(),password,turnstileToken:token??""} : verificationSent ? {
         token:verificationCode.trim().toLowerCase(), name:displayName.trim(), password,turnstileToken:token
-      } : { email:email.trim().toLowerCase(),turnstileToken:token };
+      } : { email:email.trim().toLowerCase(),turnstileToken:token??"" };
       const res = await fetch(`${apiBaseUrl}/auth/${qaPasswordSignup?"password-register":verificationSent?"email/complete":"email/start"}`, {
         method:"POST", headers:{"Content-Type":"application/json"},credentials:"include",redirect:"error",
         body:JSON.stringify(body),
@@ -559,8 +560,7 @@ function Auth() {
   const busy = signingIn || memberLoading || submitting;
   /** VelCenter is staff-only: no Google, no self-registration. */
   const passwordsMatch = password.length > 0 && password === confirmPassword;
-  const registerMismatch = mode === "register" && (verificationSent||qaPasswordSignup) && !passwordsMatch;
-  const submitDisabled = busy || googleIntent || !modeAvailable || readinessLoading || !challengePassed || registerMismatch;
+  const submitDisabled = busy || googleIntent || !modeAvailable || readinessLoading || !challengePassed;
 
   // No login-form flash (spec §92–§97, §99–§100): while the session is still
   // loading — or right after authentication resolved but before the redirect
@@ -839,7 +839,7 @@ function Auth() {
                   {passwordToggle(showPassword, () => setShowPassword(!showPassword), showPassword ? t("auth.hidePassword") : t("auth.showPassword"))}
                 </div>
 
-                {(modeAvailable||(googleReady&&googleIntent)) && turnstileBlock}
+                {((modeAvailable&&passwordChallengeRequired)||(googleReady&&googleIntent)) && turnstileBlock}
 
                 {memberError && errorBox(memberError)}
 
@@ -899,6 +899,7 @@ function Auth() {
                     />
                     {passwordToggle(showPassword, () => setShowPassword(!showPassword), showPassword ? t("auth.hidePassword") : t("auth.showPassword"))}
                   </div>
+                  {mode === "register" && <p className="text-2xs text-slate-500">{t(qaPasswordSignup?"auth.qaStrongPassword":"auth.strongPassword")}</p>}
                   {mode === "login" && (
                     <span aria-disabled="true" className="justify-self-end text-2xs font-medium text-slate-400">{t("auth.login.forgotPassword")}</span>
                   )}
@@ -930,7 +931,7 @@ function Auth() {
                   </div>
                 )}
 
-                {(modeAvailable||(googleReady&&googleIntent)) && turnstileBlock}
+                {((modeAvailable&&passwordChallengeRequired)||(googleReady&&googleIntent)) && turnstileBlock}
 
                 {error && errorBox(error)}
 

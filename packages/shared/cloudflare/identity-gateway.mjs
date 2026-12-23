@@ -93,7 +93,7 @@ export async function identityGateway({request,env}) {
     // Only these fields are returned to the browser. Never forward access or refresh token JSON.
     const data=payload.data||{};
     const safeData= route==="status"?{
-      serviceConfigured:data.serviceConfigured===true,staffLogin:false,legacySignup:false,passwordLogin:data.passwordLogin===true,verifiedSignup:data.verifiedSignup===true,...(data.qaPasswordSignup===true&&url.origin==="https://velshop.pages.dev"?{qaPasswordSignup:true}:{})
+      serviceConfigured:data.serviceConfigured===true,staffLogin:false,legacySignup:false,passwordLogin:data.passwordLogin===true,verifiedSignup:data.verifiedSignup===true,...(data.qaPasswordSignup===true&&url.origin==="https://velshop.pages.dev"?{qaPasswordSignup:true,qaPasswordTurnstileRequired:data.qaPasswordTurnstileRequired!==false}:{})
     }:route==="me"?{user:publicUser(data.user??data)}:route==="password-login"?{user:publicUser(data.user)}:{};
     return Response.json({success:true,data:safeData},{status:res.status,headers:outHeaders});
   } catch {return unavailable();}

@@ -1618,6 +1618,7 @@ export const en: Dict = {
     staffUnavailable: "Staff sign-in is unavailable until secure MFA is enabled.",
     sessionUnavailable: "We could not confirm a secure browser session. Please try again later.",
     registrationInvalid: "Enter a valid verification code and registration details.",
+    qaStrongPassword: "Use 8–128 characters, including an English letter and a number.",
     strongPassword: "Use a password between 15 and 128 characters.",
     verificationSent: "If your email address is eligible, a verification code will be sent.",
     qaRegistrationComplete: 'Test account created. Please sign in.',
