@@ -1,6 +1,15 @@
 package com.velnox.app.navigation
 
 import android.net.Uri
+import android.content.Intent
+import android.widget.Toast
+import androidx.compose.material3.Button
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.TextButton
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.height
+import com.velnox.app.BuildConfig
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.FastOutSlowInEasing
@@ -12,7 +21,6 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -28,10 +36,8 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.navigationBarsPadding
-import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
@@ -48,7 +54,6 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.draw.clip
@@ -214,6 +219,8 @@ private fun VelnoxNavHost(
     // remember: a rotation cancels the request coroutine, so restoring a stale
     // "true" would leave the button spinning forever.
     var isSubmitting by remember { mutableStateOf(false) }
+    var browserConfirmationUrl by remember { mutableStateOf<String?>(null) }
+    var browserDeviceCode by remember { mutableStateOf<String?>(null) }
     var signInErrorRes by rememberSaveable { mutableStateOf<Int?>(null) }
 
     // Brand Splash Screen state: guaranteed to remain visible for at least 1.8s
@@ -234,6 +241,8 @@ private fun VelnoxNavHost(
     }
 
     val application = LocalContext.current.applicationContext as VelnoxApplication
+    val browserBusy = application.browserLoginBusy.value
+    val browserError = application.browserLoginError.value
     val activityContext = LocalContext.current
     val googleProvider = remember(activityContext) {
         CredentialManagerGoogleSignIn(
@@ -255,7 +264,7 @@ private fun VelnoxNavHost(
     // shown to the next.
     val customer = rememberCustomerRepository()
     LaunchedEffect(sessionState.isAuthenticated) {
-        if (sessionState.isAuthenticated) {
+        if (sessionState.isAuthenticated && !BuildConfig.QA_CATALOG_ONLY) {
             AddressBookState.load(customer)
             cart.syncLocalAndLoad(customer)
             OrdersState.load(customer)
@@ -297,12 +306,18 @@ private fun VelnoxNavHost(
         loginReasonKey = AccessPolicy.reasonFor(reason, sessionState).key
         authStepKey = AuthStep.Login.key
         signInErrorRes = null
+        if (BuildConfig.QA_CATALOG_ONLY) application.browserLoginError.value = null
         authSucceeded = false
         forgotSent = false
     }
 
     /** Leave the gate entirely and return to whatever was on screen before. */
     fun closeAuth() {
+        if (BuildConfig.QA_CATALOG_ONLY) {
+            application.browserLogin.cancel()
+            browserConfirmationUrl = null
+            browserDeviceCode = null
+        }
         loginReasonKey = null
         authStepKey = null
         pendingDestinationKey = null
@@ -318,11 +333,19 @@ private fun VelnoxNavHost(
     fun goToStep(step: AuthStep) {
         authStepKey = step.key
         signInErrorRes = null
+        if (BuildConfig.QA_CATALOG_ONLY) application.browserLoginError.value = null
         forgotSent = false
     }
 
     /** The only way a bottom-bar destination may change. */
+    fun privateUnavailable() {
+        Toast.makeText(activityContext, R.string.qa_private_commerce_unavailable, Toast.LENGTH_SHORT).show()
+    }
     fun requestTab(next: AppTab) {
+        if (BuildConfig.QA_CATALOG_ONLY && (next == AppTab.Cart || next == AppTab.Orders)) {
+            privateUnavailable()
+            return
+        }
         val reason = AccessPolicy.reasonForTab(next)
         if (reason != null && !AccessPolicy.isAllowed(sessionState)) {
             askForSignIn(reason, tabDestination(next))
@@ -334,6 +357,10 @@ private fun VelnoxNavHost(
     /** The only way an overlay (including checkout) may open. */
     fun requestOverlay(key: String) {
         val reason = AccessPolicy.reasonForOverlay(key)
+        if (BuildConfig.QA_CATALOG_ONLY && (reason != null || key == "notifications")) {
+            privateUnavailable()
+            return
+        }
         if (reason != null && !AccessPolicy.isAllowed(sessionState)) {
             askForSignIn(reason, overlayDestination(key))
             return
@@ -363,6 +390,58 @@ private fun VelnoxNavHost(
         requestOverlay(key)
     }
 
+    fun startBrowserSignIn() {
+        if (browserBusy) return
+        application.browserLoginError.value = null
+        val url = application.browserLogin.begin()
+        browserDeviceCode = Uri.parse(url).getQueryParameter("mobile_state")?.take(6)?.uppercase(java.util.Locale.ROOT)
+        browserConfirmationUrl = url
+    }
+
+    browserConfirmationUrl?.let { url ->
+        AlertDialog(
+            onDismissRequest = {
+                browserConfirmationUrl = null
+                browserDeviceCode = null
+                application.browserLogin.cancel()
+            },
+            title = { Text(stringResource(R.string.qa_browser_confirm_title)) },
+            text = { Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Text(stringResource(R.string.qa_browser_confirm_detail))
+                Text(browserDeviceCode.orEmpty(), style = MaterialTheme.typography.headlineMedium)
+            } },
+            confirmButton = {
+                TextButton(onClick = {
+                    browserConfirmationUrl = null
+                    try {
+                        activityContext.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)).addCategory(Intent.CATEGORY_BROWSABLE))
+                    } catch (_: Exception) {
+                        browserDeviceCode = null
+                        application.browserLogin.cancel()
+                        application.browserLoginError.value = AuthError.ProviderUnavailable
+                    }
+                }) { Text(stringResource(R.string.qa_browser_open)) }
+            },
+            dismissButton = {
+                TextButton(onClick = {
+                    browserConfirmationUrl = null
+                    browserDeviceCode = null
+                    application.browserLogin.cancel()
+                }) { Text(stringResource(android.R.string.cancel)) }
+            }
+        )
+    }
+
+    LaunchedEffect(sessionState) {
+        if (BuildConfig.QA_CATALOG_ONLY && sessionState.isAuthenticated && loginReasonKey != null) {
+            closeAuth()
+            openTab(AppTab.Account)
+        }
+        if (BuildConfig.QA_CATALOG_ONLY && sessionState !is SessionState.Authenticated && tab == AppTab.Account) {
+            openTab(AppTab.Home)
+        }
+    }
+
     /** Guest declined to sign in: stay exactly where they were. */
     fun dismissLogin() {
         closeAuth()
@@ -385,7 +464,7 @@ private fun VelnoxNavHost(
     // Resolve whether Google can be offered whenever the gate opens. Cheap: the
     // client id comes from the build or from one cached config request.
     LaunchedEffect(loginReason) {
-        googleAvailable = if (loginReason == null) false else googleProvider.isAvailable()
+        googleAvailable = if (loginReason == null || BuildConfig.QA_CATALOG_ONLY) false else googleProvider.isAvailable()
     }
 
     /**
@@ -396,6 +475,10 @@ private fun VelnoxNavHost(
      * or a misconfigured build each leave the session exactly as it was.
      */
     fun startGoogleSignIn() {
+        if (BuildConfig.QA_CATALOG_ONLY) {
+            signInErrorRes = R.string.login_error_qa_catalog_only
+            return
+        }
         if (isSubmitting || googleBusy) return
         signInErrorRes = null
         googleBusy = true
@@ -461,6 +544,10 @@ private fun VelnoxNavHost(
      * nothing here can mark the user signed in without a server answer.
      */
     fun submitCredentials(email: String, password: String) {
+        if (BuildConfig.QA_CATALOG_ONLY) {
+            signInErrorRes = R.string.login_error_qa_catalog_only
+            return
+        }
         if (isSubmitting) return
         isSubmitting = true
         signInErrorRes = null
@@ -495,6 +582,10 @@ private fun VelnoxNavHost(
      * pending destination is applied the same way.
      */
     fun submitRegistration(name: String, email: String, password: String) {
+        if (BuildConfig.QA_CATALOG_ONLY) {
+            signInErrorRes = R.string.login_error_qa_catalog_only
+            return
+        }
         if (isSubmitting) return
         isSubmitting = true
         signInErrorRes = null
@@ -522,6 +613,10 @@ private fun VelnoxNavHost(
      * registered.
      */
     fun submitForgotPassword(email: String) {
+        if (BuildConfig.QA_CATALOG_ONLY) {
+            signInErrorRes = R.string.login_error_qa_catalog_only
+            return
+        }
         if (isSubmitting) return
         isSubmitting = true
         signInErrorRes = null
@@ -536,6 +631,10 @@ private fun VelnoxNavHost(
     }
 
     fun submitResetPassword(token: String, password: String) {
+        if (BuildConfig.QA_CATALOG_ONLY) {
+            signInErrorRes = R.string.login_error_qa_catalog_only
+            return
+        }
         if (isSubmitting) return
         isSubmitting = true
         signInErrorRes = null
@@ -586,11 +685,11 @@ private fun VelnoxNavHost(
             label = "sessionTransition",
         ) { reason ->
             if (reason != null) {
-                when (authStep ?: AuthStep.Login) {
+                when (if (BuildConfig.QA_CATALOG_ONLY) AuthStep.Login else authStep ?: AuthStep.Login) {
                     AuthStep.Login -> LoginScreen(
                         onSubmit = ::submitCredentials,
-                        isSubmitting = isSubmitting,
-                        errorRes = signInErrorRes,
+                        isSubmitting = if (BuildConfig.QA_CATALOG_ONLY) browserBusy else isSubmitting,
+                        errorRes = if (BuildConfig.QA_CATALOG_ONLY) browserError?.let(::authMessage) else signInErrorRes,
                         onRegister = { goToStep(AuthStep.Register) },
                         onForgotPassword = { goToStep(AuthStep.Forgot) },
                         onGoogleSignIn = ::startGoogleSignIn,
@@ -598,6 +697,8 @@ private fun VelnoxNavHost(
                         googleBusy = googleBusy,
                         reason = reason,
                         onDismiss = ::dismissLogin,
+                        onBrowserSignIn = if (BuildConfig.QA_CATALOG_ONLY) ::startBrowserSignIn else null,
+                        browserDeviceCode = browserDeviceCode,
                     )
 
                     AuthStep.Register -> RegisterScreen(
@@ -655,6 +756,7 @@ private fun VelnoxNavHost(
                                         requestTab(AppTab.Orders)
                                     },
                                     onPickImage = onPickImage,
+                                    onSignOut = ::signOut,
                                 )
                             }
                         }
@@ -745,7 +847,8 @@ private fun VelnoxNavHost(
                                     onOpenShop = ::openShop,
                                     onOpenProduct = ::openProduct,
                                     onContactSeller = { shopId, prodId ->
-                                        if (!sessionState.isAuthenticated) {
+                                        if (BuildConfig.QA_CATALOG_ONLY) privateUnavailable()
+                                        else if (!sessionState.isAuthenticated) {
                                             askForSignIn(LoginReason.Messages, overlayDestination("shop:$shopId"))
                                         } else {
                                             scope.launch {
@@ -757,7 +860,8 @@ private fun VelnoxNavHost(
                                         }
                                     },
                                     onAddToCart = { product, variant, qty, imageUrl ->
-                                        if (sessionState.isAuthenticated) {
+                                        if (BuildConfig.QA_CATALOG_ONLY) privateUnavailable()
+                                        else if (sessionState.isAuthenticated) {
                                             scope.launch {
                                                 cart.addRemote(
                                                     repository = customer,
@@ -782,7 +886,8 @@ private fun VelnoxNavHost(
                                         }
                                     },
                                     onBuyNow = { product, variant, qty, imageUrl ->
-                                        if (sessionState.isAuthenticated) {
+                                        if (BuildConfig.QA_CATALOG_ONLY) privateUnavailable()
+                                        else if (sessionState.isAuthenticated) {
                                             scope.launch {
                                                 val added = cart.addRemote(
                                                     repository = customer,
@@ -1146,6 +1251,7 @@ private fun TabContent(
     onOpenOverlay: (String) -> Unit,
     onOpenTab: (AppTab) -> Unit,
     onSelectOrdersFilter: (OrdersFilter) -> Unit,
+    onSignOut: () -> Unit,
     onPickImage: (((Uri?) -> Unit) -> Unit)? = null,
 ) {
     when (tab) {
@@ -1192,7 +1298,15 @@ private fun TabContent(
             // nothing rather than an account that is not real.
             val user = sessionState.user
             if (user != null) {
-                ProfileScreen(
+                if (BuildConfig.QA_CATALOG_ONLY) {
+                    Column(modifier = Modifier.fillMaxSize().padding(24.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                        Text(stringResource(R.string.qa_account_title), style = MaterialTheme.typography.headlineSmall)
+                        Text(user.name, style = MaterialTheme.typography.titleLarge)
+                        Text(user.email, style = MaterialTheme.typography.bodyMedium)
+                        Text(stringResource(R.string.qa_private_commerce_unavailable), style = MaterialTheme.typography.bodySmall)
+                        Button(onClick = onSignOut) { Text(stringResource(R.string.qa_mobile_sign_out)) }
+                    }
+                } else ProfileScreen(
                     user = user,
                     onOpenSettings = { onOpenOverlay("settings") },
                     onOpenEditProfile = { onOpenOverlay(SettingsPage.EditProfile.key) },

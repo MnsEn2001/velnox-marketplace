@@ -36,7 +36,9 @@ object VelnoxMediaUrlResolver {
 
         return when (dialect) {
             BackendDialect.WORKERS_V1 -> {
-                "${BackendConfig.MEDIA_BASE_URL}/$cleanKey"
+                // Private bucket keys are not publicly readable. Never guess a CDN.
+                if (BackendConfig.MEDIA_BASE_URL.isBlank()) null
+                else "${BackendConfig.MEDIA_BASE_URL}/$cleanKey"
             }
             BackendDialect.EXPRESS_LEGACY -> {
                 val origin = baseUrl.trimEnd('/')

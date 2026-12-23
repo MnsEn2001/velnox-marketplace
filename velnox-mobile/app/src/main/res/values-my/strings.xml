@@ -708,4 +708,14 @@
     <string name="messages_scroll_latest">နောက်ဆုံး မက်ဆေ့ခ်ျများ</string>
     <string name="messages_play_video">ဗီဒီယိုဖွင့်ပါ</string>
     <string name="messages_emojis">အီမိုဂျီ</string>
+    <string name="login_error_qa_catalog_only">ဤစမ်းသပ်ဗားရှင်းတွင် ကုန်ပစ္စည်းကြည့်ရှုခြင်းနှင့် ရှာဖွေခြင်းသာ ရနိုင်သည်။ အကောင့်နှင့် ငွေပေးချေမှု မရသေးပါ။</string>
+    <string name="login_browser_submit">Continue on VelShop website</string>
+    <string name="login_browser_explanation">Sign in and approve the app in your web browser.</string>
+    <string name="qa_private_commerce_unavailable">Private features and checkout are not enabled in this test app.</string>
+    <string name="qa_account_title">Verified VelShop account</string>
+    <string name="qa_mobile_sign_out">Sign out</string>
+    <string name="qa_browser_confirm_title">Check device code</string>
+    <string name="qa_browser_confirm_detail">Compare this code with the website before approving. Never approve a different code.</string>
+    <string name="qa_browser_open">Open website</string>
+    <string name="qa_browser_code">Device code: %1$s</string>
 </resources>

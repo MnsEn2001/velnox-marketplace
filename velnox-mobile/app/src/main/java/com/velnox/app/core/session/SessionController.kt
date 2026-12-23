@@ -1,5 +1,7 @@
 package com.velnox.app.core.session
 
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -37,6 +39,7 @@ class SessionController(
         private set
 
     private var restoreStarted = false
+    private val restoreAndBrowserMutex = Mutex()
 
     /**
      * Resolve the stored session exactly once per process.
@@ -44,8 +47,8 @@ class SessionController(
      * Starts in [SessionState.Loading] and always ends in one of the other three,
      * so a screen can never be stuck waiting on storage.
      */
-    suspend fun restoreOnce() {
-        if (restoreStarted) return
+    suspend fun restoreOnce() = restoreAndBrowserMutex.withLock {
+        if (restoreStarted) return@withLock
         restoreStarted = true
         notice = null
 
@@ -67,8 +70,8 @@ class SessionController(
      * As soon as the server wakes up and answers, the session seamlessly becomes
      * [SessionState.Authenticated] in the background without user intervention.
      */
-    suspend fun retryRestore(): RestoreOutcome {
-        if (state is SessionState.Authenticated) return RestoreOutcome.NoSession
+    suspend fun retryRestore(): RestoreOutcome = restoreAndBrowserMutex.withLock {
+        if (state is SessionState.Authenticated) return@withLock RestoreOutcome.NoSession
         val outcome = repository.restore()
         when (outcome) {
             is RestoreOutcome.Active -> {
@@ -87,13 +90,24 @@ class SessionController(
                 // Keep trying in the background; stay in Guest with NetworkUnavailable notice
             }
         }
-        return outcome
+        outcome
     }
 
     /**
      * Email + password sign-in. Returns the failure so the caller can show a
      * message; the state only becomes [SessionState.Authenticated] on success.
      */
+    suspend fun signInWithBrowser(code: String, verifier: String): SignInResult = restoreAndBrowserMutex.withLock {
+        notice = null
+        when (val result = repository.signInWithBrowser(code, verifier)) {
+            is SignInResult.Success -> {
+                state = SessionState.Authenticated(result.user)
+                result
+            }
+            is SignInResult.Failure -> result
+        }
+    }
+
     suspend fun signIn(email: String, password: String): SignInResult {
         notice = null
         return when (val result = repository.signIn(email, password)) {

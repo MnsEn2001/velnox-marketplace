@@ -1,0 +1,44 @@
+name: Original Velnox Android verification
+on:
+  push:
+    branches: [main]
+    paths: ['velnox-mobile/**', 'workers/api/**', 'apps/velshop/**', 'packages/shared/**', '.github/workflows/native-android-verify.yml']
+  pull_request:
+    paths: ['velnox-mobile/**', 'workers/api/**', 'apps/velshop/**', 'packages/shared/**', '.github/workflows/native-android-verify.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  native-android:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      GRADLE_VERSION: '8.11.1'
+    defaults:
+      run:
+        working-directory: velnox-mobile
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: Install pinned Android SDK and Gradle
+        shell: bash
+        run: |
+          export JAVA_HOME="$JAVA_HOME_17_X64"
+          echo "JAVA_HOME=$JAVA_HOME" >> "$GITHUB_ENV"
+          yes | sdkmanager --licenses > /dev/null || true
+          sdkmanager "platforms;android-36" "build-tools;35.0.0"
+          curl -fsSL "https://services.gradle.org/distributions/gradle-${GRADLE_VERSION}-bin.zip" -o "$RUNNER_TEMP/gradle.zip"
+          curl -fsSL "https://services.gradle.org/distributions/gradle-${GRADLE_VERSION}-bin.zip.sha256" -o "$RUNNER_TEMP/gradle.sha256"
+          echo "$(cat "$RUNNER_TEMP/gradle.sha256")  $RUNNER_TEMP/gradle.zip" | sha256sum -c -
+          unzip -q "$RUNNER_TEMP/gradle.zip" -d "$RUNNER_TEMP"
+          echo "GRADLE_HOME=$RUNNER_TEMP/gradle-${GRADLE_VERSION}" >> "$GITHUB_ENV"
+      - name: Test original Android app and compile unsigned release
+        run: bash ./gradlew --no-daemon testDebugUnitTest assembleRelease
+      - name: Upload verification reports, not a signed release
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: native-android-unit-test-reports
+          path: velnox-mobile/app/build/reports/tests/
+          if-no-files-found: warn

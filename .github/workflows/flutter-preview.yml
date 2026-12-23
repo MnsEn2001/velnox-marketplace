@@ -2,10 +2,10 @@ name: Flutter preview builds
 on:
   push:
     branches: [main]
-    paths: ['apps/velshop-flutter/**', '.github/workflows/flutter-preview.yml']
+    paths: ['apps/velshop-flutter/**', 'velnox-mobile/**', 'workers/api/**', 'apps/velshop/**', 'packages/shared/**', '.github/workflows/flutter-preview.yml']
   pull_request:
     branches: [main]
-    paths: ['apps/velshop-flutter/**', '.github/workflows/flutter-preview.yml']
+    paths: ['apps/velshop-flutter/**', 'velnox-mobile/**', 'workers/api/**', 'apps/velshop/**', 'packages/shared/**', '.github/workflows/flutter-preview.yml']
   workflow_dispatch:
 
 permissions:

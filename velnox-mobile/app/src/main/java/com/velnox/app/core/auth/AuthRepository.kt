@@ -18,6 +18,12 @@ class AuthRepository(
     private val tokenRefresher: TokenRefresher? = null,
 ) {
 
+    suspend fun signInWithBrowser(code: String, verifier: String): SignInResult =
+        when (val result = api.exchangeBrowserCode(code, verifier)) {
+            is ApiResult.Error -> SignInResult.Failure(result.error)
+            is ApiResult.Ok -> persist(result.value)
+        }
+
     suspend fun signIn(email: String, password: String): SignInResult {
         val normalized = email.trim().lowercase()
         return when (val result = api.login(normalized, password)) {

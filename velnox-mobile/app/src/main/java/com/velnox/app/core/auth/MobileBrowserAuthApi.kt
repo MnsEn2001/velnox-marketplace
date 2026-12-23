@@ -1,0 +1,78 @@
+package com.velnox.app.core.auth
+
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import okhttp3.CookieJar
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
+import org.json.JSONObject
+import java.io.IOException
+
+/** Dedicated buyer mobile-session origin. Never forward the legacy API token or password. */
+class MobileBrowserAuthApi(client: OkHttpClient) : AuthApi {
+    private val client = client.newBuilder().cookieJar(CookieJar.NO_COOKIES)
+        .followRedirects(false).followSslRedirects(false).retryOnConnectionFailure(false).build()
+
+    private suspend fun <T> request(path: String, body: JSONObject?, access: String? = null, parse: (JSONObject) -> T): ApiResult<T> = withContext(Dispatchers.IO) {
+        try {
+            val builder = Request.Builder().url("https://velshop.pages.dev/api/mobile-auth/$path")
+                .header("Accept", "application/json").header("Cache-Control", "no-store")
+            if (access != null && access.isNotBlank()) builder.header("Authorization", "Bearer $access")
+            if (body != null) builder.post(body.toString().toRequestBody("application/json".toMediaType()))
+            client.newCall(builder.build()).execute().use { response ->
+                if (!response.isSuccessful) return@withContext ApiResult.Error(when (response.code) {
+                    400 -> AuthError.Validation
+                    401 -> AuthError.Unauthorized
+                    403 -> AuthError.AccountDisabled
+                    429 -> AuthError.RateLimited
+                    else -> AuthError.Server
+                })
+                val json = JSONObject(response.body?.string() ?: return@withContext ApiResult.Error(AuthError.Server))
+                if (!json.optBoolean("success", false)) return@withContext ApiResult.Error(AuthError.Server)
+                ApiResult.Ok(parse(json.optJSONObject("data") ?: JSONObject()))
+            }
+        } catch (_: IOException) {
+            ApiResult.Error(AuthError.Network)
+        } catch (_: Exception) {
+            ApiResult.Error(AuthError.Server)
+        }
+    }
+
+    private fun user(data: JSONObject): AuthUser {
+        val id = data.getString("id")
+        val email = data.getString("email")
+        val role = data.getString("role")
+        require(id.isNotBlank() && email.isNotBlank() && role == "customer")
+        return AuthUser(id, email, data.optString("name", "").takeUnless { it == "null" } ?: "", role)
+    }
+
+    private fun tokens(data: JSONObject): AuthTokens {
+        val access = data.getString("accessToken")
+        val refresh = data.getString("refreshToken")
+        val expiry = data.getLong("expiresIn")
+        require(access.isNotBlank() && refresh.isNotBlank() && data.getString("tokenType") == "Bearer" && expiry in 1L..900L)
+        return AuthTokens(access, refresh, expiry)
+    }
+
+    override suspend fun exchangeBrowserCode(code: String, verifier: String): ApiResult<AuthSession> =
+        request("exchange", JSONObject().put("code", code).put("verifier", verifier)) { data ->
+            val t = tokens(data.getJSONObject("tokens"))
+            AuthSession(t.accessToken, user(data.getJSONObject("user")), t.refreshToken, t.expiresIn, backendFlavor = "mobile-browser-qa")
+        }
+    override suspend fun me(token: String): ApiResult<AuthUser> = request("me", null, token) { user(it.getJSONObject("user")) }
+    override suspend fun refresh(refreshToken: String): ApiResult<AuthTokens> =
+        request("refresh", JSONObject().put("refreshToken", refreshToken), parse = ::tokens)
+    override suspend fun logout(token: String, refreshToken: String?): ApiResult<Unit> =
+        request("logout", JSONObject().apply { refreshToken?.let { put("refreshToken", it) } }, token) { Unit }
+
+    private fun unavailable(): ApiResult.Error = ApiResult.Error(AuthError.ProviderUnavailable)
+    override suspend fun login(email: String, password: String): ApiResult<AuthSession> = unavailable()
+    override suspend fun register(name: String, email: String, password: String): ApiResult<AuthSession> = unavailable()
+    override suspend fun forgotPassword(email: String): ApiResult<Unit> = unavailable()
+    override suspend fun resetPassword(token: String, password: String): ApiResult<Unit> = unavailable()
+    override suspend fun googleSignIn(idToken: String): ApiResult<AuthSession> = unavailable()
+    override suspend fun linkGoogle(idToken: String, sessionToken: String): ApiResult<Unit> = unavailable()
+    override suspend fun googleClientId(): ApiResult<String?> = ApiResult.Ok(null)
+}

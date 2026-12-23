@@ -99,7 +99,44 @@ fun LoginScreen(
     currentLanguage: AppLanguage? = null,
     onLanguageSelected: ((AppLanguage) -> Unit)? = null,
     onLineSignIn: (() -> Unit)? = null,
+    onBrowserSignIn: (() -> Unit)? = null,
+    browserDeviceCode: String? = null,
 ) {
+    if (onBrowserSignIn != null) {
+        AuthScreenFrame {
+            AuthBrandHeader()
+            Spacer(Modifier.height(24.dp))
+            Text(stringResource(R.string.login_title), style = MaterialTheme.typography.headlineLarge)
+            if (reason != null) {
+                Spacer(Modifier.height(14.dp))
+                SignInReasonCard(reason)
+            }
+            Spacer(Modifier.height(20.dp))
+            Column(
+                modifier = Modifier.fillMaxWidth().clip(SquircleLg).background(MaterialTheme.colorScheme.surface)
+                    .border(1.dp, MaterialTheme.colorScheme.outline, SquircleLg).padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(14.dp),
+            ) {
+                Text(stringResource(R.string.login_browser_explanation), style = MaterialTheme.typography.bodyMedium)
+                if (browserDeviceCode != null) Text(stringResource(R.string.qa_browser_code, browserDeviceCode), style = MaterialTheme.typography.titleMedium)
+                PrimaryButton(
+                    label = stringResource(if (isSubmitting) R.string.login_signing_in else R.string.login_browser_submit),
+                    loading = isSubmitting,
+                    onClick = onBrowserSignIn,
+                )
+                ErrorBanner(errorRes)
+            }
+            if (onDismiss != null) {
+                Spacer(Modifier.height(14.dp))
+                Text(
+                    text = stringResource(R.string.login_continue_browsing),
+                    style = MaterialTheme.typography.bodySmall,
+                    modifier = Modifier.fillMaxWidth().velnoxClickable(enabled = !isSubmitting, role = Role.Button, onClick = onDismiss).padding(12.dp),
+                )
+            }
+        }
+        return
+    }
     val focusManager = LocalFocusManager.current
 
     var email by rememberSaveable(emailPrefill) { mutableStateOf(emailPrefill) }

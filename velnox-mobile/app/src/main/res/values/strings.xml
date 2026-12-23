@@ -708,4 +708,14 @@
     <string name="messages_scroll_latest">ข้อความล่าสุด</string>
     <string name="messages_play_video">เล่นวิดีโอ</string>
     <string name="messages_emojis">อีโมจิ</string>
+    <string name="login_error_qa_catalog_only">รุ่นทดสอบนี้ใช้ดูสินค้าและค้นหาเท่านั้น ระบบบัญชีมือถือและชำระเงินยังไม่พร้อม กรุณาอย่าใส่รหัสผ่านจริง</string>
+    <string name="login_browser_submit">เข้าสู่ระบบผ่านเว็บไซต์</string>
+    <string name="login_browser_explanation">เปิดเบราว์เซอร์เพื่อเข้าสู่ระบบหรือสมัครสมาชิกบน VelShop และอนุมัติการเข้าสู่ระบบแอปนี้ รหัสผ่านจะไม่ถูกกรอกในแอป</string>
+    <string name="qa_private_commerce_unavailable">ฟังก์ชันส่วนตัวและการซื้อขายยังไม่เปิดในแอปทดสอบ กรุณาใช้เว็บไซต์</string>
+    <string name="qa_account_title">บัญชี VelShop ที่ยืนยันแล้ว</string>
+    <string name="qa_mobile_sign_out">ออกจากระบบ</string>
+    <string name="qa_browser_confirm_title">ตรวจสอบรหัสอุปกรณ์</string>
+    <string name="qa_browser_confirm_detail">จำรหัสนี้ไว้และตรวจสอบให้ตรงกับรหัสบนเว็บไซต์ก่อนอนุมัติ ห้ามอนุมัติรหัสที่ไม่ตรงกัน</string>
+    <string name="qa_browser_open">เปิดเว็บไซต์</string>
+    <string name="qa_browser_code">รหัสอุปกรณ์: %1$s</string>
 </resources>

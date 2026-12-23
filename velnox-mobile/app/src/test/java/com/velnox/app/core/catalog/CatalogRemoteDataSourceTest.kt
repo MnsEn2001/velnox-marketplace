@@ -49,6 +49,22 @@ class CatalogRemoteDataSourceTest {
             .use { it.readText() }
 
     @Test
+    fun `current catalog envelope maps pagination and zero stock`() = runBlocking {
+        val api = CatalogRemoteDataSource(
+            baseUrl = "https://example.test",
+            client = client(200, """{"success":true,"data":{"items":[
+                {"id":"a","name":"Unavailable","price":199,"currency":"THB","inventory":{"available":0}},
+                {"id":"b","name":"Available","price":590,"currency":"THB","inventory":{"available":18}}
+            ],"total":3}}"""),
+        )
+        val page = (api.products(CatalogQuery(limit = 2)) as CatalogResult.Ok).value
+        assertEquals(listOf(false, true), page.items.map { it.inStock })
+        assertTrue(page.hasMore)
+        val lastPage = (api.products(CatalogQuery(limit = 2, offset = 2)) as CatalogResult.Ok).value
+        assertEquals(false, lastPage.hasMore)
+    }
+
+    @Test
     fun `a captured catalogue response parses into products`() = runBlocking {
         val api = CatalogRemoteDataSource(
             baseUrl = "https://example.test",

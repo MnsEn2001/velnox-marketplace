@@ -1,12 +1,18 @@
 import 'dart:convert';
 import 'dart:io';
 
+const publicCatalogOrigin =
+    'https://velnox-api.ma0979354966-js91934.workers.dev';
+
 class Product {
-  const Product(this.name, this.satang);
-  final String name;
+  const Product(this.name, this.satang,
+      {this.id = '', this.shopName = '', this.available, this.category = ''});
+  final String name, id, shopName, category;
   final int satang;
-  String get price =>
-      '฿${satang ~/ 100}.${(satang % 100).toString().padLeft(2, '0')}';
+  final bool? available;
+  String get price => satang % 100 == 0
+      ? '฿${satang ~/ 100}'
+      : '฿${satang ~/ 100}.${(satang % 100).toString().padLeft(2, '0')}';
 }
 
 class Catalog {
@@ -20,37 +26,59 @@ class Catalog {
         base.userInfo.isNotEmpty ||
         !['', '/'].contains(base.path) ||
         base.hasQuery ||
-        base.hasFragment) return null;
-    return base.resolve('/api/v1/catalog/products').replace(queryParameters: {
+        base.hasFragment) {
+      return null;
+    }
+    return base.resolve('/api/products/catalog').replace(queryParameters: {
       'limit': '24',
+      'offset': '0',
       if (query.trim().isNotEmpty) 'q': query.trim(),
     });
   }
 
   static List<Product> decode(String payload) {
     final body = jsonDecode(payload);
-    if (body is! Map || body['success'] != true || body['data'] is! List) {
+    if (body is! Map || body['success'] != true || body['data'] is! Map) {
       throw const FormatException('Unexpected catalog response');
     }
-    return [
-      for (final item in body['data'] as List)
-        if (item is Map &&
-            item['isAvailable'] is bool &&
-            item['currency'] == 'THB' &&
-            item['name'] is String &&
-            item['price'] is num &&
-            (item['price'] as num).isFinite &&
-            (item['price'] as num) >= 0 &&
-            (item['price'] as num) <= 1000000000)
-          Product(
-              item['name'] as String, ((item['price'] as num) * 100).round()),
-    ];
+    final data = body['data'] as Map;
+    final items = data['items'];
+    if (items is! List || data['total'] is! int || data['total'] < 0) {
+      throw const FormatException('Unexpected catalog page');
+    }
+    final products = <Product>[];
+    for (final item in items) {
+      if (item is! Map ||
+          item['id'] is! String ||
+          (item['id'] as String).isEmpty ||
+          item['name'] is! String ||
+          item['currency'] != 'THB' ||
+          item['status'] != 'published' ||
+          item['price'] is! num) {
+        continue;
+      }
+      final price = item['price'] as num;
+      if (!price.isFinite || price < 0 || price > 1000000000) continue;
+      final stock = item['inventory'] is Map
+          ? (item['inventory'] as Map)['available']
+          : null;
+      products.add(Product(item['name'] as String, (price * 100).round(),
+          id: item['id'] as String,
+          shopName:
+              item['shopName'] is String ? item['shopName'] as String : '',
+          category: item['categorySlug'] is String
+              ? item['categorySlug'] as String
+              : '',
+          available: stock is int && stock >= 0 ? stock > 0 : null));
+    }
+    return products;
   }
 
   Future<List<Product>> search(String query) async {
     final uri = endpoint(query);
-    if (uri == null)
+    if (uri == null) {
       throw const FormatException('Missing HTTPS catalog origin');
+    }
     final http = HttpClient()..connectionTimeout = const Duration(seconds: 8);
     try {
       final request =
@@ -59,13 +87,17 @@ class Catalog {
       request.headers.set('accept', 'application/json');
       final response =
           await request.close().timeout(const Duration(seconds: 8));
-      if (response.statusCode != 200)
+      if (response.statusCode != 200) {
         throw const FormatException('Catalog unavailable');
-      final payload = await utf8.decoder
-          .bind(response)
-          .join()
-          .timeout(const Duration(seconds: 8));
-      return decode(payload);
+      }
+      final bytes = <int>[];
+      await for (final chunk in response.timeout(const Duration(seconds: 8))) {
+        if (bytes.length + chunk.length > 2 * 1024 * 1024) {
+          throw const FormatException('Catalog too large');
+        }
+        bytes.addAll(chunk);
+      }
+      return decode(utf8.decode(bytes));
     } finally {
       http.close(force: true);
     }

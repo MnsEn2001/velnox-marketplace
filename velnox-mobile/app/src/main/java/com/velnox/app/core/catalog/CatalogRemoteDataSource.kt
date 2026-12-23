@@ -38,7 +38,7 @@ class CatalogRemoteDataSource(
 
             if (raw is Raw.Failure && raw.error == CatalogError.NotFound) {
                 // Route compatibility fallback
-                val altPath = if (dialect == BackendDialect.WORKERS_V1) "/api/categories/tree" else "/api/v1/categories"
+                val altPath = if (dialect == BackendDialect.WORKERS_V1) "/api/categories" else "/api/v1/categories"
                 val altRaw = get(host, altPath)
                 if (altRaw is Raw.Success) {
                     raw = altRaw
@@ -133,6 +133,9 @@ class CatalogRemoteDataSource(
                         val page = pagination.optInt("page", 1)
                         val totalPages = pagination.optInt("totalPages", 1)
                         page < totalPages
+                    } else if (envelope?.optJSONObject("data")?.has("total") == true) {
+                        query.offset.coerceAtLeast(0).toLong() + data.length() <
+                            envelope.optJSONObject("data")!!.optLong("total")
                     } else {
                         data.length() >= query.limit
                     }
@@ -246,7 +249,11 @@ class CatalogRemoteDataSource(
         null
     }
 
-    private fun Raw.Success.dataArray(): JSONArray? = envelope()?.optJSONArray("data")
+    private fun Raw.Success.dataArray(): JSONArray? {
+        val envelope = envelope() ?: return null
+        return envelope.optJSONArray("data")
+            ?: envelope.optJSONObject("data")?.optJSONArray("items")
+    }
 
     private fun Raw.Success.dataObject(): JSONObject? = envelope()?.optJSONObject("data")
 
@@ -294,7 +301,7 @@ class CatalogRemoteDataSource(
         val inStock = if (item.has("isAvailable")) {
             item.optBoolean("isAvailable")
         } else {
-            (item.numberOrNull("currentStock") ?: item.numberOrNull("totalAvailableStock"))?.let { it > 0 }
+            (item.numberOrNull("currentStock") ?: item.numberOrNull("totalAvailableStock") ?: item.optJSONObject("inventory")?.numberOrNull("available"))?.let { it > 0 }
         }
 
         return CatalogProduct(
@@ -326,7 +333,7 @@ class CatalogRemoteDataSource(
         val array = data.optJSONArray("images")
         if (array != null) {
             for (i in 0 until array.length()) {
-                val str = array.optString(i).trim()
+                val str = (array.opt(i) as? String)?.trim().orEmpty()
                 if (str.isNotEmpty()) {
                     val resolved = VelnoxMediaUrlResolver.resolve(str, host, dialect)
                     if (resolved != null) {
@@ -612,7 +619,7 @@ class CatalogRemoteDataSource(
             ?: item.optJSONObject("primaryImage")?.displayUrl()
             ?: item.optJSONArray("images")?.let { array ->
                 if (array.length() > 0) {
-                    val firstStr = array.optString(0).trim()
+                    val firstStr = (array.opt(0) as? String)?.trim().orEmpty()
                     if (firstStr.isNotEmpty()) firstStr
                     else (0 until array.length()).mapNotNull { array.optJSONObject(it) }.firstNotNullOfOrNull { it.displayUrl() }
                 } else null
