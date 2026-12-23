@@ -1,3 +1,5 @@
+import {provisionalAuthGateway} from "../../../packages/shared/cloudflare/provisional-auth-gateway.mjs";
 // Git-connected Pages uses the repository-root functions directory.
 import {mobileAuthGateway} from "../../../packages/shared/cloudflare/mobile-auth-gateway.mjs";
-export const onRequest=mobileAuthGateway;
+export const onRequest = context => new URL(context.request.url).pathname.startsWith("/api/mobile-auth/provisional/")
+  ? provisionalAuthGateway(context) : mobileAuthGateway(context);

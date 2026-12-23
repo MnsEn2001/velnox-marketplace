@@ -44,6 +44,7 @@ import {
 } from "lucide-react";
 import { Suspense, useCallback, useEffect, useRef, useState } from "react";
 import { useNavigate, useSearchParams } from "react-router";
+import { provisionalPrefix, provisionalAvailable, provisionalUser, registrationAccepted, type ProvisionalUser } from "@velnox/shared/lib/provisional-auth";
 import { useTurnstile } from "@velnox/shared/hooks/use-turnstile";
 
 /** Which of the 3 SEPARATE apps this auth page is running inside. */
@@ -153,7 +154,36 @@ function Auth() {
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
   const returnTo = searchParams.get("returnTo");
-  const qaPilot=qaAuthOnly&&(searchParams.get("qa")==="1"||buyerQaCommerce);
+  const provisional = typeof window !== "undefined" && window.location.origin === "https://velshop.pages.dev" && searchParams.get("qa") !== "1";
+  const qaPilot=!provisional&&qaAuthOnly&&(searchParams.get("qa")==="1"||buyerQaCommerce);
+  const [provisionalEnabled,setProvisionalEnabled]=useState(false);
+  const [provisionalSession,setProvisionalSession]=useState<ProvisionalUser|null>(null);
+  const [provisionalSessionLoading,setProvisionalSessionLoading]=useState(provisional);
+  const [provisionalNotice,setProvisionalNotice]=useState(false);
+  async function readProvisionalSession(signal?:AbortSignal){
+    const r=await fetch(provisionalPrefix+"/me",{credentials:"same-origin",cache:"no-store",redirect:"error",signal});
+    return r.ok?provisionalUser(await r.json()):null;
+  }
+  useEffect(()=>{
+    if(!provisional){setProvisionalSession(null);setProvisionalSessionLoading(false);return;}
+    const controller=new AbortController();
+    const timer=setTimeout(()=>{controller.abort();setProvisionalSessionLoading(false);},10000);
+    setProvisionalSessionLoading(true);
+    readProvisionalSession(controller.signal).then(u=>{if(!controller.signal.aborted)setProvisionalSession(u);})
+      .catch(()=>{}).finally(()=>{clearTimeout(timer);if(!controller.signal.aborted)setProvisionalSessionLoading(false);});
+    return ()=>{clearTimeout(timer);controller.abort();};
+  },[provisional]);
+  async function logoutProvisional(){
+    setSubmitting(true);setError(null);
+    try {
+      const r=await fetch(provisionalPrefix+"/logout",{method:"POST",credentials:"same-origin",redirect:"error"});
+      if(!r.ok)throw Error("logout");
+      const check=await fetch(provisionalPrefix+"/me",{credentials:"same-origin",cache:"no-store",redirect:"error"});
+      if(check.status!==401)throw Error("logout");
+      setProvisionalSession(null);setPassword("");setEmail("");
+    }catch{setError(t("auth.serviceUnavailable"));}
+    finally{setSubmitting(false);}
+  }
   const [qaSession,setQaSession]=useState<{name?:string;email?:string;role?:string}|null>(null);
   const [qaSessionBusy,setQaSessionBusy]=useState(false);
   async function readQaSession(){
@@ -198,16 +228,19 @@ function Auth() {
     const controller = new AbortController();
     let active = true;
     const timeout = setTimeout(() => controller.abort(), 10000);
-    fetch(`${apiBaseUrl}/auth/status`, {
+    setReadinessLoading(true);setProvisionalEnabled(false);
+    fetch(provisional ? provisionalPrefix+"/status" : `${apiBaseUrl}/auth/status`, {
       signal: controller.signal, credentials:"omit", cache:"no-store", redirect:"error",
     }).then(async res => {
       if (!res.ok) throw new Error("Service unavailable");
-      const actual=parseAuthReadiness(await res.json(), firstPartyAuth && (qaAuthOnly ? qaPilot : !publicOnly));
+      const payload=await res.json();
+      if(provisional){if(active)setProvisionalEnabled(provisionalAvailable(payload));return;}
+      const actual=parseAuthReadiness(payload, firstPartyAuth && (qaAuthOnly ? qaPilot : !publicOnly));
       if(active)setReadiness(actual);
     }).catch(() => {if(active)setReadiness(unavailableAuth);})
       .finally(() => {clearTimeout(timeout);if(active)setReadinessLoading(false);});
     return () => { active=false;clearTimeout(timeout); controller.abort(); };
-  }, [qaPilot]);
+  }, [qaPilot,provisional]);
 
   /** True while the visible error is the "complete the challenge" one. */
   const [turnstileBlockedMessage, setTurnstileBlockedMessage] = useState(false);
@@ -232,10 +265,11 @@ function Auth() {
   // An action-specific token must not survive a signup step or login mode change.
   const isCenter = currentSite() === "velcenter";
   const qaPasswordSignup=qaPilot&&readiness.qaPasswordSignup===true;
-  const modeAvailable = !isCenter && (mode === "login" ? readiness.passwordLogin : readiness.verifiedSignup || qaPasswordSignup);
+  const directSignup=qaPasswordSignup||provisional;
+  const modeAvailable = !isCenter && (provisional ? provisionalEnabled : mode === "login" ? readiness.passwordLogin : readiness.verifiedSignup || qaPasswordSignup);
   const googleReady=qaPilot&&currentSite()==="velshop"&&firstPartyAuth&&readiness.qaGoogleLogin===true;
-  const passwordChallengeRequired = !(qaPasswordSignup && readiness.qaPasswordTurnstileRequired === false);
-  const challengeAction = googleReady&&googleIntent ? "google_start" : mode === "login" ? "password_login" : qaPasswordSignup ? "password_register" : verificationSent ? "email_signup_complete" : "email_signup_start";
+  const passwordChallengeRequired = provisional || !(qaPasswordSignup && readiness.qaPasswordTurnstileRequired === false);
+  const challengeAction = googleReady&&googleIntent ? "google_start" : mode === "login" ? "password_login" : directSignup ? "password_register" : verificationSent ? "email_signup_complete" : "email_signup_start";
   const turnstile = useTurnstile({ action: challengeAction, enabled: (modeAvailable&&passwordChallengeRequired)||(googleReady&&googleIntent) });
   const turnstileRef = turnstile.containerRef;
   const turnstileReady = turnstile.ready;
@@ -270,7 +304,7 @@ function Auth() {
 
   // ---- Redirect after auth session is created -------------
   useEffect(() => {
-    if (authLoading || !isAuthenticated) return;
+    if (provisional || authLoading || !isAuthenticated) return;
     const target =
       returnTo?.startsWith("/") && !returnTo.startsWith("//") && !returnTo.includes("\\") && !returnTo.startsWith("/auth")
         ? returnTo
@@ -283,7 +317,7 @@ function Auth() {
     } else {
       navigate(target);
     }
-  }, [authLoading, isAuthenticated, navigate, returnTo, user?.role]);
+  }, [authLoading, isAuthenticated, navigate, returnTo, user?.role, provisional]);
 
   // A blocked Google start comes back as `?error=preauth_required` — the
   // challenge was not solved (or the proof expired), so say so plainly instead
@@ -326,7 +360,7 @@ function Auth() {
   // Google's Account Chooser. The marker survives the navigation
   // (sessionStorage) and is removed once the state settles.
   useEffect(() => {
-    if (authLoading || qaPilot) return;
+    if (authLoading || qaPilot || provisional) return;
     const raw = sessionStorage.getItem(GOOGLE_AUTH_START_KEY);
     if (raw === null) return;
     const hasToken = getStoredAccessToken() !== null;
@@ -347,7 +381,7 @@ function Auth() {
       setError(t("auth.googleCancelled"));
     }, 4000);
     return () => window.clearTimeout(timer);
-  }, [authLoading, isAuthenticated, searchParams, t, qaPilot]);
+  }, [authLoading, isAuthenticated, searchParams, t, qaPilot, provisional]);
 
   /**
    * Start the Google OAuth flow.
@@ -457,7 +491,7 @@ function Auth() {
   const handleEmailPasswordLogin = async (e: React.FormEvent) => {
     e.preventDefault();
     if (googleIntent) return;
-    if (!firstPartyAuth || !readiness.passwordLogin) { setError(t("auth.serviceUnavailable")); return; }
+    if (provisional ? !provisionalEnabled : !firstPartyAuth || !readiness.passwordLogin) { setError(t("auth.serviceUnavailable")); return; }
     // Double-submit guard (a second Enter press while in flight).
     if (submitting || signingIn || memberLoading) return;
     // Real gate: no token, no request. There is no placeholder token any more.
@@ -474,7 +508,7 @@ function Auth() {
         password,
         turnstileToken: token ?? "",
       };
-      const res = await fetch(`${apiBaseUrl}/auth/password-login`, {
+      const res = await fetch(provisional ? provisionalPrefix+"/login" : `${apiBaseUrl}/auth/password-login`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         credentials: "include", redirect:"error",
@@ -484,6 +518,13 @@ function Auth() {
       if (!res.ok || data?.success !== true) {
         const code = data?.error?.code as string | undefined;
         throw new Error(t(turnstileMessageKey(code) ?? credentialErrorKey(res.status, code, "login")));
+      }
+      if(provisional){
+        const returned=provisionalUser(data);
+        if(!returned)throw new Error(t("auth.sessionUnavailable"));
+        const confirmed=await readProvisionalSession();
+        if(!confirmed||confirmed.accountId!==returned.accountId)throw new Error(t("auth.sessionUnavailable"));
+        setProvisionalSession(confirmed);setPassword("");turnstile.consume();return;
       }
       if(qaPilot&&!buyerQaCommerce){
         const testUser=await readQaSession();
@@ -514,22 +555,22 @@ function Auth() {
   const handleEmailPasswordRegister = async (e: React.FormEvent) => {
     e.preventDefault();
     if (submitting || signingIn || memberLoading || googleIntent) return;
-    if (!firstPartyAuth || (!readiness.verifiedSignup&&!qaPasswordSignup)) { setError(t("auth.serviceUnavailable")); return; }
+    if (provisional ? !provisionalEnabled : !firstPartyAuth || (!readiness.verifiedSignup&&!qaPasswordSignup)) { setError(t("auth.serviceUnavailable")); return; }
     const token = passwordChallengeRequired ? resolveTurnstileToken() : "";
     if (passwordChallengeRequired && !token) { requireTurnstile(setError); return; }
-    if (verificationSent || qaPasswordSignup) {
-      if (password.length < (qaPasswordSignup?8:15) || password.length > 128 || !/[A-Za-z]/.test(password) || !/[0-9]/.test(password)) {setError(t(qaPasswordSignup?"auth.qaStrongPassword":"auth.strongPassword"));return;}
+    if (verificationSent || directSignup) {
+      if (password.length < (directSignup?8:15) || password.length > 128 || !/[A-Za-z]/.test(password) || !/[0-9]/.test(password)) {setError(t(directSignup?"auth.qaStrongPassword":"auth.strongPassword"));return;}
       if (password !== confirmPassword) {setError(t("auth.passwordMismatch"));return;}
-      if (!displayName.trim() || (!qaPasswordSignup&&!EMAIL_VERIFICATION_CODE.test(verificationCode.trim()))) {
+      if (!displayName.trim() || (!directSignup&&!EMAIL_VERIFICATION_CODE.test(verificationCode.trim()))) {
         setError(t("auth.registrationInvalid"));return;
       }
     }
     setSubmitting(true);setError(null);
     try {
-      const body = qaPasswordSignup ? {email:email.trim().toLowerCase(),name:displayName.trim(),password,turnstileToken:token??""} : verificationSent ? {
+      const body = directSignup ? {email:email.trim().toLowerCase(),name:displayName.trim(),password,turnstileToken:token??""} : verificationSent ? {
         token:verificationCode.trim().toLowerCase(), name:displayName.trim(), password,turnstileToken:token
       } : { email:email.trim().toLowerCase(),turnstileToken:token??"" };
-      const res = await fetch(`${apiBaseUrl}/auth/${qaPasswordSignup?"password-register":verificationSent?"email/complete":"email/start"}`, {
+      const res = await fetch(provisional ? provisionalPrefix+"/register" : `${apiBaseUrl}/auth/${qaPasswordSignup?"password-register":verificationSent?"email/complete":"email/start"}`, {
         method:"POST", headers:{"Content-Type":"application/json"},credentials:"include",redirect:"error",
         body:JSON.stringify(body),
       });
@@ -537,6 +578,10 @@ function Auth() {
       if(!res.ok||data?.success!==true) {
         const code=data?.error?.code;
         throw new Error(t(turnstileMessageKey(code)??credentialErrorKey(res.status,code,"register")));
+      }
+      if(provisional){
+        if(!registrationAccepted(res.status,data))throw new Error(t("auth.serviceUnavailable"));
+        setMode("login");setPassword("");setConfirmPassword("");setDisplayName("");setProvisionalNotice(true);return;
       }
       if (!verificationSent&&!qaPasswordSignup) {
         setVerificationSent(true);setRegistrationNotice("auth.verificationSent");
@@ -570,7 +615,10 @@ function Auth() {
   if(qaPilot&&!buyerQaCommerce&&qaSession){
     return <div className="min-h-screen flex flex-col items-center justify-center bg-background px-4"><Card className="w-full max-w-md"><CardHeader><Logo/><CardTitle>เข้าสู่ระบบทดสอบสำเร็จ</CardTitle><CardDescription>บัญชีทดสอบบนฐานข้อมูลหลัก ยังไม่สามารถซื้อขายหรือเข้าถึงหลังบ้านได้</CardDescription></CardHeader><CardContent className="grid gap-3"><p>{qaSession.name}</p><p className="text-sm break-all">{qaSession.email}</p><p className="text-sm">บทบาท: {qaSession.role}</p>{error&&<p role="alert">{error}</p>}<Button disabled={qaSessionBusy} onClick={logoutQa}>ออกจากระบบทดสอบ</Button></CardContent></Card></div>;
   }
-  if (authLoading || isAuthenticated) {
+  if(provisional&&provisionalSession){
+    return <div className="min-h-screen flex flex-col items-center justify-center bg-background px-4"><Card className="w-full max-w-md"><CardHeader><Logo/><CardTitle>{lang==="th"?"เข้าสู่ระบบแล้ว":"Signed in"}</CardTitle><CardDescription>{lang==="th"?"ยังไม่ได้ยืนยันอีเมล: ดูสินค้าได้ แต่ยังซื้อขาย ชำระเงิน หรือเข้าถึงระบบส่วนตัวไม่ได้":"Email unverified: browsing only. Checkout, payments and private actions are unavailable."}</CardDescription></CardHeader><CardContent className="grid gap-3"><p>{provisionalSession.name}</p><p className="text-sm break-all">{provisionalSession.email}</p>{error&&<p role="alert">{error}</p>}<Button onClick={()=>navigate("/")}>{lang==="th"?"ดูสินค้า":"Browse products"}</Button><Button variant="outline" disabled={submitting} onClick={logoutProvisional}>{lang==="th"?"ออกจากระบบ":"Sign out"}</Button></CardContent></Card></div>;
+  }
+  if (provisional ? provisionalSessionLoading : authLoading || isAuthenticated) {
     return (
       <div className="min-h-screen flex flex-col items-center justify-center bg-background px-4">
         <Logo />
@@ -731,6 +779,8 @@ function Auth() {
           </CardHeader>
 
           <CardContent className="grid gap-2.5 px-4 pb-3 pt-2.5">
+            {provisional&&<div role="status" className="rounded-squircle-sm bg-amber-50 px-3 py-2 text-xs text-amber-900">{lang==="th"?"บัญชีทดสอบบนฐานข้อมูลหลัก ยังไม่ยืนยันอีเมล ใช้ดูสินค้าเท่านั้น ยังไม่เปิดซื้อขายหรือรับชำระเงินจริง":"Prelaunch account: email unverified, browse only. Checkout and real payment unavailable."}</div>}
+            {provisionalNotice&&<p role="status" className="text-xs text-brand-strong">{lang==="th"?"รับคำขอสมัครแล้ว หากเป็นบัญชีใหม่ กรุณาเข้าสู่ระบบ":"Registration request accepted. If this was a new account, please sign in."}</p>}
             {qaPilot&&<div role="status" className="rounded-squircle-sm bg-amber-50 px-3 py-2 text-xs text-amber-900">สำหรับทดสอบเท่านั้น: ใช้บัญชีที่ได้รับอนุญาตบนฐานข้อมูลหลัก ยังไม่รับชำระเงินจริง ห้ามใช้รหัสผ่านที่ใช้กับบริการอื่น{qaPasswordSignup&&" · สมัครโดยไม่ยืนยันว่าเป็นเจ้าของอีเมล"}</div>}
             {!readinessLoading && !modeAvailable && <div role="status" className="rounded-squircle-sm bg-slate-100 px-3 py-2 text-xs text-slate-600">{t(isCenter ? "auth.staffUnavailable" : "auth.serviceUnavailable")}</div>}
             {registrationNotice && <p role="status" className="text-xs text-brand-strong">{t(registrationNotice)}</p>}
@@ -743,7 +793,7 @@ function Auth() {
                 <button
                   role="tab"
                   aria-selected={mode === "login"}
-                  onClick={() => { setGoogleIntent(false); setMode("login"); setError(null); setRegistrationNotice(null); setVerificationSent(false); setVerificationCode(""); }}
+                  onClick={() => { setProvisionalNotice(false); setGoogleIntent(false); setMode("login"); setError(null); setRegistrationNotice(null); setVerificationSent(false); setVerificationCode(""); }}
                   className={`flex-1 rounded-squircle-sm py-1.5 text-xs font-medium transition-colors ${
                     mode === "login" ? "bg-white text-slate-900 shadow-sm" : "text-slate-500 hover:text-slate-700"
                   }`}
@@ -753,7 +803,7 @@ function Auth() {
                 <button
                   role="tab"
                   aria-selected={mode === "register"}
-                  onClick={() => { setGoogleIntent(false); setMode("register"); setError(null); setRegistrationNotice(null); }}
+                  onClick={() => { setProvisionalNotice(false); setGoogleIntent(false); setMode("register"); setError(null); setRegistrationNotice(null); }}
                   className={`flex-1 rounded-squircle-sm py-1.5 text-xs font-medium transition-colors ${
                     mode === "register" ? "bg-white text-slate-900 shadow-sm" : "text-slate-500 hover:text-slate-700"
                   }`}
@@ -876,14 +926,14 @@ function Auth() {
                   disabled={busy || !modeAvailable}
                 />
 
-                {mode === "register" && (verificationSent||qaPasswordSignup) && (
+                {mode === "register" && (verificationSent||directSignup) && (
                   <>
                     <Input value={displayName} onChange={e=>setDisplayName(e.target.value)} placeholder={t("auth.displayName")} aria-label={t("auth.displayName")} required maxLength={100} autoComplete="name" disabled={busy || !modeAvailable}/>
-                    {!qaPasswordSignup&&<><Input value={verificationCode} onChange={e=>setVerificationCode(e.target.value)} placeholder={t("auth.verificationCode")} aria-label={t("auth.verificationCode")} required minLength={64} maxLength={64} autoComplete="one-time-code" disabled={busy || !modeAvailable}/>
+                    {!directSignup&&<><Input value={verificationCode} onChange={e=>setVerificationCode(e.target.value)} placeholder={t("auth.verificationCode")} aria-label={t("auth.verificationCode")} required minLength={64} maxLength={64} autoComplete="one-time-code" disabled={busy || !modeAvailable}/>
                     <button type="button" className="text-xs text-brand" onClick={()=>{setVerificationSent(false);setVerificationCode("");setRegistrationNotice(null);turnstile.consume();}} disabled={busy}>{t("auth.resendNow")}</button></>}
                   </>
                 )}
-                {(mode === "login" || verificationSent || qaPasswordSignup) && <div className="grid gap-1">
+                {(mode === "login" || verificationSent || directSignup) && <div className="grid gap-1">
                   <div className="relative">
                     <Input
                       id="password"
@@ -899,13 +949,13 @@ function Auth() {
                     />
                     {passwordToggle(showPassword, () => setShowPassword(!showPassword), showPassword ? t("auth.hidePassword") : t("auth.showPassword"))}
                   </div>
-                  {mode === "register" && <p className="text-2xs text-slate-500">{t(qaPasswordSignup?"auth.qaStrongPassword":"auth.strongPassword")}</p>}
+                  {mode === "register" && <p className="text-2xs text-slate-500">{t(directSignup?"auth.qaStrongPassword":"auth.strongPassword")}</p>}
                   {mode === "login" && (
                     <span aria-disabled="true" className="justify-self-end text-2xs font-medium text-slate-400">{t("auth.login.forgotPassword")}</span>
                   )}
                 </div>}
 
-                {mode === "register" && (verificationSent||qaPasswordSignup) && (
+                {mode === "register" && (verificationSent||directSignup) && (
                   <div className="grid gap-1">
                     <div className="relative">
                       <Input
@@ -946,7 +996,7 @@ function Auth() {
                       {mode === "login" ? t("auth.login.signingIn") : t("auth.register.signingUp")}
                     </>
                   ) : (
-                    mode === "register" && !verificationSent && !qaPasswordSignup ? t("auth.sendVerification") : t(`auth.${mode}.submit`)
+                    mode === "register" && !verificationSent && !directSignup ? t("auth.sendVerification") : t(`auth.${mode}.submit`)
                   )}
                 </Button>
               </form>
@@ -968,7 +1018,7 @@ function Auth() {
                   {mode === "login" ? t("auth.login.noAccount") : t("auth.register.already")}
                   <button
                     type="button"
-                    onClick={() => { setMode(mode === "login" ? "register" : "login"); setError(null); setRegistrationNotice(null); setVerificationSent(false); setVerificationCode(""); }}
+                    onClick={() => { setProvisionalNotice(false); setMode(mode === "login" ? "register" : "login"); setError(null); setRegistrationNotice(null); setVerificationSent(false); setVerificationCode(""); }}
                     className="ml-1 font-medium text-brand hover:underline"
                   >
                     {mode === "login" ? t("auth.register.title") : t("auth.login.title")}
