@@ -1,3 +1,4 @@
+import { publicOnly, loadPublicProducts, loadPublicCategoryTree } from "./public-catalog";
 /**
  * Velnox API Route Mapping
  *
@@ -7,7 +8,7 @@
  * New code should use api-client.ts directly with REST paths.
  */
 import { useEffect, useRef, useState } from "react";
-import { apiBaseUrl as API_BASE } from "./sites";
+import { apiBaseUrl as API_BASE, authBaseUrl as AUTH_BASE, firstPartyAuth } from "./sites";
 import { getStoredAccessToken, tryRefreshToken } from "./api-client";
 
 // ─── Simple in-memory GET cache (60s TTL) ──────────────────────────────────
@@ -123,7 +124,7 @@ async function apiPost(path: string, args?: any): Promise<any> {
   invalidateGetCache();
   // Strip /api prefix if present — API_BASE already includes it
   const p = path.startsWith("/api") ? path.slice(4) : path;
-  const res = await authedFetch(`${API_BASE}${p}`, {
+  const res = await authedFetch(`${(p.startsWith("/auth/") || p.startsWith("/buyer-qa/")) ? AUTH_BASE : API_BASE}${p}`, {
     method: "POST",
     credentials: "include",
     headers: { "Content-Type": "application/json" },
@@ -139,7 +140,7 @@ async function apiGet(path: string): Promise<any> {
   const cached = _getCache.get(path);
   if (cached && cached.expires > Date.now()) return cached.data;
   const p = path.startsWith("/api") ? path.slice(4) : path;
-  const res = await authedFetch(`${API_BASE}${p}`, {
+  const res = await authedFetch(`${(p.startsWith("/auth/") || p.startsWith("/buyer-qa/")) ? AUTH_BASE : API_BASE}${p}`, {
     credentials: "include",
   });
   if (!res.ok) await throwApiError(res, `Request failed: ${res.status}`);
@@ -153,7 +154,7 @@ async function apiGet(path: string): Promise<any> {
 /** GET without the 60s in-memory cache — for chat/notifications where staleness is visible. */
 async function apiGetFresh(path: string): Promise<any> {
   const p = path.startsWith("/api") ? path.slice(4) : path;
-  const res = await authedFetch(`${API_BASE}${p}`, {
+  const res = await authedFetch(`${(p.startsWith("/auth/") || p.startsWith("/buyer-qa/")) ? AUTH_BASE : API_BASE}${p}`, {
     credentials: "include",
     cache: "no-store",
   });
@@ -165,7 +166,7 @@ async function apiGetFresh(path: string): Promise<any> {
 async function apiPut(path: string, args?: any): Promise<any> {
   invalidateGetCache();
   const p = path.startsWith("/api") ? path.slice(4) : path;
-  const res = await authedFetch(`${API_BASE}${p}`, {
+  const res = await authedFetch(`${(p.startsWith("/auth/") || p.startsWith("/buyer-qa/")) ? AUTH_BASE : API_BASE}${p}`, {
     method: "PUT",
     credentials: "include",
     headers: { "Content-Type": "application/json" },
@@ -179,7 +180,7 @@ async function apiPut(path: string, args?: any): Promise<any> {
 async function apiPatch(path: string, args?: any): Promise<any> {
   invalidateGetCache();
   const p = path.startsWith("/api") ? path.slice(4) : path;
-  const res = await authedFetch(`${API_BASE}${p}`, {
+  const res = await authedFetch(`${(p.startsWith("/auth/") || p.startsWith("/buyer-qa/")) ? AUTH_BASE : API_BASE}${p}`, {
     method: "PATCH",
     credentials: "include",
     headers: { "Content-Type": "application/json" },
@@ -193,7 +194,7 @@ async function apiPatch(path: string, args?: any): Promise<any> {
 async function apiDelete(path: string): Promise<any> {
   invalidateGetCache();
   const p = path.startsWith("/api") ? path.slice(4) : path;
-  const res = await authedFetch(`${API_BASE}${p}`, {
+  const res = await authedFetch(`${(p.startsWith("/auth/") || p.startsWith("/buyer-qa/")) ? AUTH_BASE : API_BASE}${p}`, {
     method: "DELETE",
     credentials: "include",
   });
@@ -217,11 +218,11 @@ function buildQuery(params: Record<string, string | number | undefined | null>):
 
 const ACTION_MAP: Record<string, (args?: any) => Promise<any>> = {
   // Customer actions
-  "api.customer.myProfile": () => apiGet("/api/customer/profile"),
+  "api.customer.myProfile": () => firstPartyAuth && typeof window!=="undefined" && window.location.hostname==="velshop.pages.dev" ? apiGetFresh("/api/buyer-qa/profile") : apiGet("/api/customer/profile"),
   // Fresh (no 60s cache): it carries the chat-unread count behind the badge,
   // where a stale body is visible as a wrong number.
   "api.customer.accountSummary": () => apiGetFresh("/api/customer/account-summary"),
-  "api.customer.updateProfileAction": (a) => apiPut("/api/customer/profile", a),
+  "api.customer.updateProfileAction": (a) => apiPut(firstPartyAuth && typeof window!=="undefined" && window.location.hostname==="velshop.pages.dev" ? "/api/buyer-qa/profile" : "/api/customer/profile", a),
   "api.customer.getProfileImageUploadIntent": (a) => apiPost("/api/customer/profile-image/upload-intent", a),
   "api.customer.saveProfileImage": (a) => apiPost("/api/customer/profile-image/save", a),
   "api.customer.directProfileImage": (a) => apiPost("/api/customer/profile-image/direct", a),
@@ -242,6 +243,8 @@ const ACTION_MAP: Record<string, (args?: any) => Promise<any>> = {
   "api.customer.orderTracking": (a) => apiGet(`/api/customer/orders/${a.orderId}/tracking`),
   "api.customer.orderTrackingRefresh": (a) => apiPost(`/api/customer/orders/${a.orderId}/tracking/refresh`),
   // Multi-carrier tracking (seller)
+  "api.seller.orderDelivery": (a) => apiGetFresh(`/api/seller/orders/${a.id}/delivery`),
+  "api.customer.orderDelivery": (a) => apiGetFresh(`/api/customer/orders/${a.id}/delivery`),
   "api.seller.orderTracking": (a) => apiGet(`/api/seller/orders/${a.id}/tracking`),
   "api.seller.orderTrackingRefresh": (a) => apiPost(`/api/seller/orders/${a.id}/tracking/refresh`),
   "api.customer.myWishlist": () => apiGet("/api/customer/wishlist"),
@@ -554,7 +557,15 @@ const ACTION_MAP: Record<string, (args?: any) => Promise<any>> = {
  * If a function is passed directly (e.g. useAction(api.commerce.createProductAction)),
  * it is returned as-is.
  */
+const publicUnavailable = async () => { throw new Error("Action unavailable in public catalog"); };
+const publicNoShops = async () => [];
 export function useAction(routeKeyOrFn: string | ((...args: any[]) => any)): (...args: any[]) => Promise<any> {
+  if (publicOnly) {
+    if (routeKeyOrFn === ACTION_MAP["api.commerce.catalogProductsAction"]) return loadPublicProducts;
+    if (routeKeyOrFn === ACTION_MAP["api.customer.categoryTreeAction"] || routeKeyOrFn === ACTION_MAP["api.customer.categoryStatsAction"]) return loadPublicCategoryTree;
+    if (routeKeyOrFn === ACTION_MAP["api.customer.publicShops"]) return publicNoShops;
+    return publicUnavailable;
+  }
   if (typeof routeKeyOrFn === "function") return routeKeyOrFn;
   const handler = ACTION_MAP[routeKeyOrFn];
   if (handler) return handler;

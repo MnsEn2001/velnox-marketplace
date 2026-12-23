@@ -169,6 +169,25 @@ export function ProfileImageUpload({
       }
 
       try {
+        // Canonical buyer pilot: only the private, session-scoped image endpoint.
+        // Never fall back to legacy presign/public object paths in this mode.
+        if (typeof window !== "undefined" && window.location.hostname === "velshop.pages.dev") {
+          const response = await fetch("/api/buyer-qa/upload/" + kind, {
+            method:"POST", credentials:"same-origin", cache:"no-store", redirect:"error",
+            headers:{"Content-Type":uploadFile.type,Accept:"application/json"}, body:uploadFile,
+            signal:AbortSignal.timeout(25000),
+          });
+          const result = await response.json().catch(()=>null);
+          const url=kind==="cover"?result?.data?.coverUrl:result?.data?.avatarUrl;
+          if (!response.ok || result?.success!==true || typeof url!=="string" || !/^\/api\/buyer-qa\/media\/[a-f0-9-]{36}$/.test(url)) {
+            toast.error(t("profile.imageUploadFailed")); return;
+          }
+          onUploaded(url);
+          invalidateProfileCache();
+          refetchCurrentUser().catch(()=>{});
+          toast.success(t("profile.imageUploadedSuccess"));
+          return;
+        }
         // ── Primary Path: Direct upload to backend (100% reliable) ──────
         try {
           r2cLog("direct_upload", { status: "started", kind });

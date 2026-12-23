@@ -2,7 +2,7 @@
 const ORIGIN="https://velcenter.pages.dev";
 const INTERNAL="https://velnox-center-qa.internal";
 const NAME="__Host-velcenter_staff";
-const METHODS=new Map([["status","GET"],["login","POST"],["me","GET"],["overview","GET"],["logout","POST"]]);
+const METHODS=new Map([["status","GET"],["login","POST"],["me","GET"],["overview","GET"],["product-review","GET"],["product-review/decision","POST"],["logout","POST"]]);
 const MAX=4096;
 const HEADERS={"Cache-Control":"no-store","X-Content-Type-Options":"nosniff","Referrer-Policy":"no-referrer"};
 const fail=(status,code,message)=>Response.json({success:false,error:{code,message}},{status,headers:HEADERS});
@@ -42,6 +42,29 @@ function safeUser(data){
     !ROLES.has(u.role)||u.audience!=="velcenter"||u.method!=="password+totp")return null;
  return {id:u.id,name:u.name,email:u.email,role:u.role,audience:"velcenter",method:"password+totp"};
 }
+function decisionBody(body){
+ if(!body||typeof body!=="object"||Array.isArray(body)||Object.keys(body).some(k=>!["productId","status","reason"].includes(k))||
+  typeof body.productId!=="string"||!UUID.test(body.productId)||(body.status!=="published"&&body.status!=="delisted")||
+  (body.reason!==undefined&&(typeof body.reason!=="string"||body.reason.length>1000)))return false;
+ return body.status!=="delisted"||typeof body.reason==="string"&&body.reason.trim().length>0;
+}
+function safeReviewQueue(data){
+ if(!data||data.scope!=="synthetic_prelaunch"||!Array.isArray(data.products)||data.products.length>50)return null;
+ const ids=new Set();
+ const products=[];
+ for(const p of data.products){
+  if(!p||typeof p!=="object"||typeof p.id!=="string"||!UUID.test(p.id)||ids.has(p.id)||
+   typeof p.name!=="string"||p.name.length<1||p.name.length>512||typeof p.shopName!=="string"||p.shopName.length<1||p.shopName.length>512||
+   !Number.isSafeInteger(p.price)||p.price<0||p.currency!=="THB"||p.status!=="pending_review")return null;
+  ids.add(p.id);products.push({id:p.id,name:p.name,shopName:p.shopName,price:p.price,currency:"THB",status:"pending_review"});
+ }
+ return {scope:"synthetic_prelaunch",products};
+}
+function safeReviewDecision(data){
+ if(!data||typeof data.productId!=="string"||!UUID.test(data.productId)||typeof data.auditId!=="string"||!UUID.test(data.auditId)||
+  (data.status!=="published"&&data.status!=="delisted"))return null;
+ return {productId:data.productId,status:data.status,auditId:data.auditId};
+}
 function safeOverview(data){
  if(!data||typeof data!=="object"||data.scope!=="synthetic_prelaunch"||OVERVIEW_FIELDS.some(k=>!Number.isSafeInteger(data[k])||data[k]<0))return null;
  if(data.verifiedSellerCount+data.pendingSellerCount>data.sellerCount||data.activeShopCount>data.shopCount||
@@ -77,7 +100,7 @@ export async function centerQaGateway({request,env}){
    if(!/^application\/json(?:\s*;|$)/i.test(request.headers.get("Content-Type")??""))return fail(415,"VALIDATION_ERROR","Expected JSON.");
    try{
     const parsed=await readBounded(request);
-    if(route==="login"?!loginBody(parsed):!parsed||typeof parsed!=="object"||Array.isArray(parsed)||Object.keys(parsed).length!==0)return fail(400,"VALIDATION_ERROR","Unexpected request fields.");
+    if(route==="login"?!loginBody(parsed):route==="product-review/decision"?!decisionBody(parsed):!parsed||typeof parsed!=="object"||Array.isArray(parsed)||Object.keys(parsed).length!==0)return fail(400,"VALIDATION_ERROR","Unexpected request fields.");
     body=JSON.stringify(parsed);
    }catch{return fail(400,"VALIDATION_ERROR","Invalid request.");}
   }
@@ -86,23 +109,25 @@ export async function centerQaGateway({request,env}){
   const ip=request.headers.get("CF-Connecting-IP");
   if(route==="login"&&(!ip||ip.length>64||!/^[a-f0-9.:]+$/i.test(ip)))return unavailable();
   if(route==="login")headers.set("CF-Connecting-IP",ip);
-  if(route==="me"||route==="overview"||route==="logout"){const own=ownCookie(request.headers.get("Cookie"));if(own)headers.set("Cookie",own);}
+  if(route==="me"||route==="overview"||route==="product-review"||route==="product-review/decision"||route==="logout"){const own=ownCookie(request.headers.get("Cookie"));if(own)headers.set("Cookie",own);}
   const res=await env.VELNOX_CENTER_QA.fetch(new Request(INTERNAL+url.pathname,{method,headers,body,redirect:"manual"}));
   if(res.status>=300&&res.status<400)return unavailable();
   const payload=await res.json();
   if(!res.ok||payload?.success!==true){
    if(res.status===401)return fail(401,"UNAUTHORIZED","Invalid staff credentials or session.");
    if(res.status===403)return fail(403,"FORBIDDEN","Center access is not permitted.");
+   if(res.status===409)return fail(409,"CONFLICT","Product review changed or is not eligible.");
    if(res.status===429)return fail(429,"RATE_LIMITED","Try again later.");
    if([400,403,404,405,415].includes(res.status))return fail(res.status,"REQUEST_FAILED","Request could not be completed.");
    return unavailable();
   }
-  if(route==="status")return Response.json({success:true,data:{serviceConfigured:payload.data?.serviceConfigured===true,staffLogin:payload.data?.staffLogin===true&&payload.data?.serviceConfigured===true}},{headers:HEADERS});
+  if(route==="status")return Response.json({success:true,data:{serviceConfigured:payload.data?.serviceConfigured===true,staffLogin:payload.data?.staffLogin===true&&payload.data?.serviceConfigured===true,...(Object.hasOwn(payload.data??{},"productReview")?{productReview:payload.data?.productReview===true&&payload.data?.staffLogin===true&&payload.data?.serviceConfigured===true}:{})}},{headers:HEADERS});
   const outHeaders=new Headers(HEADERS);
   if(route==="login"||route==="logout"){
    const cookie=cookieFor(route,res);if(cookie===null)return unavailable();
    outHeaders.set("Set-Cookie",cookie);
   }
+  if(route==="product-review"||route==="product-review/decision"){const data=route==="product-review"?safeReviewQueue(payload.data):safeReviewDecision(payload.data);if(!data)return unavailable();return Response.json({success:true,data},{headers:outHeaders});}
   if(route==="overview"){const overview=safeOverview(payload.data);if(!overview)return unavailable();return Response.json({success:true,data:overview},{headers:outHeaders});}
   if(route==="logout")return Response.json({success:true,data:{}},{headers:outHeaders});
   const user=safeUser(payload.data);if(!user)return unavailable();

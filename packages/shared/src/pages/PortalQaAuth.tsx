@@ -1,3 +1,6 @@
+import SellerQaSubmitReview from "./SellerQaSubmitReview";
+import SellerQaOrders from "./SellerQaOrders";
+import CenterQaProductReview from "./CenterQaProductReview";
 import CenterQaOverviewPanel from "./CenterQaOverview";
 import SellerQaDraftForm from "./SellerQaDraftForm";
 import { Button } from "@velnox/shared/components/ui/button";
@@ -44,6 +47,8 @@ export default function PortalQaAuth({ portal }: { portal: RolePortal }) {
   const txt = (a: string,b: string) => th ? a : b;
   const seller = portal === "seller";
   const [ready, setReady] = useState(false);
+  const [centerProductReview,setCenterProductReview]=useState(false);
+  const [centerOverviewRevision,setCenterOverviewRevision]=useState(0);
   const [loading, setLoading] = useState(true);
   const [session, setSession] = useState<PilotUser | null>(null);
   const [email, setEmail] = useState("");
@@ -75,6 +80,7 @@ export default function PortalQaAuth({ portal }: { portal: RolePortal }) {
         const available = status.ok && d?.serviceConfigured === true && (seller ? d.sellerLogin === true : d.staffLogin === true);
         if (!active) return;
         setReady(available);
+        setCenterProductReview(!seller&&available&&d?.productReview===true);
         if (!available) return;
         const me = await request(portal, "me");
         if (active && me.ok) setSession(userFrom((me.data as { user?: unknown })?.user, portal));
@@ -146,9 +152,11 @@ export default function PortalQaAuth({ portal }: { portal: RolePortal }) {
           <>
             <div className="flex items-center gap-2 text-sm font-medium text-brand"><ShieldCheck className="size-5"/>{txt("ยืนยันเซสชันจริงแล้ว","Live session verified")}</div>
             <p className="break-all text-sm">{session.email}</p><p className="text-xs text-slate-600">{txt("สิทธิ์","Role")}: {session.role}</p>
-            {seller&&(dataError?<p role="alert" className="text-xs text-red-700">{txt("ข้อมูลร้านค้ายังไม่พร้อม","Shop data unavailable")}</p>:sellerDataOwner===session.id&&shops&&products?<div className="rounded-squircle-sm border p-3 text-sm"><p className="font-medium">{txt("ร้านค้าของบัญชีนี้","Your shops")}</p>{(shops.shops??[]).map(x=><p key={x.id}>{x.name}</p>)}<p className="mt-2">{txt("จำนวนสินค้าที่อ่านได้","Products returned")}: {products.length}</p><ul className="mt-1 max-h-40 overflow-y-auto text-xs">{products.map(p=><li key={p.id}>{p.name} · {p.status}</li>)}</ul></div>:<Loader2 className="size-4 animate-spin"/>)}
+            {seller&&(dataError?<p role="alert" className="text-xs text-red-700">{txt("ข้อมูลร้านค้ายังไม่พร้อม","Shop data unavailable")}</p>:sellerDataOwner===session.id&&shops&&products?<div className="rounded-squircle-sm border p-3 text-sm"><p className="font-medium">{txt("ร้านค้าของบัญชีนี้","Your shops")}</p>{(shops.shops??[]).map(x=><p key={x.id}>{x.name}</p>)}<p className="mt-2">{txt("จำนวนสินค้าที่อ่านได้","Products returned")}: {products.length}</p><ul className="mt-1 max-h-40 overflow-y-auto text-xs">{products.map(p=><li key={p.id} className="border-b py-1 last:border-b-0">{p.name} · {p.status}{p.status==="draft"&&<SellerQaSubmitReview productId={p.id} thai={th} onExpired={()=>{setSession(null);setSellerDataOwner(null);setShops(null);setProducts(null)}} onSubmitted={()=>setSellerRevision(n=>n+1)}/>}</li>)}</ul></div>:<Loader2 className="size-4 animate-spin"/>)}
             {seller&&sellerDataOwner===session.id&&shops?.shops?.length&&products?<SellerQaDraftForm key={session.id} shops={shops.shops} th={th} onExpired={()=>{setSession(null);setSellerDataOwner(null);setShops(null);setProducts(null)}} onSaved={()=>setSellerRevision(n=>n+1)}/>:null}
-            {!seller&&<CenterQaOverviewPanel role={session.role} sessionId={session.id} thai={th} onExpired={setSession}/>}
+            {seller&&sellerDataOwner===session.id&&shops?.shops?.length?<SellerQaOrders key={session.id} sessionId={session.id} shops={shops.shops} thai={th} onExpired={()=>{setSession(null);setSellerDataOwner(null);setShops(null);setProducts(null)}}/>:null}
+            {!seller&&<CenterQaOverviewPanel key={centerOverviewRevision} role={session.role} sessionId={session.id} thai={th} onExpired={setSession}/>}
+            {!seller&&centerProductReview&&<CenterQaProductReview role={session.role} sessionId={session.id} thai={th} onExpired={setSession} onChanged={()=>setCenterOverviewRevision(n=>n+1)}/>}
             {!seller&&<p className="text-xs text-slate-500">{txt("ยืนยันสิทธิ์และ MFA แล้ว ส่วนเมนูจัดการจะเปิดเมื่อผ่านการทดสอบ API แต่ละส่วน","Session and MFA verified. Management features await dedicated API validation.")}</p>}
             <Button variant="outline" disabled={busy} onClick={logout}>{txt("ออกจากระบบ","Sign out")}</Button>
           </>:
