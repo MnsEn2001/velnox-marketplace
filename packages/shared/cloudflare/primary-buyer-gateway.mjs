@@ -4,12 +4,12 @@ const maxImage=5242880;
 const safe={"Cache-Control":"private, no-store","Referrer-Policy":"no-referrer","X-Content-Type-Options":"nosniff"};
 const fail=(status,code)=>Response.json({success:false,error:{code,message:"Marketplace request unavailable."}},{status,headers:safe});
 export async function primaryBuyerGateway({request,env}){
- const url=new URL(request.url),m=/^\/api\/(auth|mobile-auth)\/provisional\/commerce\/(cart(?:\/(?:add|remove|item\/[a-f0-9-]{36}))?|addresses(?:\/(?:create|[a-f0-9-]{36}))?|profile|upload\/(?:avatar|cover)|media\/[a-f0-9-]{36})$/.exec(url.pathname);
+ const url=new URL(request.url),m=/^\/api\/(auth|mobile-auth)\/provisional\/commerce\/(shipping\/quote|cart(?:\/(?:add|remove|item\/[a-f0-9-]{36}))?|addresses(?:\/(?:create|[a-f0-9-]{36}))?|profile|upload\/(?:avatar|cover)|media\/[a-f0-9-]{36})$/.exec(url.pathname);
  if(url.origin!==site||url.search||!m)return fail(404,"NOT_FOUND");
  const surface=m[1]==="auth"?"web":"mobile",path=m[2],method=request.method;
  const read=method==="GET",write=method==="POST"||method==="PUT";
  const imageRead=path.startsWith("media/"),imageWrite=path.startsWith("upload/");
- const allowed=imageRead?read:imageWrite?method==="POST":path==="profile"?read||method==="PUT":path==="cart"||path==="addresses"?read:path==="cart/add"||path==="cart/remove"||path==="addresses/create"?method==="POST":path.startsWith("cart/item/")?method==="DELETE"||method==="PUT":method==="DELETE";
+ const allowed=imageRead?read:imageWrite?method==="POST":path==="profile"?read||method==="PUT":path==="cart"||path==="addresses"?read:path==="shipping/quote"||path==="cart/add"||path==="cart/remove"||path==="addresses/create"?method==="POST":path.startsWith("cart/item/")?method==="DELETE"||method==="PUT":method==="DELETE";
  if(!allowed)return fail(405,"METHOD_NOT_ALLOWED");
  if(!env.VELNOX_API)return fail(503,"MARKETPLACE_NOT_READY");
  const h=new Headers({"X-Velnox-Primary-Buyer-Gateway":"1"});
@@ -29,7 +29,7 @@ export async function primaryBuyerGateway({request,env}){
    h.set("Content-Type",type);
  }
  try{
-  const res=await env.VELNOX_API.fetch(new Request(inside+"/api/primary-buyer/"+surface+"/"+path,{method,headers:h,body:write?request.body:undefined,duplex:"half",redirect:"manual"}));
+  const res=await env.VELNOX_API.fetch(new Request(inside+(path==="shipping/quote"?"/api/primary-delivery/":"/api/primary-buyer/")+surface+"/"+path,{method,headers:h,body:write?request.body:undefined,duplex:"half",redirect:"manual"}));
   if(imageRead&&res.ok){
     const type=res.headers.get("Content-Type"),length=res.headers.get("Content-Length");
     if(!images.has(type)||!/^[0-9]{1,7}$/.test(length??"")||Number(length)<1||Number(length)>maxImage||!res.body)return fail(503,"MARKETPLACE_UNAVAILABLE");
