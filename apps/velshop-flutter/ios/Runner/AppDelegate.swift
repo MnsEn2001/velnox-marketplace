@@ -38,7 +38,9 @@ private final class NoRedirectDelegate: NSObject, URLSessionTaskDelegate {
 private final class QAMobileAuth: NSObject {
   private struct Tokens {
     let access: String
-    let refresh: String
+    let refresh: String?
+    let provisional: Bool
+    let expiresAt: Date
   }
 
   private weak var window: UIWindow?
@@ -67,6 +69,7 @@ private final class QAMobileAuth: NSObject {
       authenticate(call.method, args: args, result: result)
     case "account":
       guard !busy, let t = tokens else { result(nil); return }
+      if t.provisional && t.expiresAt <= Date() { tokens = nil; result(nil); return }
       busy = true
       account(t, result: result, retry: true)
     case "logout":
@@ -75,7 +78,8 @@ private final class QAMobileAuth: NSObject {
       // Local signout is immediate even if the provider is unreachable.
       tokens = nil
       busy = true
-      request("logout", body: ["refreshToken": t.refresh], bearer: t.access) { [weak self] _, _ in
+      request(t.provisional ? "provisional/logout" : "logout",
+        body: t.provisional ? nil : ["refreshToken": t.refresh ?? ""], bearer: t.access) { [weak self] _, _ in
         self?.busy = false
         result(nil)
       }
@@ -94,20 +98,28 @@ private final class QAMobileAuth: NSObject {
     var top = presenter
     while let next = top.presentedViewController { top = next }
     busy = true
+    var provisional = false
     let submit: (String?) -> Void = { [weak self] token in
       guard let self = self else { result(FlutterError(code: "UNAVAILABLE", message: nil, details: nil)); return }
       self.challenge = nil
       guard let token = token else { self.busy = false; result(nil); return }
+      if provisional && token.isEmpty { self.busy = false; self.unavailable(result); return }
       var body = ["email": email, "password": password, "turnstileToken": token]
       if route == "register" { body["name"] = args["name"]! }
-      self.request(route, body: body, bearer: nil) { status, data in
+      self.request(provisional ? "provisional/" + route : route, body: body, bearer: nil) { status, data in
         self.busy = false
         if route == "register" {
-          guard status == 201, data != nil else { self.unavailable(result); return }
+          if provisional {
+            guard status == 202, self.exactBool(data?["accepted"], true),
+              self.exactBool(data?["emailVerified"], false) else { self.unavailable(result); return }
+          } else {
+            guard status == 201, data != nil else { self.unavailable(result); return }
+          }
           result(true); return
         }
-        guard status == 200, let data = data, let t = self.parseTokens(data["tokens"] as? [String: Any]),
-          let user = self.parseUser(data["user"] as? [String: Any]) else { self.unavailable(result); return }
+        guard status == 200, let data = data,
+          let t = provisional ? self.parseProvisionalTokens(data) : self.parseTokens(data["tokens"] as? [String: Any]),
+          let user = provisional ? self.parseProvisionalUser(data["user"] as? [String: Any]) : self.parseUser(data["user"] as? [String: Any]) else { self.unavailable(result); return }
         self.tokens = t
         result(user)
       }
@@ -121,23 +133,49 @@ private final class QAMobileAuth: NSObject {
     }
     // Each native auth attempt reads current canonical server policy. Missing or
     // malformed status always falls back to the genuine challenge.
-    request("status", body: nil, bearer: nil) { status, data in
-      let exactBool: (Any?, Bool) -> Bool = { value, expected in
-        guard let n = value as? NSNumber, CFGetTypeID(n) == CFBooleanGetTypeID() else { return false }
-        return n.boolValue == expected
-      }
-      let login = data?["loginTurnstileRequired"]
-      let register = data?["registerTurnstileRequired"]
-      let loginValid = exactBool(login, true) || exactBool(login, false)
-      let registerValid = exactBool(register, true) || exactBool(register, false)
-      let selected = route == "register" ? register : login
-      if status == 200 && exactBool(data?["passwordLogin"], true) &&
-        loginValid && registerValid && exactBool(selected, false) {
-        submit("")
-      } else {
+    request("provisional/status", body: nil, bearer: nil) { status, data in
+      if status == 200 && self.exactBool(data?["enabled"], true) &&
+         (self.exactBool(data?["turnstileRequired"], true) || self.exactBool(data?["turnstileRequired"], false)) {
+        provisional = true
         presentChallenge()
+        return
+      }
+      self.request("status", body: nil, bearer: nil) { status, data in
+        let login = data?["loginTurnstileRequired"]
+        let register = data?["registerTurnstileRequired"]
+        let loginValid = self.exactBool(login, true) || self.exactBool(login, false)
+        let registerValid = self.exactBool(register, true) || self.exactBool(register, false)
+        let selected = route == "register" ? register : login
+        if status == 200 && self.exactBool(data?["passwordLogin"], true) &&
+          loginValid && registerValid && self.exactBool(selected, false) {
+          submit("")
+        } else {
+          presentChallenge()
+        }
       }
     }
+  }
+
+  private func exactBool(_ value: Any?, _ expected: Bool) -> Bool {
+    guard let n = value as? NSNumber, CFGetTypeID(n) == CFBooleanGetTypeID() else { return false }
+    return n.boolValue == expected
+  }
+  private func parseProvisionalUser(_ data: [String: Any]?) -> [String: String]? {
+    guard let data = data, exactBool(data["emailVerified"], false),
+      data["scope"] as? String == "provisional-browse",
+      let id = data["accountId"] as? String, !id.isEmpty,
+      let email = data["email"] as? String, !email.isEmpty,
+      let name = data["name"] as? String else { return nil }
+    return ["id": id, "email": email, "name": name, "role": "customer",
+            "scope": "provisional-browse", "emailVerified": "false"]
+  }
+  private func parseProvisionalTokens(_ data: [String: Any]) -> Tokens? {
+    guard data["tokenType"] as? String == "Bearer",
+      let access = data["accessToken"] as? String,
+      access.range(of: "^[0-9a-f]{64}$", options: .regularExpression) != nil,
+      data["refreshToken"] == nil || data["refreshToken"] is NSNull,
+      let expires = data["expiresIn"] as? Int, (1...86400).contains(expires) else { return nil }
+    return Tokens(access: access, refresh: nil, provisional: true, expiresAt: Date().addingTimeInterval(Double(expires)))
   }
 
   private func parseUser(_ data: [String: Any]?) -> [String: String]? {
@@ -151,7 +189,7 @@ private final class QAMobileAuth: NSObject {
       let access = data["accessToken"] as? String, !access.isEmpty,
       let refresh = data["refreshToken"] as? String, !refresh.isEmpty,
       let expires = data["expiresIn"] as? Int, (1...900).contains(expires) else { return nil }
-    return Tokens(access: access, refresh: refresh)
+    return Tokens(access: access, refresh: refresh, provisional: false, expiresAt: Date().addingTimeInterval(Double(expires)))
   }
 
   private func request(_ route: String, body: [String: Any]?, bearer: String?, completion: @escaping (Int, [String: Any]?) -> Void) {
@@ -159,6 +197,7 @@ private final class QAMobileAuth: NSObject {
     request.setValue("application/json", forHTTPHeaderField: "Accept")
     request.setValue("no-store", forHTTPHeaderField: "Cache-Control")
     if let bearer = bearer { request.setValue("Bearer " + bearer, forHTTPHeaderField: "Authorization") }
+    if route == "provisional/logout" { request.httpMethod = "POST" }
     if let body = body {
       request.httpMethod = "POST"
       request.setValue("application/json", forHTTPHeaderField: "Content-Type")
@@ -167,7 +206,7 @@ private final class QAMobileAuth: NSObject {
     }
     http.dataTask(with: request) { bytes, response, error in
       let status = (response as? HTTPURLResponse)?.statusCode ?? 0
-      guard error == nil, (status == 200 || status == 201), let bytes = bytes, bytes.count <= 64 * 1024,
+      guard error == nil, (status == 200 || status == 201 || status == 202), let bytes = bytes, bytes.count <= 64 * 1024,
         let json = (try? JSONSerialization.jsonObject(with: bytes)) as? [String: Any],
         json["success"] as? Bool == true else { completion(status, nil); return }
       completion(status, json["data"] as? [String: Any] ?? [:])
@@ -175,13 +214,13 @@ private final class QAMobileAuth: NSObject {
   }
 
   private func account(_ t: Tokens, result: @escaping FlutterResult, retry: Bool) {
-    request("me", body: nil, bearer: t.access) { [weak self] status, data in
+    request(t.provisional ? "provisional/me" : "me", body: nil, bearer: t.access) { [weak self] status, data in
       guard let self = self else { result(nil); return }
-      if status == 200, let user = self.parseUser(data?["user"] as? [String: Any]) {
+      if status == 200, let user = t.provisional ? self.parseProvisionalUser(data?["user"] as? [String: Any]) : self.parseUser(data?["user"] as? [String: Any]) {
         self.busy = false
         result(user)
-      } else if status == 401 && retry {
-        self.request("refresh", body: ["refreshToken": t.refresh], bearer: nil) { status, data in
+      } else if status == 401 && retry && !t.provisional, let refresh = t.refresh {
+        self.request("refresh", body: ["refreshToken": refresh], bearer: nil) { status, data in
           if status == 200, let fresh = self.parseTokens(data) {
             self.tokens = fresh
             self.account(fresh, result: result, retry: false)

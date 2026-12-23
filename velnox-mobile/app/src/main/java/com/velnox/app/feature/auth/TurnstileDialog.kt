@@ -27,6 +27,7 @@ fun TurnstileDialog(action: String, onToken: (String) -> Unit, onCancel: () -> U
         onDispose { view?.let { it.stopLoading(); it.destroy() } }
     }
     LaunchedEffect(url) { delay(300_000); failed = true }
+    LaunchedEffect(url, loaded) { if (!loaded) { delay(30_000); failed = true } }
     LaunchedEffect(view, loaded, failed) {
         val web = view ?: return@LaunchedEffect
         if (!loaded || failed) return@LaunchedEffect
@@ -49,6 +50,7 @@ fun TurnstileDialog(action: String, onToken: (String) -> Unit, onCancel: () -> U
             if (failed) Text("ยืนยันไม่สำเร็จ กรุณาปิดแล้วลองใหม่")
             else AndroidView(modifier = Modifier.fillMaxWidth().height(300.dp), factory = { context ->
                 WebView(context).apply {
+                    setBackgroundColor(android.graphics.Color.WHITE)
                     settings.javaScriptEnabled = true
                     settings.domStorageEnabled = true
                     settings.allowFileAccess = false

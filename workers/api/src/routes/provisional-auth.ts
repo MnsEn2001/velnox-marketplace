@@ -1,0 +1,89 @@
+import {Hono} from "hono";
+import {bodyLimit} from "hono/body-limit";
+import {createNeonClient,type IDatabaseClient} from "../core/database/db-client.js";
+import type {PasswordHasher} from "../core/security/password-kdf.js";
+import {verifyTurnstileToken} from "../core/security/turnstile.js";
+import {SqlAuthRateLimiter} from "../modules/identity/rate-limiter.js";
+import {provisionalKdfReadiness,provisionalPasswordHasher} from "../modules/identity/provisional-password-kdf.js";
+import {ProvisionalBuyerAccounts} from "../modules/identity/provisional-buyer.js";
+import type {Bindings,Variables} from "../types.js";
+
+const canonical="https://velshop.pages.dev";
+const inside="https://velnox-identity.internal";
+const cookieName="velnox_provisional";
+const cookie=(value:string,maxAge:number)=>`${cookieName}=${value}; Path=/api/auth/provisional; HttpOnly; Secure; SameSite=Strict; Max-Age=${maxAge}`;
+const headers={"Cache-Control":"private, no-store","Referrer-Policy":"no-referrer","X-Content-Type-Options":"nosniff"};
+const reject=(status:number,code:string)=>Response.json({success:false,error:{code,message:"Provisional account request could not be completed."}},{status,headers});
+const ok=(data:unknown,status=200,extra:Record<string,string>={})=>Response.json({success:true,data},{status,headers:{...headers,...extra}});
+const opaque=/^[0-9a-f]{64}$/;
+
+export function createProvisionalAuthRoutes(deps:{
+  db?:(env:Bindings)=>IDatabaseClient;
+  passwords?:(env:Bindings)=>PasswordHasher;
+  verify?:typeof verifyTurnstileToken;
+}={}){
+  const routes=new Hono<{Bindings:Bindings;Variables:Variables}>();
+  routes.use("*",bodyLimit({maxSize:4096,onError:()=>reject(413,"VALIDATION_ERROR")}));
+  routes.all("/:surface/:operation",async c=>{
+    const {surface,operation}=c.req.param();
+    if((surface!=="web"&&surface!=="mobile")||!["status","register","login","me","logout"].includes(operation)
+      ||c.req.url.includes("?"))return reject(404,"NOT_FOUND");
+    if(c.req.method!==(["status","me"].includes(operation)?"GET":"POST"))return reject(405,"METHOD_NOT_ALLOWED");
+    if(new URL(c.req.url).origin!==inside||c.req.header("X-Velnox-Provisional-Gateway")!=="1")return reject(403,"FORBIDDEN");
+    if(surface==="web"?c.req.header("Origin")!==canonical||!!c.req.header("Authorization"):!!c.req.header("Origin")||!!c.req.header("Cookie"))return reject(403,"FORBIDDEN");
+    const env=c.env,key=env.AUTH_RATE_LIMIT_KEY;
+    if(env.AUTH_PROVISIONAL_SIGNUP_ENABLED!=="1"||!env.AUTH_PROVISIONAL_DATABASE_URL||!key||key.length<32||
+       [env.JWT_SECRET,env.AUTH_PASSWORD_KDF_SECRET,env.TURNSTILE_SECRET_KEY].includes(key)||
+       !env.TURNSTILE_SECRET_KEY||/^[123]x0000/.test(env.TURNSTILE_SECRET_KEY))return reject(503,"UNAVAILABLE");
+    try{
+      const kdf=provisionalKdfReadiness(env);
+      const db=(deps.db??(e=>createNeonClient(e.AUTH_PROVISIONAL_DATABASE_URL!,e.ENVIRONMENT)))(env);
+      if(operation==="status"){
+        const readiness=await db.query<{ready:boolean}>(`SELECT to_regclass('velnox_provisional.accounts') IS NOT NULL
+          AND to_regclass('velnox_provisional.sessions') IS NOT NULL AND to_regclass('public.auth_rate_windows') IS NOT NULL
+          AND has_table_privilege(to_regclass('velnox_provisional.accounts'),'SELECT') AND has_table_privilege(to_regclass('velnox_provisional.accounts'),'INSERT') AND has_table_privilege(to_regclass('velnox_provisional.accounts'),'UPDATE')
+          AND has_table_privilege(to_regclass('velnox_provisional.sessions'),'SELECT') AND has_table_privilege(to_regclass('velnox_provisional.sessions'),'INSERT') AND has_table_privilege(to_regclass('velnox_provisional.sessions'),'DELETE')
+          AND has_table_privilege(to_regclass('public.auth_rate_windows'),'SELECT') AND has_table_privilege(to_regclass('public.auth_rate_windows'),'INSERT') AND has_table_privilege(to_regclass('public.auth_rate_windows'),'UPDATE')
+          AND (NOT $1::boolean OR (
+            to_regprocedure('velnox_provisional_kdf.bcrypt12(text,text)') IS NOT NULL
+            AND has_function_privilege(to_regprocedure('velnox_provisional_kdf.bcrypt12(text,text)'), 'EXECUTE')
+          )) AS ready`,[kdf.mode==="pgcrypto-bcrypt12"]);
+        return readiness.rows[0]?.ready?ok({enabled:true,turnstileRequired:true}):reject(503,"UNAVAILABLE");
+      }
+      const service=new ProvisionalBuyerAccounts(db,deps.passwords?.(env)??provisionalPasswordHasher(env,db),kdf.dummy);
+      if(operation==="register"||operation==="login"){
+        if(c.req.header("Authorization")||!/^application\/json(?:;|$)/i.test(c.req.header("Content-Type")??""))return reject(400,"VALIDATION_ERROR");
+        const body=await c.req.json().catch(()=>null);
+        const fields=operation==="register"?["email","name","password","turnstileToken"]:["email","password","turnstileToken"];
+        if(!body||typeof body!=="object"||Array.isArray(body)||Object.keys(body).length!==fields.length||
+           !fields.every(field=>typeof body[field]==="string"))return reject(400,"VALIDATION_ERROR");
+        const email=body.email.trim().toLowerCase(),password=body.password;
+        if(email.length>254||!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)||!password||password.length>128||
+           (operation==="register"&&(Array.from(password).length<8||!/[A-Za-z]/.test(password)||!/[0-9]/.test(password)||!body.name.trim()||body.name.trim().length>100)))return reject(400,"VALIDATION_ERROR");
+        const ip=c.req.header("CF-Connecting-IP");
+        if(!ip||!/^[0-9a-f:.]{3,45}$/i.test(ip))return reject(503,"UNAVAILABLE");
+        if(!await new SqlAuthRateLimiter(db,key).consume(operation==="register"?"email_start":"login",ip,"provisional:"+email))
+          return reject(429,"RATE_LIMITED");
+        const action=operation==="register"?(surface==="mobile"?"mobile_password_register":"password_register"):(surface==="mobile"?"mobile_password_login":"password_login");
+        if(!await (deps.verify??verifyTurnstileToken)(body.turnstileToken,env.TURNSTILE_SECRET_KEY,ip,canonical,action))
+          return reject(400,"VALIDATION_ERROR");
+        if(operation==="register")return ok(await service.register({email,name:body.name,password}),202);
+        const token=await service.login(surface,email,password);
+        const user=token?await service.account(surface,token):null;
+        if(!token||!user)return reject(401,"UNAUTHORIZED");
+        return surface==="mobile"?ok({user,accessToken:token,tokenType:"Bearer",expiresIn:86400}):ok({user},200,{"Set-Cookie":cookie(token,86400)});
+      }
+      const submitted=surface==="mobile"?(c.req.header("Authorization")??"").match(/^Bearer ([0-9a-f]{64})$/)?.[1]??"":
+        (c.req.header("Cookie")??"").split(";").map(v=>v.trim()).find(v=>v.startsWith(cookieName+"="))?.slice(cookieName.length+1)??"";
+      const token=opaque.test(submitted)?submitted:"";
+      if(operation==="logout"){
+        await service.logout(surface,token);
+        return ok({},200,surface==="web"?{"Set-Cookie":cookie("",0)}:{});
+      }
+      const user=await service.account(surface,token);
+      return user?ok({user}):reject(401,"UNAUTHORIZED");
+    }catch{return reject(503,"UNAVAILABLE");}
+  });
+  return routes;
+}
+export const provisionalAuthRoutes=createProvisionalAuthRoutes();

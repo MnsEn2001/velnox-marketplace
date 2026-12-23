@@ -143,7 +143,8 @@ class _MobileAccountButtonState extends State<MobileAccountButton> {
               credentials['email']!, credentials['password']!);
           if (mounted && registered)
             ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
-                content: Text('สมัครสมาชิกสำเร็จ กรุณาเข้าสู่ระบบ')));
+                content:
+                    Text('ได้รับคำขอสมัครสมาชิกแล้ว กรุณาลองเข้าสู่ระบบ')));
           return;
         }
         user =
@@ -154,9 +155,11 @@ class _MobileAccountButtonState extends State<MobileAccountButton> {
       final logout = await showDialog<bool>(
         context: context,
         builder: (dialog) => AlertDialog(
-          title: const Text('บัญชี VelShop ที่ยืนยันแล้ว'),
+          title: Text(signedUser["scope"] == "provisional-browse"
+              ? "บัญชีสำหรับเรียกดูสินค้า"
+              : "บัญชี VelShop"),
           content: Text(
-              '${signedUser['name'] ?? ''}\n${signedUser['email']}\n\nรุ่นทดสอบนี้ยังไม่เปิดซื้อขาย'),
+              '${signedUser['name'] ?? ''}\n${signedUser['email']}\n${signedUser["scope"] == "provisional-browse" ? "ยังไม่ได้ยืนยันอีเมล ใช้งานได้เฉพาะเรียกดูสินค้า\n" : ""}\nรุ่นทดสอบนี้ยังไม่เปิดซื้อขาย'),
           actions: [
             TextButton(
                 onPressed: () => Navigator.pop(dialog, false),

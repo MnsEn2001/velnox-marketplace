@@ -21,7 +21,10 @@ class MobileAuth {
     if (data == null) return null;
     if (data['role'] != 'customer' ||
         data['id']?.isNotEmpty != true ||
-        data['email']?.isNotEmpty != true) {
+        data['email']?.isNotEmpty != true ||
+        (data.containsKey('scope') &&
+            (data['scope'] != 'provisional-browse' ||
+                data['emailVerified'] != 'false'))) {
       throw const FormatException('Invalid buyer response');
     }
     return {
@@ -29,6 +32,8 @@ class MobileAuth {
       "email": data["email"]!,
       "name": data["name"] ?? "",
       "role": "customer",
+      if (data["scope"] == "provisional-browse") "scope": "provisional-browse",
+      if (data["scope"] == "provisional-browse") "emailVerified": "false",
     };
   }
 }

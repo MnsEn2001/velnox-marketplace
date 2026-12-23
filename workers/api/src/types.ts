@@ -23,6 +23,10 @@ export interface Bindings {
   AUTH_EMAIL_MODE?: string;
   AUTH_QA_EMAIL?: string;
   AUTH_QA_PASSWORD_SIGNUP?: string;
+  AUTH_PROVISIONAL_SIGNUP_ENABLED?: string;
+  AUTH_PROVISIONAL_DATABASE_URL?: string;
+  AUTH_PROVISIONAL_KDF_MODE?: "pbkdf2"|"pgcrypto-bcrypt12";
+  AUTH_PROVISIONAL_PASSWORD_PEPPER?: string;
   AUTH_QA_PROFILE_ENABLED?: string;
   AUTH_QA_GOOGLE_ENABLED?: string;
   AUTH_QA_DB_MARKER?: string;

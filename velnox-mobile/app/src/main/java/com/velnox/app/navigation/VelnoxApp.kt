@@ -221,6 +221,7 @@ private fun VelnoxNavHost(
     var isSubmitting by remember { mutableStateOf(false) }
     var verification by remember { mutableStateOf<Pair<String, (String) -> Unit>?>(null) }
     var registrationComplete by remember { mutableStateOf(false) }
+    var registrationProvisional by remember { mutableStateOf(false) }
     var registrationEmail by remember { mutableStateOf("") }
     var signInErrorRes by rememberSaveable { mutableStateOf<Int?>(null) }
 
@@ -313,6 +314,7 @@ private fun VelnoxNavHost(
     fun closeAuth() {
         verification = null
         registrationComplete = false
+        registrationProvisional = false
         registrationEmail = ""
         loginReasonKey = null
         authStepKey = null
@@ -510,20 +512,19 @@ private fun VelnoxNavHost(
             if (isSubmitting) return
             isSubmitting = true
             signInErrorRes = null
-            val finish: (String) -> Unit = { token ->
-                scope.launch {
-                    val result = session.signInVerified(email, password, token)
-                    isSubmitting = false
-                    when (result) {
-                        is SignInResult.Success -> { closeAuth(); openTab(AppTab.Account) }
-                        is SignInResult.Failure -> signInErrorRes = authMessage(result.error)
+            scope.launch {
+                val plan = session.mobilePlan(register = false)
+                val finish: (String) -> Unit = { token ->
+                    scope.launch {
+                        val result = session.signInMobile(email, password, token, plan)
+                        isSubmitting = false
+                        when (result) {
+                            is SignInResult.Success -> { closeAuth(); openTab(AppTab.Account) }
+                            is SignInResult.Failure -> signInErrorRes = authMessage(result.error)
+                        }
                     }
                 }
-            }
-            scope.launch {
-                // Query the canonical service on every attempt; absent/malformed status
-                // defaults to a real challenge, never an unverified login.
-                if (session.turnstileRequired(register = false)) {
+                if (plan.turnstileRequired) {
                     verification = "mobile_password_login" to finish
                 } else {
                     finish("")
@@ -569,18 +570,19 @@ private fun VelnoxNavHost(
             if (isSubmitting) return
             isSubmitting = true
             signInErrorRes = null
-            val finish: (String) -> Unit = { token ->
-                scope.launch {
-                    val result = session.registerVerified(name, email, password, token)
-                    isSubmitting = false
-                    when (result) {
-                        is ApiResult.Ok -> { goToStep(AuthStep.Login); registrationEmail = email; registrationComplete = true }
-                        is ApiResult.Error -> signInErrorRes = authMessage(result.error)
+            scope.launch {
+                val plan = session.mobilePlan(register = true)
+                val finish: (String) -> Unit = { token ->
+                    scope.launch {
+                        val result = session.registerMobile(name, email, password, token, plan)
+                        isSubmitting = false
+                        when (result) {
+                            is ApiResult.Ok -> { goToStep(AuthStep.Login); registrationEmail = email; registrationComplete = true; registrationProvisional = plan.provisional }
+                            is ApiResult.Error -> signInErrorRes = authMessage(result.error)
+                        }
                     }
                 }
-            }
-            scope.launch {
-                if (session.turnstileRequired(register = true)) {
+                if (plan.turnstileRequired) {
                     verification = "mobile_password_register" to finish
                 } else {
                     finish("")
@@ -702,6 +704,7 @@ private fun VelnoxNavHost(
                         onDismiss = ::dismissLogin,
                         nativeQa = BuildConfig.QA_CATALOG_ONLY,
                         registrationComplete = registrationComplete,
+                        registrationProvisional = registrationProvisional,
                         emailPrefill = registrationEmail,
                     )
 
@@ -1305,9 +1308,10 @@ private fun TabContent(
             if (user != null) {
                 if (BuildConfig.QA_CATALOG_ONLY) {
                     Column(modifier = Modifier.fillMaxSize().padding(24.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                        Text(stringResource(R.string.qa_account_title), style = MaterialTheme.typography.headlineSmall)
+                        Text(stringResource(if (user.scope == "provisional-browse") R.string.qa_provisional_account_title else R.string.qa_account_title), style = MaterialTheme.typography.headlineSmall)
                         Text(user.name, style = MaterialTheme.typography.titleLarge)
                         Text(user.email, style = MaterialTheme.typography.bodyMedium)
+                        if (user.scope == "provisional-browse") Text(stringResource(R.string.qa_email_unverified), style = MaterialTheme.typography.bodyMedium)
                         Text(stringResource(R.string.qa_private_commerce_unavailable), style = MaterialTheme.typography.bodySmall)
                         Button(onClick = onSignOut) { Text(stringResource(R.string.qa_mobile_sign_out)) }
                     }

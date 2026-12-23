@@ -712,7 +712,7 @@
     <string name="login_browser_submit">Continue on VelShop website</string>
     <string name="login_browser_explanation">Sign in and approve the app in your web browser.</string>
     <string name="qa_private_commerce_unavailable">Private features and checkout are not enabled in this test app.</string>
-    <string name="qa_account_title">Verified VelShop account</string>
+    <string name="qa_account_title">VelShop account</string>
     <string name="qa_mobile_sign_out">Sign out</string>
     <string name="qa_browser_confirm_title">Check device code</string>
     <string name="qa_browser_confirm_detail">Compare this code with the website before approving. Never approve a different code.</string>
@@ -722,4 +722,7 @@
     <string name="qa_register_password_short">8 characters minimum</string>
     <string name="qa_register_password_placeholder">အနည်းဆုံး ၈ လုံး၊ အင်္ဂလိပ်အက္ခရာနှင့် ဂဏန်း ပါဝင်ရမည်</string>
     <string name="register_error_consent_required">အသုံးပြုမှု စည်းမျဉ်းနှင့် ကိုယ်ရေးအချက်အလက် မူဝါဒကို သဘောတူပေးပါ</string>
+    <string name="qa_provisional_account_title">Browsing account</string>
+    <string name="qa_email_unverified">Email unverified. Browsing only.</string>
+    <string name="qa_provisional_registration_received">Registration request received. Please try signing in.</string>
 </resources>

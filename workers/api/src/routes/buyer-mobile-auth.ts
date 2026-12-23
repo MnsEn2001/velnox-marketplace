@@ -51,6 +51,7 @@ export function createBuyerMobileAuthRoutes(deps:{db?:(env:Bindings)=>IDatabaseC
   if(browser){
    if(c.req.header("Origin")!==origin||c.req.header("Sec-Fetch-Site")==="cross-site"||c.req.header("Authorization"))return failure(403,"FORBIDDEN");
   }else if(c.req.header("Origin")||c.req.header("Cookie")||c.req.header("Sec-Fetch-Site"))return failure(403,"FORBIDDEN");
+  let stage="AUTH_DATABASE_UNAVAILABLE";
   try{
    const secret=identitySecret(env),db=dbOf(env),marker=env.AUTH_QA_DB_MARKER!;
    await requireQaDatabase(env,db);
@@ -97,6 +98,7 @@ export function createBuyerMobileAuthRoutes(deps:{db?:(env:Bindings)=>IDatabaseC
     if(!emailSchema.safeParse(address).success||address.length>254||!password||password.length>128||
        (turnstileRequired&&!human)||human.length>2048|| (register&&(!passwordSchema.min(8).max(128).safeParse(password).success||!b.name?.trim()||b.name.trim().length>100)))
        return failure(400,"VALIDATION_ERROR");
+    stage="AUTH_RATE_LIMIT_UNAVAILABLE";
     requirePasswordKdf(env);
     if(!await guard(address,register?"email_start":"login"))return failure(429,"RATE_LIMITED");
     // Fixed canonical hostname and distinct mobile action, not a caller-controlled Origin.
@@ -105,17 +107,23 @@ export function createBuyerMobileAuthRoutes(deps:{db?:(env:Bindings)=>IDatabaseC
     const action:AuthTurnstileAction=register?"mobile_password_register":"mobile_password_login";
     if(turnstileRequired&&!await (deps.turnstile??verifyTurnstileToken)(human,env.TURNSTILE_SECRET_KEY,c.req.header("CF-Connecting-IP"),origin,action))
        return failure(400,"VALIDATION_ERROR");
+    stage="KDF_UNAVAILABLE";
     const passwords=(deps.passwords??passwordHasher)(env);
     if(register){
      if(address!==email)return failure(401,"UNAUTHORIZED");
-     const created=await createQaPasswordBuyer(db,env,{email:address,name:b.name!.trim(),password},passwords);
+     const measuredPasswords:PasswordHasher={hashPassword:async p=>{stage="KDF_UNAVAILABLE";const h=await passwords.hashPassword(p);stage="AUTH_DATABASE_UNAVAILABLE";return h;},verifyPassword:passwords.verifyPassword};
+     stage="AUTH_DATABASE_UNAVAILABLE";
+     const created=await createQaPasswordBuyer(db,env,{email:address,name:b.name!.trim(),password},measuredPasswords);
      return created?Response.json({success:true,data:{message:"Test account created; sign in to continue."}},{status:201,headers}):failure(409,"CONFLICT");
     }
+    stage="AUTH_DATABASE_UNAVAILABLE";
     const user=await new SqlIdentityRepository(db,email).findUserByEmail(address);
     const dummy="$pbkdf2-sha256$i=600000$"+"00".repeat(16)+"$"+"00".repeat(32);
+    stage="KDF_UNAVAILABLE";
     const checked=await passwords.verifyPassword(password,user?.password_hash||dummy);
     if(!user||!user.password_hash||!checked||user.role!=="customer"||user.status!=="active"||user.email.toLowerCase()!==email)
       return failure(401,"UNAUTHORIZED");
+    stage="AUTH_DATABASE_UNAVAILABLE";
     const refreshToken=generateSecureToken(32),newHash=await hashToken(refreshToken);
     const grant=await dbCall<Grant>(db,"SELECT public.buyer_mobile_issue($1,$2,$3,$4,$5) AS data",[marker,user.id,email,user.password_hash,newHash]);
     if(!eligible(grant,email))return failure(401,"UNAUTHORIZED");
@@ -146,7 +154,7 @@ export function createBuyerMobileAuthRoutes(deps:{db?:(env:Bindings)=>IDatabaseC
     return ok({});
    }
    return failure(404,"NOT_FOUND");
-  }catch{return failure(503,"UNAVAILABLE");}
+  }catch(err){const kind=err&&typeof err==="object"&&"kdfFailureKind" in err?err.kdfFailureKind:null;return failure(503,stage==="KDF_UNAVAILABLE"&&typeof kind==="string"&&/^KDF_[A-Z_]+$/.test(kind)?kind:stage);}
  };
  routes.get("/status",handle);routes.post("/login",handle);routes.post("/register",handle);routes.post("/authorize",handle);routes.post("/exchange",handle);routes.get("/me",handle);routes.post("/refresh",handle);routes.post("/logout",handle);
  return routes;

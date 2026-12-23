@@ -7,6 +7,7 @@ export interface PasswordHasher {
 }
 export const nativePasswordHasher:PasswordHasher={hashPassword,verifyPassword};
 const unavailable=()=>identityUnavailable();
+const kdfFailure=(kind:string)=>Object.assign(unavailable(),{kdfFailureKind:kind});
 const KDF_HEX=/^[0-9a-f]{64}$/i;
 const PASSWORD_HASH=/^\$pbkdf2-sha256\$i=600000\$[0-9a-f]{32}\$[0-9a-f]{64}$/;
 function neonKdfConfig(env:Bindings){
@@ -36,7 +37,7 @@ export function passwordKdfReady(env?:Bindings){
 export function requirePasswordKdf(env?:Bindings){if(!passwordKdfReady(env))throw unavailable();}
 function asHex(buffer:ArrayBuffer){return Array.from(new Uint8Array(buffer),b=>b.toString(16).padStart(2,"0")).join("");}
 function secretBytes(hex:string){return Uint8Array.from(hex.match(/../g)!,s=>parseInt(s,16));}
-export function passwordHasher(env?:Bindings,transport=fetch):PasswordHasher{
+export function passwordHasher(env?:Bindings,transport:typeof fetch=globalThis.fetch.bind(globalThis)):PasswordHasher{
  const operation=async(operation:"hash"|"verify",password:string,storedHash?:string):Promise<any>=>{
    requirePasswordKdf(env);
    if(!env||isLocalIdentity(env)||env.AUTH_PASSWORD_KDF_MODE==="native"){
@@ -48,19 +49,25 @@ export function passwordHasher(env?:Bindings,transport=fetch):PasswordHasher{
    const body=JSON.stringify({operation,password,...(operation==="verify"?{storedHash}:{})});
    const stamp=String(Date.now()),nonce=generateSecureToken(16);
    const encoding=new TextEncoder();
+   let phase="KDF_CRYPTO_UNAVAILABLE";
    try{
      const key=await crypto.subtle.importKey("raw",secretBytes(cfg.secret),{name:"HMAC",hash:"SHA-256"},false,["sign"]);
      const signature=asHex(await crypto.subtle.sign("HMAC",key,encoding.encode(stamp+"\n"+nonce+"\n"+body)));
-     const response=await transport(cfg.url,{method:"POST",body,redirect:"error",signal:AbortSignal.timeout(8000),headers:{
+     phase="KDF_TRANSPORT_UNAVAILABLE";
+     const controller=new AbortController();
+     const timeout=setTimeout(()=>controller.abort(),8000);
+     let response:Response;
+     try{response=await transport(cfg.url,{method:"POST",body,redirect:"error",signal:controller.signal,headers:{
        "content-type":"application/json","x-velnox-kdf-ts":stamp,"x-velnox-kdf-nonce":nonce,"x-velnox-kdf-sig":signature
-     }});
-     if(!response.ok)throw unavailable();
+     }});}finally{clearTimeout(timeout);}
+     phase="KDF_UPSTREAM_RESPONSE";
+     if(!response.ok)throw kdfFailure(response.status===403?"KDF_UPSTREAM_AUTH":response.status===400?"KDF_UPSTREAM_VALIDATION":"KDF_UPSTREAM_HTTP");
      const value=await response.json() as any;
-     if(value?.ok!==true)throw unavailable();
+     if(value?.ok!==true)throw kdfFailure("KDF_UPSTREAM_RESPONSE");
      if(operation==="hash"&&typeof value.hash==="string"&&PASSWORD_HASH.test(value.hash))return value.hash;
      if(operation==="verify"&&typeof value.match==="boolean")return value.match;
-     throw unavailable();
-   }catch{throw unavailable();}
+     throw kdfFailure("KDF_UPSTREAM_RESPONSE");
+   }catch(err){if(err&&typeof err==="object"&&"kdfFailureKind" in err)throw err;const message=err instanceof Error?err.message:"";const safeKind=/illegal invocation/i.test(message)?"KDF_RUNTIME_INVOCATION":/dns|resolve host|no such host/i.test(message)?"KDF_DNS_UNAVAILABLE":/timeout|abort/i.test(message)?"KDF_TIMEOUT":/tls|ssl|certificate/i.test(message)?"KDF_TLS_UNAVAILABLE":/network|fetch failed|connect|socket/i.test(message)?"KDF_NETWORK_UNAVAILABLE":phase;throw kdfFailure(safeKind);}
  };
  return {hashPassword:password=>operation("hash",password),verifyPassword:(password,hash)=>operation("verify",password,hash)};
 }

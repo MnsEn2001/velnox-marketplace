@@ -9,6 +9,16 @@ interface AuthApi {
     /** Only a canonical server response explicitly permitting QA login can skip the challenge. */
     suspend fun turnstileRequired(register: Boolean): Boolean = true
 
+    suspend fun mobilePlan(register: Boolean): MobileAuthPlan =
+        MobileAuthPlan(false, turnstileRequired(register))
+
+    suspend fun provisionalLogin(email: String, password: String, turnstileToken: String): ApiResult<AuthSession> =
+        ApiResult.Error(AuthError.ProviderUnavailable)
+    suspend fun provisionalRegister(name: String, email: String, password: String, turnstileToken: String): ApiResult<Unit> =
+        ApiResult.Error(AuthError.ProviderUnavailable)
+    suspend fun sessionMe(token: String, backendFlavor: String?): ApiResult<AuthUser> = me(token)
+    suspend fun sessionLogout(token: String, refreshToken: String?, backendFlavor: String?): ApiResult<Unit> = logout(token, refreshToken)
+
     suspend fun verifiedLogin(email: String, password: String, turnstileToken: String): ApiResult<AuthSession> = ApiResult.Error(AuthError.ProviderUnavailable)
     suspend fun verifiedRegister(name: String, email: String, password: String, turnstileToken: String): ApiResult<Unit> = ApiResult.Error(AuthError.ProviderUnavailable)
 

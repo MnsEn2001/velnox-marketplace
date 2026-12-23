@@ -90,4 +90,24 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.byType(MobileCredentialsDialog), findsNothing);
   });
+
+  test('provisional bridge retains unverified browse scope but no token',
+      () async {
+    messenger.setMockMethodCallHandler(
+        MobileAuth.channel,
+        (call) async => {
+              'id': 'p',
+              'email': 'p@example.invalid',
+              'name': 'Buyer',
+              'role': 'customer',
+              'scope': 'provisional-browse',
+              'emailVerified': 'false',
+              'accessToken': 'secret'
+            });
+    final user =
+        await const MobileAuth().login('p@example.invalid', 'Test1234');
+    expect(user?['scope'], 'provisional-browse');
+    expect(user?['emailVerified'], 'false');
+    expect(user?.containsKey('accessToken'), false);
+  });
 }

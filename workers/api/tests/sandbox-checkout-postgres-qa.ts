@@ -64,11 +64,38 @@ try{
  assert.equal((await exec("SELECT count(*)::int n FROM sandbox_checkout_events")).rows[0].n,1);
  assert.equal((await exec("SELECT count(*)::int n FROM orders WHERE status='pending_payment'")).rows[0].n,2);
  await exec("UPDATE product_variants SET stock=4 WHERE id=$1",[variant]);
+ assert.equal((await exec("SELECT count(*)::int n FROM sandbox_seller_credits")).rows[0].n,0);
  const paid=await Promise.all([checkout.applyVerifiedEvent(asyncPaid),checkout.applyVerifiedEvent(asyncPaid)]);
  assert.deepEqual(paid.sort(),["duplicate","recorded"]);assert.equal((await checkout.status(buyer,batch.id))!.status,"paid");
  assert((await stocks()).rows.every((r:any)=>r.total_quantity===9&&r.reserved_quantity===0));
  assert.equal((await exec("SELECT stock FROM product_variants WHERE id=$1",[variant])).rows[0].stock,3);
  assert.equal((await exec("SELECT count(*)::int n FROM orders WHERE status='paid' AND payment_status='paid'")).rows[0].n,2);
+ const credits=await exec(`SELECT c.shop_id,c.credited_satang::text credit,
+    (o.total_amount-o.shipping_fee)::text expected
+    FROM sandbox_seller_credits c JOIN orders o ON o.id=c.order_id WHERE c.batch_id=$1`,[batch.id]);
+ const creditRows=credits.rows as {shop_id:string;credit:string;expected:string}[];
+ assert.equal(creditRows.length,2);
+ assert.deepEqual(creditRows.map(r=>r.shop_id).sort(),[a,b].sort());
+ assert(creditRows.every(r=>r.credit===r.expected));
+ assert.equal(creditRows.reduce((sum,r)=>sum+BigInt(r.credit),0n),30000n);
+ await exec("CREATE TABLE public.velnox_qa_environment(marker text PRIMARY KEY)");
+ const marker="a".repeat(64);
+ await exec("INSERT INTO public.velnox_qa_environment VALUES($1)",[marker]);
+ for(const f of ["0002_seller_portal.sql","0012_seller_sandbox_balance.sql"])await exec(readFileSync("database/qa-only/"+f,"utf8"));
+ const balances=[];
+ for (const [index,credit] of creditRows.entries()){
+  const token=String(index+1).repeat(64);
+  await exec(`INSERT INTO velnox_seller_qa.accounts(user_id,email,password_hash,enabled)
+    SELECT u.id,u.email,$2,true FROM shops sh JOIN sellers se ON se.id=sh.seller_id JOIN users u ON u.id=se.user_id WHERE sh.id=$1`,
+    [credit.shop_id,"$pbkdf2-sha256$i=600000$"+"a".repeat(32)+"$"+"b".repeat(64)]);
+  await exec(`INSERT INTO velnox_seller_qa.sessions(token_hash,user_id,credential_version,expires_at)
+    SELECT $2,se.user_id,1,now()+interval '10 minutes' FROM shops sh JOIN sellers se ON se.id=sh.seller_id WHERE sh.id=$1`,[credit.shop_id,token]);
+  const {rows} = await exec("SELECT velnox_seller_qa.sandbox_balance($1,$2) AS balance",[marker,token]);
+  assert.deepEqual(rows[0].balance,{currency:"THB",testOnly:true,totalSatang:credit.credit});
+  balances.push(rows[0].balance.totalSatang);
+ }
+ assert.notEqual(balances[0],balances[1]);
+ assert.equal((await exec("SELECT velnox_seller_qa.sandbox_balance($1,$2) AS balance",[marker,"9".repeat(64)])).rows[0].balance,null);
  assert.equal((await exec("SELECT count(*)::int n FROM payments WHERE status='succeeded' AND metadata->>'testOnly'='true'")).rows[0].n,2);
  assert.equal((await exec("SELECT count(*)::int n FROM seller_settlements")).rows[0].n,0);
  await checkout.applyVerifiedEvent({...evt,eventId:"evt_late_failure",type:"checkout.session.async_payment_failed",paymentStatus:"unpaid"});
@@ -89,5 +116,6 @@ try{
  const buySession={...session,sessionId:"cs_test_buyNow123"};await checkout.attachSession(buyer,buyBatch.id,buySession);
  await checkout.applyVerifiedEvent({...expire,eventId:"evt_buynow_expire",batchId:buyBatch.id,sessionId:buySession.sessionId,amountSatang:buyBatch.amountSatang});
  assert((await stocks()).rows.every((r:any)=>r.total_quantity===9&&r.reserved_quantity===0));
- console.log("PASS Sandbox checkout PostgreSQL: exact two-shop amounts, owner/quote scope, concurrent retry one batch, order-linked variant reservations, signed-event adapter inputs, pending async stock hold, atomic rollback on stock mismatch, successful duplicate race once, variant debit, late failure harmless, verified expiry releases, paid-after-expiry rejected, only selected cart consumed, no seller settlement.");
+ assert.equal((await exec("SELECT count(*)::int n FROM sandbox_seller_credits")).rows[0].n,2);
+ console.log("PASS Sandbox checkout PostgreSQL: exact two-shop amounts, owner/quote scope, concurrent retry one batch, order-linked variant reservations, signed-event adapter inputs, pending async stock hold, atomic rollback on stock mismatch, successful duplicate race once, variant debit, late failure harmless, verified expiry releases, paid-after-expiry rejected, only selected cart consumed, exact simulated seller credit with no real settlement.");
 }finally{await pool.end();}

@@ -21,10 +21,11 @@ class MobileBrowserAuthApi(client: OkHttpClient) : AuthApi {
                 .header("Accept", "application/json").header("Cache-Control", "no-store")
             if (access != null && access.isNotBlank()) builder.header("Authorization", "Bearer $access")
             if (body != null) builder.post(body.toString().toRequestBody("application/json".toMediaType()))
+            else if (path == "provisional/logout") builder.post(ByteArray(0).toRequestBody(null))
             client.newCall(builder.build()).execute().use { response ->
                 if (!response.isSuccessful) return@withContext ApiResult.Error(when (response.code) {
                     400 -> AuthError.Validation
-                    401 -> AuthError.Unauthorized
+                    401 -> if (path.endsWith("login")) AuthError.InvalidCredentials else AuthError.Unauthorized
                     403 -> AuthError.AccountDisabled
                     429 -> AuthError.RateLimited
                     else -> AuthError.Server
@@ -53,6 +54,50 @@ class MobileBrowserAuthApi(client: OkHttpClient) : AuthApi {
             is ApiResult.Error -> true
         }
     }
+
+    override suspend fun mobilePlan(register: Boolean): MobileAuthPlan {
+        val result = request("provisional/status", null) { data ->
+            data.opt("enabled") == true && data.opt("turnstileRequired") is Boolean
+        }
+        // Public flow always uses a genuine challenge. Never inherit the pilot exception.
+        if (result is ApiResult.Ok && result.value) return MobileAuthPlan(true, true)
+        return MobileAuthPlan(false, turnstileRequired(register))
+    }
+
+    private fun provisionalUser(data: JSONObject): AuthUser {
+        val id = data.getString("accountId")
+        val email = data.getString("email")
+        require(id.isNotBlank() && email.isNotBlank() && data.opt("emailVerified") == false &&
+            data.getString("scope") == "provisional-browse")
+        return AuthUser(id, email, data.getString("name"), "customer",
+            emailVerified = false, scope = "provisional-browse")
+    }
+
+    override suspend fun provisionalLogin(email: String, password: String, turnstileToken: String): ApiResult<AuthSession> {
+        if (turnstileToken.isBlank()) return ApiResult.Error(AuthError.Validation)
+        return request("provisional/login", JSONObject().put("email", email).put("password", password).put("turnstileToken", turnstileToken)) { data ->
+            val access = data.getString("accessToken")
+            val expiry = data.getLong("expiresIn")
+            require(access.matches(Regex("^[0-9a-f]{64}$")) && expiry in 1L..86400L && data.getString("tokenType") == "Bearer" &&
+                data.isNull("refreshToken"))
+            AuthSession(access, provisionalUser(data.getJSONObject("user")), null, expiry, PROVISIONAL_MOBILE_FLAVOR)
+        }
+    }
+    override suspend fun provisionalRegister(name: String, email: String, password: String, turnstileToken: String): ApiResult<Unit> {
+        if (turnstileToken.isBlank()) return ApiResult.Error(AuthError.Validation)
+        return request("provisional/register", JSONObject().put("name", name).put("email", email).put("password", password).put("turnstileToken", turnstileToken)) { data ->
+            require(data.opt("accepted") == true && data.opt("emailVerified") == false)
+        }
+    }
+
+    override suspend fun sessionMe(token: String, backendFlavor: String?): ApiResult<AuthUser> =
+        if (backendFlavor == PROVISIONAL_MOBILE_FLAVOR)
+            request("provisional/me", null, token) { provisionalUser(it.getJSONObject("user")) }
+        else me(token)
+    override suspend fun sessionLogout(token: String, refreshToken: String?, backendFlavor: String?): ApiResult<Unit> =
+        if (backendFlavor == PROVISIONAL_MOBILE_FLAVOR)
+            request("provisional/logout", null, token) { Unit }
+        else logout(token, refreshToken)
 
     private fun user(data: JSONObject): AuthUser {
         val id = data.getString("id")

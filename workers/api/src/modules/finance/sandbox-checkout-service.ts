@@ -175,6 +175,15 @@ export class SandboxCheckoutService {
    if(orders.rows.length!==orderIds.length)fail("ORDER_MISMATCH","Order state changed.");
    const pays=await tx.query("UPDATE payments SET status=$1,updated_at=NOW() WHERE id=ANY($2::uuid[]) AND status='pending' RETURNING id",[commit?"succeeded":"failed",payRows.rows.map(p=>p.id)]);
    if(pays.rows.length!==payRows.rows.length)fail("PAYMENT_MISMATCH","Payment state changed.");
+   if(commit){
+    // Credit only the verified paid sandbox merchandise after allocated rounding/discount.
+    // The buyer-selected carrier fee is excluded and no real balance is touched.
+    const credits=await tx.query(`INSERT INTO public.sandbox_seller_credits(batch_id,order_id,shop_id,credited_satang)
+      SELECT bo.batch_id,o.id,o.shop_id,GREATEST(0,o.total_amount-o.shipping_fee)
+      FROM public.sandbox_checkout_batch_orders bo JOIN public.orders o ON o.id=bo.order_id
+      WHERE bo.batch_id=$1 AND o.id=ANY($2::uuid[]) AND o.payment_status='paid' AND o.currency='THB'`,[batch.id,orderIds]);
+    if(credits.rowCount!==orderIds.length)fail("PAYMENT_MISMATCH","Sandbox seller credit reconciliation failed.");
+   }
    await tx.query("UPDATE sandbox_checkout_batches SET status=$1,stripe_payment_intent_id=$2,updated_at=NOW() WHERE id=$3",[commit?"paid":event.type==="checkout.session.expired"?"expired":"failed",commit?event.paymentIntentId:null,batch.id]);
    return "recorded";
   });

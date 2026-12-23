@@ -101,6 +101,7 @@ fun LoginScreen(
     onLineSignIn: (() -> Unit)? = null,
     nativeQa: Boolean = false,
     registrationComplete: Boolean = false,
+    registrationProvisional: Boolean = false,
 ) {
     val focusManager = LocalFocusManager.current
 
@@ -142,7 +143,7 @@ fun LoginScreen(
         )
 
         if (registrationComplete) {
-            Text(stringResource(R.string.qa_registration_complete), color = VelnoxBrand)
+            Text(stringResource(if (registrationProvisional) R.string.qa_provisional_registration_received else R.string.qa_registration_complete), color = VelnoxBrand)
         }
         if (reason != null) {
             Spacer(Modifier.height(14.dp))

@@ -99,6 +99,18 @@ class SessionController(
      */
     suspend fun turnstileRequired(register: Boolean): Boolean = repository.turnstileRequired(register)
 
+    suspend fun mobilePlan(register: Boolean) = repository.mobilePlan(register)
+    suspend fun registerMobile(name: String, email: String, password: String, token: String, plan: com.velnox.app.core.auth.MobileAuthPlan) =
+        repository.registerMobile(name, email, password, token, plan)
+    suspend fun signInMobile(email: String, password: String, token: String, plan: com.velnox.app.core.auth.MobileAuthPlan): SignInResult =
+        restoreAndLoginMutex.withLock {
+            notice = null
+            when (val result = repository.signInMobile(email, password, token, plan)) {
+                is SignInResult.Success -> { state = SessionState.Authenticated(result.user); result }
+                is SignInResult.Failure -> result
+            }
+        }
+
     suspend fun signInVerified(email: String, password: String, turnstileToken: String): SignInResult = restoreAndLoginMutex.withLock {
         notice = null
         when (val result = repository.signInVerified(email, password, turnstileToken)) {

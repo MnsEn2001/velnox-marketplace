@@ -118,4 +118,66 @@ class MobileBrowserAuthApiTest {
             assertTrue("Expected registration protection for $data", api.turnstileRequired(register = true))
         }
     }
+
+    @Test fun provisionalScopeStaysIsolatedThroughRegistrationLoginRestoreLogout() = runBlocking {
+        val seen = mutableListOf<String>()
+        val provisionalToken = "a".repeat(64)
+        val provisional = """{"accountId":"account-a","email":"buyer@example.invalid","name":"Buyer","emailVerified":false,"scope":"provisional-browse"}"""
+        val api = MobileBrowserAuthApi(OkHttpClient.Builder().addInterceptor { chain ->
+            val request = chain.request()
+            val path = request.url.encodedPath
+            seen += path
+            assertNull(request.header("Cookie"))
+            assertNull(request.header("Origin"))
+            assertEquals("velshop.pages.dev", request.url.host)
+            val data = when (path) {
+                "/api/mobile-auth/provisional/status" -> """{"enabled":true,"turnstileRequired":true}"""
+                "/api/mobile-auth/provisional/register" -> {
+                    assertEquals("genuine", JSONObject(Buffer().also { request.body!!.writeTo(it) }.readUtf8()).getString("turnstileToken"))
+                    """{"accepted":true,"emailVerified":false}"""
+                }
+                "/api/mobile-auth/provisional/login" -> """{"user":$provisional,"accessToken":"$provisionalToken","tokenType":"Bearer","expiresIn":86400}"""
+                "/api/mobile-auth/provisional/me" -> {
+                    assertEquals("Bearer $provisionalToken", request.header("Authorization"))
+                    """{"user":$provisional}"""
+                }
+                "/api/mobile-auth/provisional/logout" -> {
+                    assertEquals("POST", request.method)
+                    assertEquals("Bearer $provisionalToken", request.header("Authorization"))
+                    assertEquals(0L, request.body!!.contentLength())
+                    "{}"
+                }
+                else -> error("A provisional credential reached another scope: $path")
+            }
+            Response.Builder().request(request).protocol(Protocol.HTTP_1_1).code(if (path.endsWith("register")) 202 else 200).message("OK")
+                .body("""{"success":true,"data":$data}""".toResponseBody("application/json".toMediaType())).build()
+        }.build())
+        val store = object : com.velnox.app.core.session.SessionStore {
+            var state: com.velnox.app.core.session.StoredSession? = null
+            override suspend fun read() = state
+            override suspend fun write(session: com.velnox.app.core.session.StoredSession) { state = session }
+            override suspend fun clear() { state = null }
+        }
+        var now = 10000L
+        val sessions = com.velnox.app.core.session.SessionManager(store) { now }
+        val repo = AuthRepository(api, sessions)
+        val plan = repo.mobilePlan(register = true)
+        assertTrue(plan.provisional && plan.turnstileRequired)
+        assertTrue(repo.registerMobile("Buyer","buyer@example.invalid","Test1234","",plan) is ApiResult.Error)
+        assertTrue(repo.registerMobile("Buyer","buyer@example.invalid","Test1234","genuine",plan) is ApiResult.Ok)
+        assertNull(store.state)
+        val user = (repo.signInMobile("buyer@example.invalid","Test1234","genuine",plan) as SignInResult.Success).user
+        assertEquals(false, user.emailVerified)
+        assertEquals("provisional-browse", user.scope)
+        assertEquals(PROVISIONAL_MOBILE_FLAVOR, store.state?.backendFlavor)
+        assertNull(store.state?.refreshToken)
+        assertEquals(user, (repo.restore() as RestoreOutcome.Active).user)
+        repo.signOut()
+        assertNull(store.state)
+        assertTrue(repo.signInMobile("buyer@example.invalid","Test1234","genuine",plan) is SignInResult.Success)
+        now += 86400001
+        assertEquals(RestoreOutcome.Expired, repo.restore())
+        assertNull(store.state)
+        assertEquals(6, seen.size)
+    }
 }

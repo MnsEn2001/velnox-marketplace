@@ -1,0 +1,51 @@
+const origin="https://velshop.pages.dev",upstream="https://velnox-identity.internal";
+const safe={"Cache-Control":"private, no-store","Referrer-Policy":"no-referrer","X-Content-Type-Options":"nosniff"};
+const fail=(status,code)=>Response.json({success:false,error:{code,message:"Provisional account unavailable."}},{status,headers:safe});
+const bearer=/^Bearer [0-9a-f]{64}$/;
+const session=/^velnox_provisional=(?:[0-9a-f]{64})?; Path=\/api\/auth\/provisional; HttpOnly; Secure; SameSite=Strict; Max-Age=(?:0|86400)$/;
+
+export async function provisionalAuthGateway({request,env}){
+  const url=new URL(request.url),match=/^\/api\/(auth|mobile-auth)\/provisional\/(status|register|login|me|logout)$/.exec(url.pathname);
+  if(url.origin!==origin||url.search||!match)return fail(404,"NOT_FOUND");
+  const [,namespace,operation]=match,surface=namespace==="auth"?"web":"mobile",read=["status","me"].includes(operation);
+  if(request.method!==(read?"GET":"POST"))return fail(405,"METHOD_NOT_ALLOWED");
+  if(!env.VELNOX_API)return fail(503,"UNAVAILABLE");
+  const send=new Headers({"X-Velnox-Provisional-Gateway":"1"});
+  const auth=request.headers.get("Authorization"),rawCookie=request.headers.get("Cookie");
+  if(surface==="web"){
+    const source=request.headers.get("Origin");
+    if(auth||(source&&source!==origin)||(!read&&source!==origin)||request.headers.get("Sec-Fetch-Site")==="cross-site")return fail(403,"FORBIDDEN");
+    send.set("Origin",origin);
+    if(["me","logout"].includes(operation)){
+      const values=(rawCookie??"").split(";").map(v=>v.trim()).filter(v=>/^velnox_provisional=[a-f0-9]{64}$/.test(v));
+      if(values.length>1)return fail(403,"FORBIDDEN");
+      if(values[0])send.set("Cookie",values[0]);
+    }
+  }else{
+    if(request.headers.has("Origin")||request.headers.has("Cookie")||request.headers.has("Sec-Fetch-Site")||
+       (auth&&(!["me","logout"].includes(operation)||!bearer.test(auth))))return fail(403,"FORBIDDEN");
+    if(auth)send.set("Authorization",auth);
+  }
+  const ip=request.headers.get("CF-Connecting-IP");
+  if(ip&&/^[0-9a-f:.]{3,45}$/i.test(ip))send.set("CF-Connecting-IP",ip);
+  let body;
+  if(["register","login"].includes(operation)){
+    const content=request.headers.get("Content-Type")??"";
+    if(!/^application\/json(?:;|$)/i.test(content)||!request.body||Number(request.headers.get("Content-Length"))>4096)return fail(400,"VALIDATION_ERROR");
+    send.set("Content-Type",content);body=request.body;
+  }
+  try{
+    const response=await env.VELNOX_API.fetch(new Request(upstream+"/api/provisional-auth/"+surface+"/"+operation,{method:request.method,headers:send,body,duplex:"half",redirect:"manual"}));
+    if(response.status>=300&&response.status<400)return fail(503,"UNAVAILABLE");
+    const result=await response.json().catch(()=>null);
+    if(!result||(!response.ok&&typeof result.error?.code!=="string")||(response.ok&&result.success!==true))
+      return fail(503,"UNAVAILABLE");
+    const headers={...safe};
+    const set=response.headers.get("Set-Cookie");
+    if(surface==="web"&&response.ok&&["login","logout"].includes(operation)){
+      if(!set||!session.test(set))return fail(503,"UNAVAILABLE");
+      headers["Set-Cookie"]=set;
+    }
+    return Response.json(result,{status:response.status,headers});
+  }catch{return fail(503,"UNAVAILABLE");}
+}

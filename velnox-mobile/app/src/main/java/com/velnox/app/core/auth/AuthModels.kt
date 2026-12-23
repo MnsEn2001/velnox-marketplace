@@ -13,6 +13,8 @@ data class AuthUser(
     val role: String,
     val avatar: String? = null,
     val coverUrl: String? = null,
+    val emailVerified: Boolean? = null,
+    val scope: String? = null,
 )
 
 /** A session issued by the API: the access token plus the account it belongs to and optional refresh token. */
@@ -141,3 +143,8 @@ sealed interface RestoreOutcome {
      */
     data object Unverified : RestoreOutcome
 }
+
+
+/** The selected attempt never falls back to another scope after sending credentials. */
+data class MobileAuthPlan(val provisional: Boolean, val turnstileRequired: Boolean)
+const val PROVISIONAL_MOBILE_FLAVOR = "mobile-provisional"

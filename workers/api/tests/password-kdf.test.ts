@@ -28,3 +28,15 @@ test("KDF configuration fails closed for other host, branch, secret, and malform
  const bad=(async()=>Response.json({ok:true,hash:"weak"})) as unknown as typeof fetch;
  await expect(passwordHasher(env,bad).hashPassword("fixture password for QA")).rejects.toMatchObject({status:503});
 });
+test("runtime fetch is called with global receiver, deadline signal, and real signed body",async()=>{
+ const previous=globalThis.fetch, handler=createKdfHandler(secret);
+ try {
+  globalThis.fetch=(async function(this:unknown,input:RequestInfo|URL,init?:RequestInit){
+   expect(this).toBe(globalThis);expect(init?.signal).toBeInstanceOf(AbortSignal);
+   return handler.fetch(new Request(input,init));
+  }) as typeof fetch;
+  const p=passwordHasher(env);
+  const h=await p.hashPassword("Test1234");
+  expect(await p.verifyPassword("Test1234",h)).toBe(true);
+ }finally{globalThis.fetch=previous;}
+});

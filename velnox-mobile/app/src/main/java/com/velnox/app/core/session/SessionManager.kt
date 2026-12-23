@@ -108,5 +108,7 @@ class SessionManager(
     /**
      * `true` when the token's own `exp` says it is past.
      */
+    fun hasExpiredDeadline(session: StoredSession): Boolean = session.expiresAtMillis?.let { now() >= it } ?: true
+
     fun isExpired(token: String): Boolean = Jwt.isExpired(token, now())
 }
