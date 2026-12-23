@@ -7,6 +7,8 @@ import {createNeonClient} from "./core/database/db-client.js";
 import { isLocalIdentity, isTrustedAuthOrigin } from "./core/security/identity-policy.js";
 import { errorHandler, notFoundHandler } from "./middleware/error.js";
 import { healthRoutes } from "./routes/health.js";
+import {buyerQaCheckoutRoutes} from "./routes/buyer-qa-checkout.js";
+import { buyerQaProfileRoutes } from "./routes/buyer-qa-profile.js";
 import { authRoutes } from "./routes/auth.js";
 import { catalogRoutes } from "./routes/catalog.js";
 import { sellerRoutes } from "./routes/seller.js";
@@ -43,7 +45,9 @@ export function createApplication() {
       const health=/^\/(?:api\/(?:v1\/)?)?health(?:\/(?:live|ready))?$/.test(path);
       const google=!!qaGoogleConfig(c.env)&&/^\/api\/auth\/google\/(?:start|callback)$/.test(path);
       const auth=google||/^\/(?:api\/(?:v1\/)?)?auth\/(?:register|password-register|login|password-login|email\/start|email\/complete|refresh|logout|me|status)$/.test(path);
-      if(!health&&!auth)return c.json({success:false,error:{code:"UNAVAILABLE",message:"This route is not enabled."}},503);
+      const buyerProfile=c.env?.AUTH_QA_PROFILE_ENABLED==="1"&&/^\/api\/buyer-qa\/(?:profile|upload\/(?:avatar|cover)|media\/[a-f0-9-]{36})$/.test(path);
+      const buyerCheckout=c.env?.BUYER_QA_CHECKOUT_ENABLED==="1"&&/^\/api\/buyer-qa\/(?:status|cart|cart\/(?:add|remove)|addresses|addresses\/create|shipping\/quote|checkout(?:\/[a-f0-9-]{36})?|stripe\/webhook)$/.test(path);
+      if(!health&&!auth&&!buyerProfile&&!buyerCheckout)return c.json({success:false,error:{code:"UNAVAILABLE",message:"This route is not enabled."}},503);
       if(auth&&!["GET","OPTIONS"].includes(c.req.method)&&!origin)
         return c.json({success:false,error:{code:"FORBIDDEN",message:"Trusted origin is required."}},403);
       if(auth&&c.req.method!=="OPTIONS")c.header("Cache-Control","no-store");
@@ -110,6 +114,8 @@ export function createApplication() {
   // Mount Unversioned /api Aliases for Full Frontend & Legacy Client Compatibility
   app.route("/api/health", healthRoutes);
   app.route("/api/auth", authRoutes);
+  app.route("/api/buyer-qa",buyerQaProfileRoutes);
+  app.route("/api/buyer-qa",buyerQaCheckoutRoutes);
   app.route("/auth", authRoutes);
   app.route("/api/catalog", catalogRoutes);
   app.route("/api/seller", sellerRoutes);

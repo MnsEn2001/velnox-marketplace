@@ -23,6 +23,7 @@ export interface Bindings {
   AUTH_EMAIL_MODE?: string;
   AUTH_QA_EMAIL?: string;
   AUTH_QA_PASSWORD_SIGNUP?: string;
+  AUTH_QA_PROFILE_ENABLED?: string;
   AUTH_QA_GOOGLE_ENABLED?: string;
   AUTH_QA_DB_MARKER?: string;
   RESEND_TEST_API_KEY?: string;
@@ -38,6 +39,9 @@ export interface Bindings {
   STRIPE_WEBHOOK_SECRET?: string;
   STRIPE_PUBLISHABLE_KEY?: string;
   STRIPE_MODE?: string;
+  BUYER_QA_CHECKOUT_ENABLED?: string;
+  BUYER_QA_STRIPE_READY?: string;
+  STRIPE_QA_PAYMENT_METHOD_CONFIG?: string;
   R2_BUCKET?: R2Bucket;
   R2_PUBLIC_URL_PREFIX?: string;
   REALTIME_HUB?: DurableObjectNamespace;

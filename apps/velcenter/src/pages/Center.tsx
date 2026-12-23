@@ -1250,40 +1250,48 @@ export default function Center() {
             <TabsTrigger value="overview" onClick={() => selectTab("overview")} className="gap-1.5 rounded-md">
               <TrendingUp className="size-4" /> <span className="nav-label">{t("velcenter.nav.overview")}</span>
             </TabsTrigger>
-            <TabsTrigger value="chat" onClick={() => selectTab("chat")} className="gap-1.5 rounded-md">
-              <MessageCircle className="size-4" /> <span className="nav-label">{t("velcenter.nav.chat")}</span>
-            </TabsTrigger>
-            <TabsTrigger value="orders" onClick={() => selectTab("orders")} className="gap-1.5 rounded-md">
-              <ShoppingBag className="size-4" /> <span className="nav-label">{t("velcenter.nav.orders")}</span>
-              {/*
-                The badge must not depend on how many rows happen to be loaded:
-                with pagination the first page can hold zero pending orders while
-                the real count sits further down. `marketKpi` is the exact
-                platform figure; the page-derived count is only the fallback.
-              */}
-              {(marketKpi?.pendingOrders ?? pendingOrders) > 0 && (
-                <span className="rounded-full bg-rose-500 px-1.5 text-2xs font-bold text-white">
-                  {marketKpi?.pendingOrders ?? pendingOrders}
-                </span>
-              )}
-            </TabsTrigger>
+            {canSee("chat") && (
+              <TabsTrigger value="chat" onClick={() => selectTab("chat")} className="gap-1.5 rounded-md">
+                <MessageCircle className="size-4" /> <span className="nav-label">{t("velcenter.nav.chat")}</span>
+              </TabsTrigger>
+            )}
+            {canSee("orders") && (
+              <TabsTrigger value="orders" onClick={() => selectTab("orders")} className="gap-1.5 rounded-md">
+                <ShoppingBag className="size-4" /> <span className="nav-label">{t("velcenter.nav.orders")}</span>
+                {/*
+                  The badge must not depend on how many rows happen to be loaded:
+                  with pagination the first page can hold zero pending orders while
+                  the real count sits further down. `marketKpi` is the exact
+                  platform figure; the page-derived count is only the fallback.
+                */}
+                {(marketKpi?.pendingOrders ?? pendingOrders) > 0 && (
+                  <span className="rounded-full bg-rose-500 px-1.5 text-2xs font-bold text-white">
+                    {marketKpi?.pendingOrders ?? pendingOrders}
+                  </span>
+                )}
+              </TabsTrigger>
+            )}
 
-            <TabsTrigger value="products" onClick={() => selectTab("products")} className="gap-1.5 rounded-md">
-              <Package className="size-4" /> <span className="nav-label">{t("velcenter.nav.products")}</span>
-              {pendingProducts > 0 && (
-                <span className="rounded-full bg-amber-500 px-1.5 text-2xs font-bold text-white">
-                  {pendingProducts}
-                </span>
-              )}
-            </TabsTrigger>
-            <TabsTrigger value="sellers" onClick={() => selectTab("sellers")} className="gap-1.5 rounded-md">
-              <Store className="size-4" /> <span className="nav-label">{t("velcenter.nav.sellers")}</span>
-              {pendingSellers > 0 && (
-                <span className="rounded-full bg-amber-500 px-1.5 text-2xs font-bold text-white">
-                  {pendingSellers}
-                </span>
-              )}
-            </TabsTrigger>
+            {canSee("products") && (
+              <TabsTrigger value="products" onClick={() => selectTab("products")} className="gap-1.5 rounded-md">
+                <Package className="size-4" /> <span className="nav-label">{t("velcenter.nav.products")}</span>
+                {pendingProducts > 0 && (
+                  <span className="rounded-full bg-amber-500 px-1.5 text-2xs font-bold text-white">
+                    {pendingProducts}
+                  </span>
+                )}
+              </TabsTrigger>
+            )}
+            {canSee("sellers") && (
+              <TabsTrigger value="sellers" onClick={() => selectTab("sellers")} className="gap-1.5 rounded-md">
+                <Store className="size-4" /> <span className="nav-label">{t("velcenter.nav.sellers")}</span>
+                {pendingSellers > 0 && (
+                  <span className="rounded-full bg-amber-500 px-1.5 text-2xs font-bold text-white">
+                    {pendingSellers}
+                  </span>
+                )}
+              </TabsTrigger>
+            )}
             {canSee("categories") && (
               <TabsTrigger value="categories" onClick={() => selectTab("categories")} className="gap-1.5 rounded-md">
                 <Tag className="size-4" /> <span className="nav-label">{t("velcenter.nav.categories")}</span>
@@ -1324,9 +1332,11 @@ export default function Center() {
           </div>
 
           {/* ============ Chat (customers / sellers / internal) ============ */}
-          <TabsContent value="chat" className="mt-6">
-            <ChatManagement />
-          </TabsContent>
+          {canSee("chat") && (
+            <TabsContent value="chat" className="mt-6">
+              <ChatManagement />
+            </TabsContent>
+          )}
 
           {/* ============ Overview ============ */}
           <TabsContent value="overview" className="mt-6">
@@ -1341,43 +1351,49 @@ export default function Center() {
           </TabsContent>
 
           {/* ============ Orders ============ */}
-          <TabsContent value="orders" className="mt-6">
-            <OrdersTab
-              ordersData={ordersData}
-              ordersLoading={ordersLoading}
-              ordersLoadingMore={ordersLoadingMore}
-              ordersError={ordersError}
-              ordersHasMore={ordersHasMore}
-              canManageOrders={canManageOrders}
-              busyOrderId={busyOrderId}
-              onLoadOrders={loadOrders}
-              onLoadMoreOrders={loadMoreOrders}
-              onOrderStatusChange={handleOrderStatus}
-              getStatusOptions={statusOptions}
-            />
-          </TabsContent>
+          {canSee("orders") && (
+            <TabsContent value="orders" className="mt-6">
+              <OrdersTab
+                ordersData={ordersData}
+                ordersLoading={ordersLoading}
+                ordersLoadingMore={ordersLoadingMore}
+                ordersError={ordersError}
+                ordersHasMore={ordersHasMore}
+                canManageOrders={canManageOrders}
+                busyOrderId={busyOrderId}
+                onLoadOrders={loadOrders}
+                onLoadMoreOrders={loadMoreOrders}
+                onOrderStatusChange={handleOrderStatus}
+                getStatusOptions={statusOptions}
+              />
+            </TabsContent>
+          )}
 
           {/* Intelligence (restock prediction) was removed 2026-11-09 — the
               company does not use it, and a tab nobody opens is a maintenance
               surface with no user. The learned-cycle data it read is still on the
               seller side (reorder), which is where restocking actually happens. */}
 
-          <TabsContent value="products" className="mt-6">
-            <div className="mb-4 flex items-center gap-2 text-sm text-slate-500">
-              <Package className="size-4 text-brand" />
-              ตรวจสอบสินค้าที่พ่อค้าส่งมา — อนุมัติแล้วจะแสดงที่หน้าร้าน velshop
-            </div>
-            <ProductModerationQueue />
-          </TabsContent>
+          {canSee("products") && (
+            <TabsContent value="products" className="mt-6">
+              <div className="mb-4 flex items-center gap-2 text-sm text-slate-500">
+                <Package className="size-4 text-brand" />
+                ตรวจสอบสินค้าที่พ่อค้าส่งมา — อนุมัติแล้วจะแสดงที่หน้าร้าน velshop
+              </div>
+              <ProductModerationQueue />
+            </TabsContent>
+          )}
 
           {/* ============ Sellers — application review (Neon, spec §36) ============ */}
-          <TabsContent value="sellers" className="mt-6">
-            <div className="mb-4 flex items-center gap-2 text-sm text-slate-500">
-              <Store className="size-4 text-brand" />
-              ตรวจสอบใบสมัครและการยืนยันร้านค้า
-            </div>
-            <SellerVerificationQueue />
-          </TabsContent>
+          {canSee("sellers") && (
+            <TabsContent value="sellers" className="mt-6">
+              <div className="mb-4 flex items-center gap-2 text-sm text-slate-500">
+                <Store className="size-4 text-brand" />
+                ตรวจสอบใบสมัครและการยืนยันร้านค้า
+              </div>
+              <SellerVerificationQueue />
+            </TabsContent>
+          )}
 
           {/* ============ Categories (admin/owner) ============ */}
           {canSee("categories") && (
@@ -1653,14 +1669,14 @@ export default function Center() {
           )}
 
           {/* ============ Audit Logs (spec §44) ============ */}
-          <AuditLogTab />
+          {canSee("audit") && <AuditLogTab />}
 
           {/* ============ Late / unrecordable payments (audit HIGH #5) ====
               Money Stripe captured that the order lifecycle could not settle.
               Deliberately offers NO refund and NO reopen control: those are
               business decisions this platform has not documented, and money
               still moves only through the existing operator refund route. */}
-          <PaymentIncidentTab />
+          {canSee("incidents") && <PaymentIncidentTab />}
 
           {/* ============ Multi-carrier tracking management ============ */}
           {canSee("tracking") && (

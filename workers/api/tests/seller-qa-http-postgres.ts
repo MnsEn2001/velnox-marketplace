@@ -27,9 +27,11 @@ try{
     await owner.query("INSERT INTO public.velnox_qa_environment VALUES($1)",[marker]);
     await owner.query(readFileSync("database/qa-only/0002_seller_portal.sql","utf8"));
     await owner.query(readFileSync("database/qa-only/0004_seller_categories.sql","utf8"));
+    await owner.query(readFileSync("database/qa-only/0005_seller_sandbox_orders.sql","utf8"));
+    await owner.query(readFileSync("database/qa-only/0007_seller_submit_review.sql","utf8"));
     // Dedicated role receives executable functions only; no public table rights.
     await owner.query(`GRANT USAGE ON SCHEMA velnox_seller_qa TO ${role};
-    GRANT EXECUTE ON FUNCTION velnox_seller_qa.ready(text),velnox_seller_qa.rate(text,text,text),velnox_seller_qa.login_candidate(text,text),velnox_seller_qa.issue(text,uuid,integer,text),velnox_seller_qa.me(text,text),velnox_seller_qa.logout(text,text),velnox_seller_qa.shop(text,text),velnox_seller_qa.products(text,text),velnox_seller_qa.categories(text,text),velnox_seller_qa.draft(text,text,uuid,uuid,text,text,bigint,bigint,integer) TO ${role}`);
+    GRANT EXECUTE ON FUNCTION velnox_seller_qa.ready(text),velnox_seller_qa.rate(text,text,text),velnox_seller_qa.login_candidate(text,text),velnox_seller_qa.issue(text,uuid,integer,text),velnox_seller_qa.me(text,text),velnox_seller_qa.logout(text,text),velnox_seller_qa.shop(text,text),velnox_seller_qa.products(text,text),velnox_seller_qa.categories(text,text),velnox_seller_qa.orders(text,text),velnox_seller_qa.submit_review(text,text,uuid),velnox_seller_qa.draft(text,text,uuid,uuid,text,text,bigint,bigint,integer) TO ${role}`);
     await owner.query("INSERT INTO public.categories(id,name,slug) VALUES($1,'QA Category',$2)",["00000000-0000-4000-8000-00000000abcd","qa-category"]);
     await owner.query("INSERT INTO public.categories(name,slug,is_active) VALUES('Inactive Fixture','inactive-fixture',false)");
     const fixtures=[];
@@ -58,7 +60,9 @@ try{
     assert.equal((await request("categories")).status,401);
     assert.equal((await request("products","GET",undefined,undefined,origin,"https://velshop.pages.dev")).status,403);
     assert.equal((await request("products","GET",undefined,undefined,"https://velshop.pages.dev")).status,404);
-    assert.equal((await request("orders")).status,404);
+    assert.equal((await request("orders")).status,401);
+    assert.equal((await request("orders","POST",{})).status,405);
+    assert.equal((await request("orders/anything")).status,404);
     assert.equal((await request("login","POST",{email:emailA,password:passA,turnstileToken:"bad"})).status,403);
     assert.equal((await request("login","POST",{email:emailA,password:"incorrect-password",turnstileToken:"approved-fixture-only"})).status,401);
     const login=async(email:string,password:string)=>{
@@ -84,21 +88,94 @@ try{
     assert.equal((await request("shops/"+fA.shop+"/drafts","POST",{...draft,priceBaht:129.5},cookieA)).status,400);
     assert.equal((await request("shops/"+fA.shop+"/drafts","POST",{...draft,status:"published"},cookieA)).status,400);
     const create=await request("shops/"+fA.shop+"/drafts","POST",draft,cookieA);assert.equal(create.status,201,await create.clone().text());
-    const product=(await create.json() as any).data;assert.equal(product.price,129);assert.equal(product.status,"draft");
+    const product=(await create.json() as any).data;assert.equal(product.price,129);assert.equal(product.status,"draft");assert.deepEqual(product.inventory,{quantity:5,reservedQuantity:0,available:5});
     assert.equal((await (await request("products","GET",undefined,cookieA)).json() as any).data[0].id,product.id);
     assert.equal((await (await request("products","GET",undefined,cookieB)).json() as any).data.length,0);
     assert.equal((await owner.query("SELECT price,status FROM public.products WHERE id=$1",[product.id])).rows[0].price,"12900");
+    // Synthetic test-only orders, not provider events or real delivery. The
+    // read path requires sandbox batch identity and immutable buyer selection.
+    const buyer=crypto.randomUUID();
+    await owner.query("INSERT INTO public.users(id,email,name,role,status) VALUES($1,'buyer@example.invalid','PRIVATE Buyer','customer','active')",[buyer]);
+    const fixtureOrders:string[]=[];
+    for(const [f,carrier,paid] of [[fA,"Buyer chose A",true],[fB,"Buyer chose B",false]] as const){
+      const order=crypto.randomUUID(),offer=crypto.randomUUID(),quote=crypto.randomUUID(),batch=crypto.randomUUID();
+      const ordNum=paid?"QA-A":"QA-B";
+      await owner.query("INSERT INTO public.orders(id,order_number,user_id,shop_id,status,total_amount,shipping_fee,shipping_address,payment_method,payment_status,notes) VALUES($1,$2,$3,$4,$5,17900,5000,$6,'sandbox',$7,'PRIVATE Notes')",[order,ordNum,buyer,f.shop,paid?"paid":"pending_payment",JSON.stringify({phone:"PRIVATE Phone",address:"PRIVATE Address"}),paid?"paid":"unpaid"]);
+      const itemProduct=f===fA?product.id:crypto.randomUUID();
+      if(f!==fA)await owner.query("INSERT INTO public.products(id,shop_id,category_id,name,slug,price,total_quantity,status) VALUES($1,$2,$3,'QA Stock',$1::uuid::text,12900,8,'draft')",[itemProduct,f.shop,draft.categoryId]);
+      await owner.query("INSERT INTO public.order_items(order_id,product_id,product_name,unit_price,quantity,subtotal) VALUES($1,$2,'QA Product',12900,1,12900)",[order,itemProduct]);
+      await owner.query("INSERT INTO public.platform_delivery_offers(id,shop_id,carrier_code,service_code,carrier_name,service_name,postal_prefix,fee_satang,min_days,max_days,valid_until,active,is_test) VALUES($1,$2,'test','standard',$3,'Test only','10',5000,2,4,now()+interval '1 hour',true,true)",[offer,f.shop,carrier]);
+      await owner.query("INSERT INTO public.buyer_shipping_quotes(id,user_id,fingerprint,breakdown,expires_at,is_test) VALUES($1,$2,$3,'{}',now()+interval '1 hour',true)",[quote,buyer,"d".repeat(64)]);
+      await owner.query("INSERT INTO public.order_buyer_delivery(order_id,quote_id,shop_id,offer_id,carrier_code,service_code,carrier_name,service_name,fee_satang,min_days,max_days,selected_by_user_id) VALUES($1,$2,$3,$4,'test','standard',$5,'Test only',5000,2,4,$6)",[order,quote,f.shop,offer,carrier,buyer]);
+      await owner.query("INSERT INTO public.sandbox_checkout_batches(id,quote_id,user_id,amount_satang,status,stripe_session_id,stripe_payment_intent_id,expires_at) VALUES($1,$2,$3,17900,$4,$5,$6,now()+interval '1 hour')",[batch,quote,buyer,paid?"paid":"reserved",paid?"cs_test_local_fixture_A":null,paid?"pi_local_fixture_A":null]);
+      await owner.query("INSERT INTO public.sandbox_checkout_batch_orders(batch_id,order_id) VALUES($1,$2)",[batch,order]);
+      fixtureOrders.push(order);
+    }
+    await owner.query("INSERT INTO public.orders(order_number,user_id,shop_id,total_amount,shipping_address,payment_method) VALUES('NOT-SANDBOX',$1,$2,12900,'{}','other')",[buyer,fA.shop]);
+    for(const [c,idx] of [[cookieA,0],[cookieB,1]] as const){
+      const response=await request("orders","GET",undefined,c);assert.equal(response.status,200);
+      const orders=(await response.json() as any).data;assert.equal(orders.length,1);
+      assert.equal(orders[0].id,fixtureOrders[idx]);assert.equal(orders[0].shopId,fixtures[idx]!.shop);
+      assert.equal(orders[0].totalSatang,"17900");assert.equal(orders[0].shippingSatang,"5000");
+      assert.equal(orders[0].itemCount,1);assert.equal(orders[0].testOnly,true);
+      assert.equal(orders[0].delivery.carrier,idx===0?"Buyer chose A":"Buyer chose B");
+      assert.equal(orders[0].paymentStatus,idx===0?"paid":"unpaid");
+      assert(!JSON.stringify(orders).includes("PRIVATE"));assert(!JSON.stringify(orders).includes("cs_test_"));
+      assert(!JSON.stringify(orders).includes("NOT-SANDBOX"));
+      assert.deepEqual(Object.keys(orders[0]).sort(),["createdAt","currency","delivery","id","itemCount","orderNumber","paymentStatus","shippingSatang","shopId","status","testOnly","totalSatang"]);
+    }
+    assert.equal((await request("orders","GET",undefined,cookieA,origin,"https://velshop.pages.dev")).status,403);
+    assert.equal((await request("orders","POST",{},cookieA)).status,405);
+    await assert.rejects(limited.query("SELECT shipping_address FROM public.orders"),{code:"42501"});
+    await assert.rejects(limited.query("UPDATE public.orders SET status='shipped'"),{code:"42501"});
+    await assert.rejects(limited.query("UPDATE public.order_buyer_delivery SET carrier_name='changed'"),{code:"42501"});
+    console.log("PASS "+dir+": authenticated synthetic order snapshot, two-seller scope and confidential field exclusion, immutable carrier, no fulfillment writes.");
+    // An additional eligible draft can only enter pending review once.
+    const reviewDraft=await request("shops/"+fA.shop+"/drafts","POST",{...draft,name:"Review candidate"},cookieA);
+    assert.equal(reviewDraft.status,201);
+    const reviewId=(await reviewDraft.json() as any).data.id;
+    const reviewPath="products/"+reviewId+"/submit-review";
+    assert.equal((await request(reviewPath,"POST",{})).status,401);
+    assert.equal((await request(reviewPath,"GET",undefined,cookieA)).status,405);
+    assert.equal((await request(reviewPath,"POST",{status:"published"},cookieA)).status,400);
+    assert.equal((await request(reviewPath,"POST",{},cookieB)).status,403);
+    assert.equal((await request(reviewPath,"POST",{},cookieA,origin,"https://velshop.pages.dev")).status,403);
+    const raced=await Promise.all([request(reviewPath,"POST",{},cookieA),request(reviewPath,"POST",{},cookieA)]);
+    assert.deepEqual(raced.map(r=>r.status).sort(),[200,403]);
+    const submitted=(await raced.find(r=>r.status===200)!.json() as any).data;
+    assert.deepEqual(submitted,{id:reviewId,shopId:fA.shop,status:"pending_review"});
+    assert.equal((await request(reviewPath,"POST",{},cookieA)).status,403);
+    assert.equal((await owner.query("SELECT status FROM public.products WHERE id=$1",[reviewId])).rows[0].status,"pending_review");
+    const aProducts=(await (await request("products","GET",undefined,cookieA)).json() as any).data;
+    assert.equal(aProducts.find((x:any)=>x.id===reviewId).status,"pending_review");
+    const bProducts=(await (await request("products","GET",undefined,cookieB)).json() as any).data;
+    assert(!bProducts.some((x:any)=>x.id===reviewId));
+    // Invalidated taxonomy and non-draft products must stay unchanged.
+    const invalid=await request("shops/"+fA.shop+"/drafts","POST",{...draft,name:"Inactive candidate"},cookieA);
+    assert.equal(invalid.status,201);
+    const invalidId=(await invalid.json() as any).data.id;
+    await owner.query("UPDATE public.categories SET is_active=false WHERE id=$1",[draft.categoryId]);
+    assert.equal((await request("products/"+invalidId+"/submit-review","POST",{},cookieA)).status,403);
+    await owner.query("UPDATE public.categories SET is_active=true WHERE id=$1",[draft.categoryId]);
+    await owner.query("UPDATE public.products SET status='published' WHERE id=$1",[invalidId]);
+    assert.equal((await request("products/"+invalidId+"/submit-review","POST",{},cookieA)).status,403);
+    await assert.rejects(limited.query("UPDATE public.products SET status='pending_review'"),{code:"42501"});
+    console.log("PASS "+dir+": seller draft -> pending review only, concurrent submit single success, cross-owner/invalid state denied.");
     await assert.rejects(limited.query("SELECT password_hash FROM public.users"),{code:"42501"});
     await assert.rejects(limited.query("SELECT * FROM velnox_seller_qa.accounts"),{code:"42501"});
     await assert.rejects(limited.query("UPDATE public.products SET status='published'"),{code:"42501"});
     await assert.rejects(limited.query("SELECT velnox_seller_qa.actor($1,$2)",[marker,"0".repeat(64)]),{code:"42501"});
     await owner.query("UPDATE public.shops SET status='suspended' WHERE id=$1",[fA.shop]);
     assert.equal((await request("products","GET",undefined,cookieA)).status,401);
+    assert.equal((await request("orders","GET",undefined,cookieA)).status,401);
+    assert.equal((await request(reviewPath,"POST",{},cookieA)).status,401);
     assert.equal((await request("products","GET",undefined,cookieB)).status,200);
     await owner.query("UPDATE public.shops SET status='active' WHERE id=$1",[fA.shop]);
     const out=await request("logout","POST",{},cookieA);assert.equal(out.status,200);assert(out.headers.get("Set-Cookie")?.endsWith("Max-Age=0"));
     assert.equal((await request("me","GET",undefined,cookieA)).status,401);
     assert.equal((await request("categories","GET",undefined,cookieA)).status,401);
+    assert.equal((await request(reviewPath,"POST",{},cookieA)).status,401);
+    assert.equal((await request("orders","GET",undefined,cookieA)).status,401);
     await owner.query("UPDATE velnox_seller_qa.accounts SET credential_version=credential_version+1 WHERE user_id=$1",[fB.uid]);
     assert.equal((await request("me","GET",undefined,cookieB)).status,401);
     for(let i=0;i<5;i++)assert.equal((await request("login","POST",{email:emailA,password:passA,turnstileToken:"bad"})).status,403);
@@ -134,6 +211,8 @@ try{
     assert.equal((await request("shops/"+fB.shop+"/drafts","POST",draft,mcA)).status,403);
     assert.equal((await request("products","GET",undefined,mcA)).status,200);
     assert.equal((await request("products","GET",undefined,mcB)).status,200);
+    assert.equal((await request("orders","GET",undefined,mcA)).status,200);
+    assert.equal((await request("orders","GET",undefined,mcB)).status,200);
     await owner.query("UPDATE velnox_seller_qa.accounts SET credential_version=credential_version+1 WHERE user_id=$1",[fA.uid]);
     assert.equal((await request("me","GET",undefined,mcA)).status,401);
     assert.equal((await request("logout","POST",{},mcB)).status,200);

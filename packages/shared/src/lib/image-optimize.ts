@@ -34,7 +34,7 @@ export function optimizedUrl(
   opts: { width?: number; format?: "webp" | "avif" | "auto"; quality?: number } = {},
 ): string {
   if (!originalUrl) return originalUrl;
-  if (originalUrl.startsWith("data:") || originalUrl.startsWith("blob:")) return originalUrl;
+  if (originalUrl.startsWith("data:") || originalUrl.startsWith("blob:") || originalUrl.startsWith("/api/buyer-qa/media/")) return originalUrl;
 
   // r2.dev subdomains cannot be proxied through Cloudflare Image Resizing.
   // Only append transform params when a custom domain is in use.

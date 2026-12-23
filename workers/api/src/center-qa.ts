@@ -4,6 +4,7 @@
  * service binding; workers.dev and preview URLs must remain disabled.
  */
 import { createNeonClient, type IDatabaseClient } from "./core/database/db-client.js";
+import { centerQaProductQueue, centerQaReviewDecision } from "./modules/staff-auth/product-review-qa.js";
 import { loadCenterQaOverview } from "./modules/staff-auth/overview.js";
 import { CENTER_ORIGIN, CENTER_SESSION_COOKIE, StaffAuthService, type StaffPrincipal, clearStaffCookie } from "./modules/staff-auth/service.js";
 
@@ -18,8 +19,9 @@ export interface CenterQaEnv {
   CENTER_QA_ALLOWED_EMAILS?: string;
   CENTER_QA_MACHINE_CREDENTIALS?: string;
   CENTER_QA_PASSWORD_KEY?: string;
+  CENTER_QA_MODERATION_ENABLED?: string;
 }
-const METHOD = new Map([["status","GET"],["login","POST"],["me","GET"],["overview","GET"],["logout","POST"]]);
+const METHOD = new Map([["status","GET"],["login","POST"],["me","GET"],["overview","GET"],["product-review","GET"],["product-review/decision","POST"],["logout","POST"]]);
 const COOKIE=/^[0-9a-f]{64}$/;
 const MAX=4096;
 const EMAIL=/^[a-z0-9._%+-]{1,64}@[a-z0-9.-]*example\.invalid$/;
@@ -66,6 +68,9 @@ function safeError(err:unknown){
   const status=typeof err==="object"&&err&&"status" in err?err.status:undefined;
   if(status===401)return denied();
   if(status===403)return failure(403,"FORBIDDEN","Center access is not permitted.");
+  if(status===400)return failure(400,"VALIDATION_ERROR","Invalid request.");
+  if(status===404)return failure(404,"NOT_FOUND","Product not found.");
+  if(status===409)return failure(409,"CONFLICT","Product review changed or is not eligible.");
   if(status===429)return failure(429,"RATE_LIMITED","Try again later.");
   // Distinguish service dependencies without exposing raw errors, SQL or credentials.
   if(err instanceof Error && (err.name==="NotSupportedError" || err.name==="OperationError" || /PBKDF2|iterations/i.test(err.message)))
@@ -98,7 +103,14 @@ export function createCenterQaWorker(dbFactory:(databaseUrl:string,environment:s
       });
       if(route==="status"){
         const ready=await service.ready(CENTER_ORIGIN);
-        return Response.json({success:true,data:{serviceConfigured:ready,staffLogin:ready}},{headers:HEADERS});
+        let productReview=false;
+        if(ready&&env.CENTER_QA_MODERATION_ENABLED==="1"){
+          try{productReview=(await db.query<{ok:boolean}>(`SELECT
+            has_function_privilege(current_user,'public.center_qa_product_review_queue(text,text)','EXECUTE')
+            AND has_function_privilege(current_user,'public.center_qa_product_review_decide(text,text,uuid,text,text)','EXECUTE') AS ok`)).rows[0]?.ok===true;}
+          catch{}
+        }
+        return Response.json({success:true,data:{serviceConfigured:ready,staffLogin:ready,...(env.CENTER_QA_MODERATION_ENABLED==="1"?{productReview}:{})}},{headers:HEADERS});
       }
       let body:unknown;
       if(method==="POST"){
@@ -115,6 +127,14 @@ export function createCenterQaWorker(dbFactory:(databaseUrl:string,environment:s
         return Response.json({success:true,data:{user:user(result.principal)}},{headers:{...HEADERS,"Set-Cookie":result.cookie}});
       }
       const token=sessionCookie(req.headers.get("Cookie"));
+      if(route==="product-review"||route==="product-review/decision"){
+        if(env.CENTER_QA_MODERATION_ENABLED!=="1")return unavailable();
+        if(!token)return denied();
+        const actor=await service.authenticate(token,CENTER_ORIGIN);
+        const data=route==="product-review"?await centerQaProductQueue(db,env.CENTER_QA_DATABASE_MARKER,token,actor):
+          await centerQaReviewDecision(db,env.CENTER_QA_DATABASE_MARKER,token,actor,body);
+        return Response.json({success:true,data},{headers:HEADERS});
+      }
       if(route==="overview"){
         if(!token)return denied();
         const principal=await service.authenticate(token,CENTER_ORIGIN);

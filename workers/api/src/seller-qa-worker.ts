@@ -48,7 +48,8 @@ export function makeSellerQaWorker(makeDb:(env:Bindings)=>IDatabaseClient=e=>cre
  return {async fetch(req:Request,env:Bindings):Promise<Response>{
   const url=new URL(req.url),path=url.pathname.slice(root.length);
   const draft=path.match(/^shops\/([a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12})\/drafts$/i);
-  const get=["status","me","shop","products","categories"].includes(path),post=["login","logout"].includes(path)||!!draft;
+  const submit=path.match(/^products\/([a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12})\/submit-review$/i);
+  const get=["status","me","shop","products","categories","orders"].includes(path),post=["login","logout"].includes(path)||!!draft||!!submit;
   if(url.origin!==ORIGIN||!url.pathname.startsWith(root)||url.search||(!get&&!post))return err(404,"NOT_FOUND","Not found.");
   if(req.method!==(get?"GET":"POST"))return err(405,"METHOD_NOT_ALLOWED","Method not allowed.");
   if(req.headers.get("Origin")!==ORIGIN||req.headers.get("Sec-Fetch-Site")==="cross-site")return err(403,"FORBIDDEN","Origin is not allowed.");
@@ -88,11 +89,17 @@ export function makeSellerQaWorker(makeDb:(env:Bindings)=>IDatabaseClient=e=>cre
     const data=(await db.query<{data:unknown}>("SELECT velnox_seller_qa.me($1,$2) AS data",[marker,hash])).rows[0]?.data;
     if(!data)return denied();
     if(path==="me")return ok({user:data});
-    if(path==="shop"||path==="products"||path==="categories"){
+    if(path==="shop"||path==="products"||path==="categories"||path==="orders"){
       // Route is an exact enumerated constant, not browser-controlled SQL.
-      const sql=path==="shop"?"SELECT velnox_seller_qa.shop($1,$2) AS data":path==="products"?"SELECT velnox_seller_qa.products($1,$2) AS data":"SELECT velnox_seller_qa.categories($1,$2) AS data";
+      const sql=path==="shop"?"SELECT velnox_seller_qa.shop($1,$2) AS data":path==="products"?"SELECT velnox_seller_qa.products($1,$2) AS data":path==="categories"?"SELECT velnox_seller_qa.categories($1,$2) AS data":"SELECT velnox_seller_qa.orders($1,$2) AS data";
       const result=(await db.query<{data:unknown}>(sql,[marker,hash])).rows[0]?.data;
       return result===null||result===undefined?denied():ok(result);
+    }
+    if(submit){
+      try{const raw=await body(req);if(!raw||typeof raw!=="object"||Array.isArray(raw)||Object.keys(raw).length)throw Error("body");}
+      catch{return err(400,"VALIDATION_ERROR","Expected an empty submission object.");}
+      const result=(await db.query<{data:unknown}>("SELECT velnox_seller_qa.submit_review($1,$2,$3) AS data",[marker,hash,submit[1]])).rows[0]?.data;
+      return result?ok(result):err(403,"FORBIDDEN","Product is not an eligible draft for this seller.");
     }
     if(draft){
       let input;try{input=sellerDraftSchema.safeParse(await body(req));}catch{return err(400,"VALIDATION_ERROR","Invalid draft.");}
