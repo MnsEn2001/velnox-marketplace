@@ -39,7 +39,7 @@ class SessionController(
         private set
 
     private var restoreStarted = false
-    private val restoreAndBrowserMutex = Mutex()
+    private val restoreAndLoginMutex = Mutex()
 
     /**
      * Resolve the stored session exactly once per process.
@@ -47,7 +47,7 @@ class SessionController(
      * Starts in [SessionState.Loading] and always ends in one of the other three,
      * so a screen can never be stuck waiting on storage.
      */
-    suspend fun restoreOnce() = restoreAndBrowserMutex.withLock {
+    suspend fun restoreOnce() = restoreAndLoginMutex.withLock {
         if (restoreStarted) return@withLock
         restoreStarted = true
         notice = null
@@ -70,7 +70,7 @@ class SessionController(
      * As soon as the server wakes up and answers, the session seamlessly becomes
      * [SessionState.Authenticated] in the background without user intervention.
      */
-    suspend fun retryRestore(): RestoreOutcome = restoreAndBrowserMutex.withLock {
+    suspend fun retryRestore(): RestoreOutcome = restoreAndLoginMutex.withLock {
         if (state is SessionState.Authenticated) return@withLock RestoreOutcome.NoSession
         val outcome = repository.restore()
         when (outcome) {
@@ -97,9 +97,9 @@ class SessionController(
      * Email + password sign-in. Returns the failure so the caller can show a
      * message; the state only becomes [SessionState.Authenticated] on success.
      */
-    suspend fun signInWithBrowser(code: String, verifier: String): SignInResult = restoreAndBrowserMutex.withLock {
+    suspend fun signInVerified(email: String, password: String, turnstileToken: String): SignInResult = restoreAndLoginMutex.withLock {
         notice = null
-        when (val result = repository.signInWithBrowser(code, verifier)) {
+        when (val result = repository.signInVerified(email, password, turnstileToken)) {
             is SignInResult.Success -> {
                 state = SessionState.Authenticated(result.user)
                 result
@@ -107,6 +107,8 @@ class SessionController(
             is SignInResult.Failure -> result
         }
     }
+
+    suspend fun registerVerified(name: String, email: String, password: String, turnstileToken: String): ApiResult<Unit> = repository.registerVerified(name, email, password, turnstileToken)
 
     suspend fun signIn(email: String, password: String): SignInResult {
         notice = null

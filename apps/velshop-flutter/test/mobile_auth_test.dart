@@ -12,9 +12,10 @@ void main() {
     final calls = <String>[];
     messenger.setMockMethodCallHandler(MobileAuth.channel, (call) async {
       calls.add(call.method);
-      expect(call.arguments, isNull);
-      if (call.method == 'prepare') return 'ABC123';
-      if (call.method == 'open' || call.method == 'account') {
+      if (call.method == 'login')
+        expect(call.arguments,
+            {'email': 'test@example.invalid', 'password': 'password'});
+      if (call.method == 'login' || call.method == 'account') {
         return {
           'id': 'qa-id',
           'name': 'Buyer',
@@ -25,13 +26,12 @@ void main() {
       return null;
     });
     const auth = MobileAuth();
-    expect(await auth.prepare(), 'ABC123');
-    final user = await auth.open();
+    final user = await auth.login('test@example.invalid', 'password');
     expect(user?['id'], 'qa-id');
     expect(user?.containsKey('accessToken'), false);
     expect(await auth.account(), user);
     await auth.logout();
-    expect(calls, ['prepare', 'open', 'account', 'logout']);
+    expect(calls, ['login', 'account', 'logout']);
   });
 
   test(
@@ -44,6 +44,7 @@ void main() {
     });
     const auth = MobileAuth();
     expect(await auth.account(), isNull);
-    await expectLater(auth.open(), throwsFormatException);
+    await expectLater(
+        auth.login('test@example.invalid', 'password'), throwsFormatException);
   });
 }

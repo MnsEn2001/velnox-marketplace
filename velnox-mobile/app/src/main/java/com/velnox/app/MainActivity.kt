@@ -39,7 +39,6 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
-        handleBrowserCallback(intent)
         setContent {
             VelnoxApp(
                 onPickImage = { callback ->
@@ -59,33 +58,6 @@ class MainActivity : ComponentActivity() {
                     }
                 },
             )
-        }
-    }
-
-    override fun onNewIntent(intent: Intent) {
-        super.onNewIntent(intent)
-        handleBrowserCallback(intent)
-    }
-
-    private fun handleBrowserCallback(intent: Intent?) {
-        if (!BuildConfig.QA_CATALOG_ONLY || intent?.action != Intent.ACTION_VIEW) return
-        val received = intent.dataString ?: return
-        val app = application as VelnoxApplication
-        val exchange = app.browserLogin.consume(received) ?: return
-        // Do not retain authorization codes in the Activity's launch intent.
-        intent.data = null
-        if (app.browserLoginBusy.value) return
-        app.browserLoginBusy.value = true
-        app.browserLoginError.value = null
-        app.browserScope.launch {
-            try {
-                // Initial restore must finish before accepting a new account.
-                while (app.session.state is SessionState.Loading) kotlinx.coroutines.delay(20)
-                val result = app.session.signInWithBrowser(exchange.code, exchange.verifier)
-                if (result is SignInResult.Failure) app.browserLoginError.value = result.error
-            } finally {
-                app.browserLoginBusy.value = false
-            }
         }
     }
 

@@ -25,11 +25,11 @@ object CredentialRules {
     fun loginPasswordError(password: String): CredentialError? =
         if (password.isEmpty()) CredentialError(R.string.login_error_password_required) else null
 
-    fun passwordError(password: String): CredentialError? = when {
-        password.length < 8 -> CredentialError(R.string.register_error_password_short)
+    fun passwordError(password: String, minimum: Int = 8): CredentialError? = when {
+        password.length < minimum -> CredentialError(if (minimum == 15) R.string.qa_register_password_short else R.string.register_error_password_short)
         password.length > 128 -> CredentialError(R.string.register_error_password_long)
-        !password.any(Char::isLetter) -> CredentialError(R.string.register_error_password_needs_letter)
-        !password.any(Char::isDigit) -> CredentialError(R.string.register_error_password_needs_digit)
+        minimum == 8 && !password.any(Char::isLetter) -> CredentialError(R.string.register_error_password_needs_letter)
+        minimum == 8 && !password.any(Char::isDigit) -> CredentialError(R.string.register_error_password_needs_digit)
         else -> null
     }
 

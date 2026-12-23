@@ -1,7 +1,7 @@
 package com.velnox.app.navigation
 
 import android.net.Uri
-import android.content.Intent
+import com.velnox.app.feature.auth.TurnstileDialog
 import android.widget.Toast
 import androidx.compose.material3.Button
 import androidx.compose.material3.AlertDialog
@@ -219,8 +219,9 @@ private fun VelnoxNavHost(
     // remember: a rotation cancels the request coroutine, so restoring a stale
     // "true" would leave the button spinning forever.
     var isSubmitting by remember { mutableStateOf(false) }
-    var browserConfirmationUrl by remember { mutableStateOf<String?>(null) }
-    var browserDeviceCode by remember { mutableStateOf<String?>(null) }
+    var verification by remember { mutableStateOf<Pair<String, (String) -> Unit>?>(null) }
+    var registrationComplete by remember { mutableStateOf(false) }
+    var registrationEmail by remember { mutableStateOf("") }
     var signInErrorRes by rememberSaveable { mutableStateOf<Int?>(null) }
 
     // Brand Splash Screen state: guaranteed to remain visible for at least 1.8s
@@ -241,8 +242,6 @@ private fun VelnoxNavHost(
     }
 
     val application = LocalContext.current.applicationContext as VelnoxApplication
-    val browserBusy = application.browserLoginBusy.value
-    val browserError = application.browserLoginError.value
     val activityContext = LocalContext.current
     val googleProvider = remember(activityContext) {
         CredentialManagerGoogleSignIn(
@@ -306,18 +305,15 @@ private fun VelnoxNavHost(
         loginReasonKey = AccessPolicy.reasonFor(reason, sessionState).key
         authStepKey = AuthStep.Login.key
         signInErrorRes = null
-        if (BuildConfig.QA_CATALOG_ONLY) application.browserLoginError.value = null
         authSucceeded = false
         forgotSent = false
     }
 
     /** Leave the gate entirely and return to whatever was on screen before. */
     fun closeAuth() {
-        if (BuildConfig.QA_CATALOG_ONLY) {
-            application.browserLogin.cancel()
-            browserConfirmationUrl = null
-            browserDeviceCode = null
-        }
+        verification = null
+        registrationComplete = false
+        registrationEmail = ""
         loginReasonKey = null
         authStepKey = null
         pendingDestinationKey = null
@@ -333,7 +329,6 @@ private fun VelnoxNavHost(
     fun goToStep(step: AuthStep) {
         authStepKey = step.key
         signInErrorRes = null
-        if (BuildConfig.QA_CATALOG_ONLY) application.browserLoginError.value = null
         forgotSent = false
     }
 
@@ -390,46 +385,13 @@ private fun VelnoxNavHost(
         requestOverlay(key)
     }
 
-    fun startBrowserSignIn() {
-        if (browserBusy) return
-        application.browserLoginError.value = null
-        val url = application.browserLogin.begin()
-        browserDeviceCode = Uri.parse(url).getQueryParameter("mobile_state")?.take(6)?.uppercase(java.util.Locale.ROOT)
-        browserConfirmationUrl = url
-    }
-
-    browserConfirmationUrl?.let { url ->
-        AlertDialog(
-            onDismissRequest = {
-                browserConfirmationUrl = null
-                browserDeviceCode = null
-                application.browserLogin.cancel()
-            },
-            title = { Text(stringResource(R.string.qa_browser_confirm_title)) },
-            text = { Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                Text(stringResource(R.string.qa_browser_confirm_detail))
-                Text(browserDeviceCode.orEmpty(), style = MaterialTheme.typography.headlineMedium)
-            } },
-            confirmButton = {
-                TextButton(onClick = {
-                    browserConfirmationUrl = null
-                    try {
-                        activityContext.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)).addCategory(Intent.CATEGORY_BROWSABLE))
-                    } catch (_: Exception) {
-                        browserDeviceCode = null
-                        application.browserLogin.cancel()
-                        application.browserLoginError.value = AuthError.ProviderUnavailable
-                    }
-                }) { Text(stringResource(R.string.qa_browser_open)) }
-            },
-            dismissButton = {
-                TextButton(onClick = {
-                    browserConfirmationUrl = null
-                    browserDeviceCode = null
-                    application.browserLogin.cancel()
-                }) { Text(stringResource(android.R.string.cancel)) }
+    verification?.let { (action, done) ->
+        TurnstileDialog(action, onToken = { token ->
+            if (verification != null) {
+                verification = null
+                done(token)
             }
-        )
+        }, onCancel = { verification = null; isSubmitting = false })
     }
 
     LaunchedEffect(sessionState) {
@@ -545,7 +507,17 @@ private fun VelnoxNavHost(
      */
     fun submitCredentials(email: String, password: String) {
         if (BuildConfig.QA_CATALOG_ONLY) {
-            signInErrorRes = R.string.login_error_qa_catalog_only
+            if (isSubmitting) return
+            isSubmitting = true
+            signInErrorRes = null
+            verification = "mobile_password_login" to { token -> scope.launch {
+                val result = session.signInVerified(email, password, token)
+                isSubmitting = false
+                when (result) {
+                    is SignInResult.Success -> { closeAuth(); openTab(AppTab.Account) }
+                    is SignInResult.Failure -> signInErrorRes = authMessage(result.error)
+                }
+            } }
             return
         }
         if (isSubmitting) return
@@ -583,7 +555,17 @@ private fun VelnoxNavHost(
      */
     fun submitRegistration(name: String, email: String, password: String) {
         if (BuildConfig.QA_CATALOG_ONLY) {
-            signInErrorRes = R.string.login_error_qa_catalog_only
+            if (isSubmitting) return
+            isSubmitting = true
+            signInErrorRes = null
+            verification = "mobile_password_register" to { token -> scope.launch {
+                val result = session.registerVerified(name, email, password, token)
+                isSubmitting = false
+                when (result) {
+                    is ApiResult.Ok -> { goToStep(AuthStep.Login); registrationEmail = email; registrationComplete = true }
+                    is ApiResult.Error -> signInErrorRes = authMessage(result.error)
+                }
+            } }
             return
         }
         if (isSubmitting) return
@@ -658,6 +640,7 @@ private fun VelnoxNavHost(
     BackHandler(
         enabled = loginReason != null || overlayKey != null || tab != AppTab.Home,
     ) {
+        if (isSubmitting) return@BackHandler
         val current = overlayKey
         when {
             // Inside the gate, Back returns to sign-in before it leaves the gate:
@@ -685,11 +668,11 @@ private fun VelnoxNavHost(
             label = "sessionTransition",
         ) { reason ->
             if (reason != null) {
-                when (if (BuildConfig.QA_CATALOG_ONLY) AuthStep.Login else authStep ?: AuthStep.Login) {
+                when (authStep ?: AuthStep.Login) {
                     AuthStep.Login -> LoginScreen(
                         onSubmit = ::submitCredentials,
-                        isSubmitting = if (BuildConfig.QA_CATALOG_ONLY) browserBusy else isSubmitting,
-                        errorRes = if (BuildConfig.QA_CATALOG_ONLY) browserError?.let(::authMessage) else signInErrorRes,
+                        isSubmitting = isSubmitting,
+                        errorRes = signInErrorRes,
                         onRegister = { goToStep(AuthStep.Register) },
                         onForgotPassword = { goToStep(AuthStep.Forgot) },
                         onGoogleSignIn = ::startGoogleSignIn,
@@ -697,8 +680,9 @@ private fun VelnoxNavHost(
                         googleBusy = googleBusy,
                         reason = reason,
                         onDismiss = ::dismissLogin,
-                        onBrowserSignIn = if (BuildConfig.QA_CATALOG_ONLY) ::startBrowserSignIn else null,
-                        browserDeviceCode = browserDeviceCode,
+                        nativeQa = BuildConfig.QA_CATALOG_ONLY,
+                        registrationComplete = registrationComplete,
+                        emailPrefill = registrationEmail,
                     )
 
                     AuthStep.Register -> RegisterScreen(
@@ -706,6 +690,7 @@ private fun VelnoxNavHost(
                         isSubmitting = isSubmitting,
                         errorRes = signInErrorRes,
                         onBackToLogin = { goToStep(AuthStep.Login) },
+                        nativeQa = BuildConfig.QA_CATALOG_ONLY,
                         onGoogleSignIn = ::startGoogleSignIn,
                         googleAvailable = googleAvailable,
                         googleBusy = googleBusy,

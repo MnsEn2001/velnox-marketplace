@@ -135,29 +135,19 @@ class _MobileAccountButtonState extends State<MobileAccountButton> {
       var user = await auth.account();
       if (!mounted) return;
       if (user == null) {
-        final code = await auth.prepare();
-        if (code == null) throw const FormatException('Missing code');
-        if (!mounted) return;
-        final confirmed = await showDialog<bool>(
-          context: context,
-          builder: (dialog) => AlertDialog(
-            title: const Text('ตรวจสอบรหัสอุปกรณ์'),
-            content: Text('ตรวจสอบให้รหัสบนเว็บไซต์ตรงกันก่อนอนุมัติ\n\n$code'),
-            actions: [
-              TextButton(
-                  onPressed: () => Navigator.pop(dialog, false),
-                  child: const Text('ยกเลิก')),
-              TextButton(
-                  onPressed: () => Navigator.pop(dialog, true),
-                  child: const Text('เปิดเว็บไซต์')),
-            ],
-          ),
-        );
-        if (confirmed != true) {
-          await auth.cancel();
+        final credentials = await showDialog<Map<String, String>>(
+            context: context, builder: (_) => const _MobileCredentialsDialog());
+        if (credentials == null) return;
+        if (credentials['mode'] == 'register') {
+          final registered = await auth.register(credentials['name']!,
+              credentials['email']!, credentials['password']!);
+          if (mounted && registered)
+            ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+                content: Text('สมัครสมาชิกสำเร็จ กรุณาเข้าสู่ระบบ')));
           return;
         }
-        user = await auth.open();
+        user =
+            await auth.login(credentials['email']!, credentials['password']!);
       }
       if (!mounted || user == null) return;
       final signedUser = user;
@@ -195,5 +185,86 @@ class _MobileAccountButtonState extends State<MobileAccountButton> {
             ? const SizedBox.square(
                 dimension: 20, child: CircularProgressIndicator(strokeWidth: 2))
             : const Icon(Icons.person_outline),
+      );
+}
+
+class _MobileCredentialsDialog extends StatefulWidget {
+  const _MobileCredentialsDialog();
+  @override
+  State<_MobileCredentialsDialog> createState() =>
+      _MobileCredentialsDialogState();
+}
+
+class _MobileCredentialsDialogState extends State<_MobileCredentialsDialog> {
+  final email = TextEditingController();
+  final password = TextEditingController();
+  final name = TextEditingController();
+  bool register = false;
+  bool consent = false;
+  final form = GlobalKey<FormState>();
+  @override
+  void dispose() {
+    email.dispose();
+    password.dispose();
+    name.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => AlertDialog(
+        title: Text(register ? 'สมัครสมาชิก' : 'เข้าสู่ระบบ'),
+        content: SingleChildScrollView(
+            child: Form(
+                key: form,
+                child: Column(mainAxisSize: MainAxisSize.min, children: [
+                  if (register)
+                    TextFormField(
+                        controller: name,
+                        decoration: const InputDecoration(labelText: 'ชื่อ'),
+                        validator: (v) =>
+                            v == null || v.trim().isEmpty ? 'ระบุชื่อ' : null),
+                  TextFormField(
+                      controller: email,
+                      keyboardType: TextInputType.emailAddress,
+                      decoration: const InputDecoration(labelText: 'อีเมล'),
+                      validator: (v) =>
+                          v == null || !v.contains('@') ? 'ระบุอีเมล' : null),
+                  TextFormField(
+                      controller: password,
+                      obscureText: true,
+                      decoration: const InputDecoration(labelText: 'รหัสผ่าน'),
+                      validator: (v) =>
+                          v == null || v.isEmpty || (register && v.length < 15)
+                              ? 'รหัสผ่านไม่ถูกต้อง'
+                              : null),
+                  if (register)
+                    CheckboxListTile(
+                        value: consent,
+                        onChanged: (v) => setState(() => consent = v ?? false),
+                        title: const Text(
+                            'ยอมรับข้อกำหนดและนโยบายความเป็นส่วนตัว')),
+                  TextButton(
+                      onPressed: () => setState(() => register = !register),
+                      child:
+                          Text(register ? 'กลับไปเข้าสู่ระบบ' : 'สร้างบัญชี')),
+                ]))),
+        actions: [
+          TextButton(
+              onPressed: () => Navigator.pop(context),
+              child: const Text('ยกเลิก')),
+          TextButton(
+              onPressed: register && !consent
+                  ? null
+                  : () {
+                      if (form.currentState!.validate())
+                        Navigator.pop(context, {
+                          'mode': register ? 'register' : 'login',
+                          'email': email.text.trim(),
+                          'password': password.text,
+                          'name': name.text.trim()
+                        });
+                    },
+              child: const Text('ดำเนินการต่อ')),
+        ],
       );
 }

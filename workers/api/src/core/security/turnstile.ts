@@ -1,6 +1,6 @@
 import { isTrustedAuthOrigin } from "./identity-policy.js";
 
-export type AuthTurnstileAction="password_login"|"password_register"|"email_signup_start"|"email_signup_complete"|"google_start";
+export type AuthTurnstileAction="password_login"|"password_register"|"email_signup_start"|"email_signup_complete"|"google_start"|"mobile_password_login"|"mobile_password_register";
 export async function verifyTurnstileToken(token: unknown,secretKey: string|undefined,ip: string|undefined,origin: string|undefined,action: AuthTurnstileAction,siteverify:typeof fetch=fetch):Promise<boolean>{
   if(typeof token!=="string"||!token||token.length>2048||!secretKey||/^[123]x0000/.test(secretKey)||!origin||!isTrustedAuthOrigin(origin))return false;
   try{

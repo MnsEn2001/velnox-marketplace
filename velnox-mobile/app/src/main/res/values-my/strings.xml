@@ -718,4 +718,6 @@
     <string name="qa_browser_confirm_detail">Compare this code with the website before approving. Never approve a different code.</string>
     <string name="qa_browser_open">Open website</string>
     <string name="qa_browser_code">Device code: %1$s</string>
+    <string name="qa_registration_complete">Account created. Please sign in.</string>
+    <string name="qa_register_password_short">15 characters minimum</string>
 </resources>

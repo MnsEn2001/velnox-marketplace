@@ -8,6 +8,10 @@ import {createBuyerMobileAuthRoutes} from "../src/routes/buyer-mobile-auth.js";
 import {mobileAuthGateway} from "../../../packages/shared/cloudflare/mobile-auth-gateway.mjs";
 import {signJwt} from "../src/core/security/jwt.js";
 import {hashToken} from "../src/core/security/password.js";
+import {verifyTurnstileToken} from "../src/core/security/turnstile.js";
+import {IdentityService} from "../src/modules/identity/identity-service.js";
+import {SqlIdentityRepository} from "../src/modules/identity/identity-repository.js";
+import {nativePasswordHasher} from "../src/core/security/password-kdf.js";
 assert.equal(process.env.VELNOX_QA_DISPOSABLE_CLUSTER,"1");
 const port=Number(process.env.VELNOX_QA_LOCAL_PG_PORT);assert(port>1024&&port<65536);
 const {Pool}=createRequire(import.meta.url)(process.env.VELNOX_QA_PG_MODULE!);
@@ -24,10 +28,13 @@ try{
   await owner.query("INSERT INTO public.velnox_qa_environment VALUES($1)",[marker]);
   await owner.query(readFileSync("database/qa-only/0006_buyer_profile.sql","utf8"));
   await owner.query(readFileSync("database/qa-only/0010_buyer_mobile_login.sql","utf8"));
+  await owner.query(readFileSync("database/qa-only/0011_buyer_mobile_password.sql","utf8"));
   await owner.query(`GRANT USAGE ON SCHEMA public TO ${role};
-   GRANT SELECT ON public.velnox_qa_environment TO ${role};
+   GRANT SELECT ON public.velnox_qa_environment,public.users TO ${role};
+   GRANT INSERT ON public.users,public.auth_identities TO ${role};
+   GRANT SELECT ON public.auth_identities TO ${role};
    GRANT SELECT,INSERT,UPDATE ON public.auth_rate_windows TO ${role};
-   GRANT EXECUTE ON FUNCTION public.buyer_mobile_authorize(text,uuid,uuid,text,text,text),public.buyer_mobile_user(text,uuid,uuid,text),public.buyer_mobile_exchange(text,text,text,text,text),public.buyer_mobile_refresh(text,text,text,text),public.buyer_mobile_logout(text,text,text) TO ${role}`);
+   GRANT EXECUTE ON FUNCTION public.buyer_mobile_authorize(text,uuid,uuid,text,text,text),public.buyer_mobile_user(text,uuid,uuid,text),public.buyer_mobile_exchange(text,text,text,text,text),public.buyer_mobile_refresh(text,text,text,text),public.buyer_mobile_logout(text,text,text),public.buyer_mobile_issue(text,uuid,text,text,text) TO ${role}`);
   const actor=crypto.randomUUID(),sid=crypto.randomUUID(),other=crypto.randomUUID(),otherSid=crypto.randomUUID();
   for(const [id,session,e] of [[actor,sid,email],[other,otherSid,"other@example.invalid"]]){
    await owner.query("INSERT INTO users(id,email,name,role,status) VALUES($1,$2,'QA Buyer','customer','active')",[id,e]);
@@ -37,9 +44,16 @@ try{
   const otherToken=await signJwt({sub:other,sid:otherSid,email:"other@example.invalid",role:"customer",type:"access",iss:"velnox-api",aud:"velnox-marketplace"},secret,900);
   pool=new Pool({host:"127.0.0.1",port,user:role,database:"postgres",ssl:false});
   const db:IDatabaseClient={async query<T>(sql:string,p?:unknown[]){const r=await pool.query(sql,p);return{rows:r.rows as T[],rowCount:r.rowCount??0}},async transaction(){throw Error("unexpected transaction")}};
-  const env:Bindings={ENVIRONMENT:"qa",JWT_SECRET:secret,DATABASE_URL:"postgres://disposable-only.invalid",AUTH_PASSWORD_ENABLED:"1",AUTH_QA_PASSWORD_SIGNUP:"1",AUTH_QA_DB_MARKER:marker,AUTH_QA_EMAIL:email,AUTH_RATE_LIMIT_KEY:"local-rate-key-"+"c".repeat(32),BUYER_QA_MOBILE_AUTH_ENABLED:"1"};
+  const env:Bindings={ENVIRONMENT:"qa",JWT_SECRET:secret,DATABASE_URL:"postgres://disposable-only.invalid",AUTH_PASSWORD_ENABLED:"1",AUTH_QA_PASSWORD_SIGNUP:"1",AUTH_QA_DB_MARKER:marker,AUTH_QA_EMAIL:email,AUTH_RATE_LIMIT_KEY:"local-rate-key-"+"c".repeat(32),BUYER_QA_MOBILE_AUTH_ENABLED:"1",BUYER_QA_MOBILE_BROWSER_ENABLED:"1",AUTH_PASSWORD_KDF_MODE:"native",AUTH_PASSWORD_KDF_RUNTIME_VERIFIED:"1",TURNSTILE_SECRET_KEY:"fixture-only-secret"};
   const app=new Hono<{Bindings:Bindings;Variables:Variables}>();
-  app.route("/api/mobile-auth",createBuyerMobileAuthRoutes({db:()=>db}));
+  const seen=new Set<string>();
+  const siteverify=async(_url:RequestInfo|URL,init?:RequestInit)=>{
+   const token=(init?.body as URLSearchParams)?.get("response")??"";
+   const success=!seen.has(token)&&token.startsWith("valid:");
+   if(success)seen.add(token);
+   return Response.json({success,hostname:token.includes("bad-host")?"evil.invalid":"velshop.pages.dev",action:token.split(":")[1]});
+  };
+  app.route("/api/mobile-auth",createBuyerMobileAuthRoutes({db:()=>db,turnstile:(token,key,ip,host,action)=>verifyTurnstileToken(token,key,ip,host,action,siteverify as typeof fetch)}));
   const gatewayEnv={VELNOX_API:{fetch:(r:Request)=>app.fetch(r,env)}};
   const call=(p:string,body?:any,extra:Record<string,string>={})=>mobileAuthGateway({request:new Request(origin+root+p,{method:body===undefined?"GET":"POST",headers:{"CF-Connecting-IP":"192.0.2.77",...(body!==undefined?{"Content-Type":"application/json"}:{}),...extra},body:body===undefined?undefined:JSON.stringify(body)}),env:gatewayEnv});
   const v=Buffer.from(crypto.getRandomValues(new Uint8Array(32))).toString("base64url");
@@ -73,6 +87,35 @@ try{
   await assert.rejects(pool.query("SELECT * FROM public.buyer_mobile_codes"),{code:"42501"});
   await assert.rejects(pool.query("SELECT * FROM public.refresh_tokens"),{code:"42501"});
   assert.equal((await owner.query("SELECT count(*)::int n FROM public.buyer_mobile_sessions")).rows[0].n,2);
+  // Native username/password form: only a genuine action-specific token can authorize
+  // signup or login. Fixture siteverify transport is injected here, never in production.
+  env.BUYER_QA_MOBILE_BROWSER_ENABLED="0";
+  assert.equal((await call("authorize",{challenge},browser)).status,503);
+  const nativeEmail="native@example.invalid",password="NativeTestPassword2026";
+  env.AUTH_QA_EMAIL=nativeEmail;
+  const signup=(t:string)=>call("register",{email:nativeEmail,name:"Native Test",password,turnstileToken:t});
+  const login=(t:string,pass=password)=>call("login",{email:nativeEmail,password:pass,turnstileToken:t});
+  assert.equal((await signup("invalid")).status,400);
+  assert.equal((await signup("valid:password_register:wrong-action")).status,400);
+  assert.equal((await signup("valid:mobile_password_register:correct")).status,201);
+  assert.equal((await signup("valid:mobile_password_register:correct")).status,429);
+  await owner.query("DELETE FROM auth_rate_windows WHERE action='email_start'"); // disposable fixture only
+  assert.equal((await signup("valid:mobile_password_register:correct")).status,400);
+  assert.equal((await signup("valid:mobile_password_register:again")).status,409);
+  assert.equal((await login("valid:mobile_password_login:bad-host")).status,400);
+  assert.equal((await login("valid:mobile_password_login:bad-pass","wrong")).status,401);
+  const nativeLogin=await login("valid:mobile_password_login:correct");assert.equal(nativeLogin.status,200,await nativeLogin.clone().text());
+  const native=(await nativeLogin.json() as any).data;
+  assert.equal(native.user.email,nativeEmail);
+  assert.equal((await call("me",undefined,{Authorization:"Bearer "+native.tokens.accessToken})).status,200);
+  assert.equal((await login("valid:mobile_password_login:correct")).status,400);
+  const ownerDb:IDatabaseClient={async query<T>(s:string,p?:unknown[]){const r=await owner.query(s,p);return{rows:r.rows as T[],rowCount:r.rowCount??0}},async transaction(){throw Error()}};
+  const webIdentity=new IdentityService(new SqlIdentityRepository(ownerDb,nativeEmail),secret,true,nativeEmail,nativePasswordHasher);
+  const web=await webIdentity.login({email:nativeEmail,password});
+  assert.equal(web.user.id,native.user.id);
+  assert.equal(web.user.email,native.user.email);
+  assert.notEqual(web.tokens.accessToken,native.tokens.accessToken);
+  console.log("PASS "+dir+": direct native signup/login and web login resolve identical real DB user; bad action, wrong password, rejected/replayed token blocked.");
   await pool.end();pool=null;
   console.log("PASS "+dir+": PKCE browser cookie → separate native session; wrong verifier, replay, concurrent exchange, cross-account, revoked web, scoped grants, refresh and logout.");
  }

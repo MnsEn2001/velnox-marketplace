@@ -5,7 +5,6 @@ import coil.ImageLoader
 import coil.ImageLoaderFactory
 import coil.disk.DiskCache
 import coil.memory.MemoryCache
-import com.velnox.app.core.auth.BrowserLogin
 import com.velnox.app.core.auth.MobileBrowserAuthApi
 import androidx.compose.runtime.mutableStateOf
 import kotlinx.coroutines.CoroutineScope
@@ -48,11 +47,6 @@ class VelnoxApplication : Application(), ImageLoaderFactory {
 
     lateinit var preferences: PreferencesRepository
         private set
-
-    val browserScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
-    val browserLogin = BrowserLogin()
-    val browserLoginError = mutableStateOf<AuthError?>(null)
-    val browserLoginBusy = mutableStateOf(false)
 
     lateinit var session: SessionController
         private set

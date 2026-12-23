@@ -718,4 +718,6 @@
     <string name="qa_browser_confirm_detail">จำรหัสนี้ไว้และตรวจสอบให้ตรงกับรหัสบนเว็บไซต์ก่อนอนุมัติ ห้ามอนุมัติรหัสที่ไม่ตรงกัน</string>
     <string name="qa_browser_open">เปิดเว็บไซต์</string>
     <string name="qa_browser_code">รหัสอุปกรณ์: %1$s</string>
+    <string name="qa_registration_complete">สมัครสมาชิกสำเร็จ กรุณาเข้าสู่ระบบ</string>
+    <string name="qa_register_password_short">รหัสผ่านต้องมีอย่างน้อย 15 ตัวอักษร</string>
 </resources>

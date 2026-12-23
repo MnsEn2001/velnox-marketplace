@@ -6,8 +6,8 @@ package com.velnox.app.core.auth
  */
 interface AuthApi {
 
-    suspend fun exchangeBrowserCode(code: String, verifier: String): ApiResult<AuthSession> =
-        ApiResult.Error(AuthError.ProviderUnavailable)
+    suspend fun verifiedLogin(email: String, password: String, turnstileToken: String): ApiResult<AuthSession> = ApiResult.Error(AuthError.ProviderUnavailable)
+    suspend fun verifiedRegister(name: String, email: String, password: String, turnstileToken: String): ApiResult<Unit> = ApiResult.Error(AuthError.ProviderUnavailable)
 
     suspend fun login(email: String, password: String): ApiResult<AuthSession>
 

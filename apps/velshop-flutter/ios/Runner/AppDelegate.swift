@@ -1,8 +1,6 @@
 import Flutter
 import UIKit
-import AuthenticationServices
-import CryptoKit
-import Security
+import WebKit
 
 @main
 @objc class AppDelegate: FlutterAppDelegate {
@@ -34,23 +32,16 @@ private final class NoRedirectDelegate: NSObject, URLSessionTaskDelegate {
   }
 }
 
-/// iOS-only browser authorization foundation. Credentials stay native and in
-/// process memory, never in Flutter storage. A process restart requires sign-in.
+/// Native credentials; WKWebView is used only for the genuine challenge.
 @available(iOS 13.0, *)
-private final class QAMobileAuth: NSObject, ASWebAuthenticationPresentationContextProviding {
-  private struct Pending {
-    let verifier: String
-    let state: String
-    let expiry: Date
-  }
+private final class QAMobileAuth: NSObject {
   private struct Tokens {
     let access: String
     let refresh: String
   }
 
   private weak var window: UIWindow?
-  private var pending: Pending?
-  private var browser: ASWebAuthenticationSession?
+  private var challenge: ChallengeController?
   private var tokens: Tokens?
   private var busy = false
   private let delegate = NoRedirectDelegate()
@@ -64,42 +55,21 @@ private final class QAMobileAuth: NSObject, ASWebAuthenticationPresentationConte
   }()
 
   init(window: UIWindow?) { self.window = window }
-  func presentationAnchor(for session: ASWebAuthenticationSession) -> ASPresentationAnchor {
-    return window ?? ASPresentationAnchor()
-  }
-
-  private func randomSecret() -> String? {
-    var bytes = [UInt8](repeating: 0, count: 32)
-    let status = bytes.withUnsafeMutableBytes { ptr in SecRandomCopyBytes(kSecRandomDefault, 32, ptr.baseAddress!) }
-    guard status == errSecSuccess else { return nil }
-    return b64(Data(bytes))
-  }
-  private func b64(_ data: Data) -> String {
-    return data.base64EncodedString().replacingOccurrences(of: "+", with: "-")
-      .replacingOccurrences(of: "/", with: "_").replacingOccurrences(of: "=", with: "")
-  }
   private func unavailable(_ result: @escaping FlutterResult) {
     result(FlutterError(code: "UNAVAILABLE", message: nil, details: nil))
   }
 
   func handle(_ call: FlutterMethodCall, result: @escaping FlutterResult) {
     switch call.method {
-    case "prepare":
-      guard !busy, let verifier = randomSecret(), let state = randomSecret() else { unavailable(result); return }
-      pending = Pending(verifier: verifier, state: state, expiry: Date().addingTimeInterval(600))
-      result(String(state.prefix(6)).uppercased())
-    case "cancel":
-      if !busy { pending = nil }
-      result(nil)
-    case "open":
-      open(result)
+    case "login", "register":
+      guard let args = call.arguments as? [String: String] else { unavailable(result); return }
+      authenticate(call.method, args: args, result: result)
     case "account":
       guard !busy, let t = tokens else { result(nil); return }
       busy = true
       account(t, result: result, retry: true)
     case "logout":
       guard !busy else { unavailable(result); return }
-      pending = nil
       guard let t = tokens else { result(nil); return }
       // Local signout is immediate even if the provider is unreachable.
       tokens = nil
@@ -112,49 +82,35 @@ private final class QAMobileAuth: NSObject, ASWebAuthenticationPresentationConte
     }
   }
 
-  private func open(_ result: @escaping FlutterResult) {
-    guard !busy, let attempt = pending, Date() < attempt.expiry else { pending = nil; unavailable(result); return }
-    pending = nil
-    let challenge = b64(Data(SHA256.hash(data: Data(attempt.verifier.utf8))))
-    var components = URLComponents(string: "https://velshop.pages.dev/auth")!
-    components.queryItems = [URLQueryItem(name: "qa", value: "1"),
-      URLQueryItem(name: "mobile_challenge", value: challenge),
-      URLQueryItem(name: "mobile_state", value: attempt.state)]
-    guard let url = components.url else { unavailable(result); return }
+  private func authenticate(_ route: String, args: [String: String], result: @escaping FlutterResult) {
+    guard !busy, tokens == nil, let email = args["email"], !email.isEmpty,
+      let password = args["password"], !password.isEmpty,
+      route != "register" || (password.count >= 15 && !(args["name"] ?? "").isEmpty),
+      let presenter = window?.rootViewController else { unavailable(result); return }
+    var top = presenter
+    while let next = top.presentedViewController { top = next }
     busy = true
-    let session = ASWebAuthenticationSession(url: url, callbackURLScheme: "com.velnox.app.qa") { [weak self] response, _ in
-      DispatchQueue.main.async {
-        guard let self = self else { result(FlutterError(code: "UNAVAILABLE", message: nil, details: nil)); return }
-        self.browser = nil
-        guard Date() < attempt.expiry, let callback = response,
-          let parsed = URLComponents(url: callback, resolvingAgainstBaseURL: false),
-          parsed.scheme == "com.velnox.app.qa", parsed.host == nil, parsed.user == nil,
-          parsed.password == nil, parsed.port == nil, parsed.path == "/oauth/callback",
-          parsed.fragment == nil, let query = parsed.queryItems, query.count == 2,
-          query.filter({ $0.name == "state" }).count == 1,
-          query.filter({ $0.name == "code" }).count == 1,
-          query.first(where: { $0.name == "state" })?.value == attempt.state,
-          let code = query.first(where: { $0.name == "code" })?.value,
-          code.range(of: "^[0-9a-fA-F]{64}$", options: .regularExpression) != nil
-        else { self.busy = false; self.unavailable(result); return }
-
-        self.request("exchange", body: ["code": code, "verifier": attempt.verifier], bearer: nil) { status, data in
-          self.busy = false
-          guard status == 200, let data = data, let t = self.parseTokens(data["tokens"] as? [String: Any]),
-                let user = self.parseUser(data["user"] as? [String: Any]) else { self.unavailable(result); return }
-          self.tokens = t
-          result(user)
+    let controller = ChallengeController(action: route == "login" ? "mobile_password_login" : "mobile_password_register") { [weak self] token in
+      guard let self = self else { result(FlutterError(code: "UNAVAILABLE", message: nil, details: nil)); return }
+      self.challenge = nil
+      guard let token = token else { self.busy = false; result(nil); return }
+      var body = ["email": email, "password": password, "turnstileToken": token]
+      if route == "register" { body["name"] = args["name"]! }
+      self.request(route, body: body, bearer: nil) { status, data in
+        self.busy = false
+        if route == "register" {
+          guard status == 201, data != nil else { self.unavailable(result); return }
+          result(true); return
         }
+        guard status == 200, let data = data, let t = self.parseTokens(data["tokens"] as? [String: Any]),
+          let user = self.parseUser(data["user"] as? [String: Any]) else { self.unavailable(result); return }
+        self.tokens = t
+        result(user)
       }
     }
-    session.presentationContextProvider = self
-    session.prefersEphemeralWebBrowserSession = false
-    browser = session
-    if !session.start() {
-      browser = nil
-      busy = false
-      unavailable(result)
-    }
+    challenge = controller
+    controller.modalPresentationStyle = .fullScreen
+    top.present(controller, animated: true)
   }
 
   private func parseUser(_ data: [String: Any]?) -> [String: String]? {
@@ -184,10 +140,10 @@ private final class QAMobileAuth: NSObject, ASWebAuthenticationPresentationConte
     }
     http.dataTask(with: request) { bytes, response, error in
       let status = (response as? HTTPURLResponse)?.statusCode ?? 0
-      guard error == nil, status == 200, let bytes = bytes, bytes.count <= 64 * 1024,
+      guard error == nil, (status == 200 || status == 201), let bytes = bytes, bytes.count <= 64 * 1024,
         let json = (try? JSONSerialization.jsonObject(with: bytes)) as? [String: Any],
         json["success"] as? Bool == true else { completion(status, nil); return }
-      completion(status, json["data"] as? [String: Any])
+      completion(status, json["data"] as? [String: Any] ?? [:])
     }.resume()
   }
 
@@ -214,5 +170,71 @@ private final class QAMobileAuth: NSObject, ASWebAuthenticationPresentationConte
         self.unavailable(result)
       }
     }
+  }
+}
+
+
+// Non-persistent WebView with no JS message handler. Poll only the exact trusted page.
+private final class ChallengeController: UIViewController, WKNavigationDelegate {
+  private let url: URL
+  private var completion: ((String?) -> Void)?
+  private let web: WKWebView
+  private var timer: Timer?
+  private var deadline = Date()
+  init(action: String, completion: @escaping (String?) -> Void) {
+    self.url = URL(string: "https://velshop.pages.dev/mobile-verify.html?action=" + action)!
+    let config = WKWebViewConfiguration()
+    config.websiteDataStore = .nonPersistent()
+    self.web = WKWebView(frame: .zero, configuration: config)
+    self.completion = completion
+    super.init(nibName: nil, bundle: nil)
+  }
+  required init?(coder: NSCoder) { fatalError("Unsupported") }
+  override func viewDidLoad() {
+    super.viewDidLoad()
+    view.backgroundColor = .systemBackground
+    let button = UIButton(type: .system)
+    button.setTitle("ยกเลิก", for: .normal)
+    button.addTarget(self, action: #selector(cancel), for: .touchUpInside)
+    let stack = UIStackView(arrangedSubviews: [button, web])
+    stack.axis = .vertical
+    stack.translatesAutoresizingMaskIntoConstraints = false
+    view.addSubview(stack)
+    NSLayoutConstraint.activate([
+      stack.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor),
+      stack.bottomAnchor.constraint(equalTo: view.safeAreaLayoutGuide.bottomAnchor),
+      stack.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+      stack.trailingAnchor.constraint(equalTo: view.trailingAnchor)
+    ])
+    web.navigationDelegate = self
+    deadline = Date().addingTimeInterval(300)
+    web.load(URLRequest(url: url))
+    timer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in self?.poll() }
+  }
+  @objc private func cancel() { finish(nil) }
+  private func finish(_ token: String?) {
+    guard let done = completion else { return }
+    completion = nil
+    timer?.invalidate(); timer = nil
+    web.stopLoading()
+    dismiss(animated: true) { done(token) }
+  }
+  private func poll() {
+    if Date() >= deadline { finish(nil); return }
+    guard web.url == url, !web.isLoading else { return }
+    web.evaluateJavaScript("(function(){const t=window.__velnoxTurnstileToken;if(typeof t==='string'&&t.length){window.__velnoxTurnstileToken=null;return t}return null})()") { [weak self] data, error in
+      guard let self = self, self.web.url == self.url, error == nil,
+        let token = data as? String, (1...2048).contains(token.count) else { return }
+      self.finish(token)
+    }
+  }
+  func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction, decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
+    if action.targetFrame == nil || (action.targetFrame?.isMainFrame == true && action.request.url != url) { decisionHandler(.cancel) }
+    else { decisionHandler(.allow) }
+  }
+  func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) { finish(nil) }
+  func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) { finish(nil) }
+  func webView(_ webView: WKWebView, didReceive challenge: URLAuthenticationChallenge, completionHandler: @escaping (URLSession.AuthChallengeDisposition, URLCredential?) -> Void) {
+    completionHandler(.performDefaultHandling, nil)
   }
 }

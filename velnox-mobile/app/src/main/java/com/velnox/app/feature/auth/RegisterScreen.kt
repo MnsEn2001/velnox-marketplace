@@ -64,6 +64,7 @@ fun RegisterScreen(
     onGoogleSignIn: () -> Unit,
     googleAvailable: Boolean,
     googleBusy: Boolean,
+    nativeQa: Boolean = false,
     currentLanguage: AppLanguage? = null,
     onLanguageSelected: ((AppLanguage) -> Unit)? = null,
 ) {
@@ -71,8 +72,8 @@ fun RegisterScreen(
 
     var name by rememberSaveable { mutableStateOf("") }
     var email by rememberSaveable { mutableStateOf("") }
-    var password by rememberSaveable { mutableStateOf("") }
-    var confirm by rememberSaveable { mutableStateOf("") }
+    var password by remember { mutableStateOf("") }
+    var confirm by remember { mutableStateOf("") }
 
     var passwordVisible by rememberSaveable { mutableStateOf(false) }
     var consent by rememberSaveable { mutableStateOf(false) }
@@ -84,7 +85,7 @@ fun RegisterScreen(
 
     val nameError = CredentialRules.nameError(name)
     val emailError = CredentialRules.emailError(email)
-    val passwordError = CredentialRules.passwordError(password)
+    val passwordError = CredentialRules.passwordError(password, if (nativeQa) 15 else 8)
     val confirmError = CredentialRules.confirmError(password, confirm)
     val strength = PasswordStrength.of(password)
 
@@ -206,7 +207,7 @@ fun RegisterScreen(
                 strength = strength,
                 description = stringResource(
                     if (strength == PasswordStrength.Empty) {
-                        R.string.register_strength_hint
+                        if (nativeQa) R.string.qa_register_password_short else R.string.register_strength_hint
                     } else {
                         strength.labelRes
                     },
@@ -296,6 +297,7 @@ fun RegisterScreen(
             )
         }
 
+        if (!nativeQa) {
         Spacer(Modifier.height(18.dp))
         OrDivider()
         Spacer(Modifier.height(16.dp))
@@ -314,6 +316,7 @@ fun RegisterScreen(
             modifier = Modifier.fillMaxWidth(),
             onClick = onGoogleSignIn,
         )
+        }
     }
 }
 

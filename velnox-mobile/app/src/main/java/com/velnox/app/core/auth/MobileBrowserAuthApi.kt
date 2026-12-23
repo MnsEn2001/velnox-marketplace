@@ -10,7 +10,7 @@ import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONObject
 import java.io.IOException
 
-/** Dedicated buyer mobile-session origin. Never forward the legacy API token or password. */
+/** Dedicated buyer mobile-session origin. Never forward legacy API tokens; native credentials go only to this HTTPS origin. */
 class MobileBrowserAuthApi(client: OkHttpClient) : AuthApi {
     private val client = client.newBuilder().cookieJar(CookieJar.NO_COOKIES)
         .followRedirects(false).followSslRedirects(false).retryOnConnectionFailure(false).build()
@@ -56,11 +56,13 @@ class MobileBrowserAuthApi(client: OkHttpClient) : AuthApi {
         return AuthTokens(access, refresh, expiry)
     }
 
-    override suspend fun exchangeBrowserCode(code: String, verifier: String): ApiResult<AuthSession> =
-        request("exchange", JSONObject().put("code", code).put("verifier", verifier)) { data ->
+    override suspend fun verifiedLogin(email: String, password: String, turnstileToken: String): ApiResult<AuthSession> =
+        request("login", JSONObject().put("email", email).put("password", password).put("turnstileToken", turnstileToken)) { data ->
             val t = tokens(data.getJSONObject("tokens"))
-            AuthSession(t.accessToken, user(data.getJSONObject("user")), t.refreshToken, t.expiresIn, backendFlavor = "mobile-browser-qa")
+            AuthSession(t.accessToken, user(data.getJSONObject("user")), t.refreshToken, t.expiresIn, backendFlavor = "mobile-native-qa")
         }
+    override suspend fun verifiedRegister(name: String, email: String, password: String, turnstileToken: String): ApiResult<Unit> =
+        request("register", JSONObject().put("name", name).put("email", email).put("password", password).put("turnstileToken", turnstileToken)) { Unit }
     override suspend fun me(token: String): ApiResult<AuthUser> = request("me", null, token) { user(it.getJSONObject("user")) }
     override suspend fun refresh(refreshToken: String): ApiResult<AuthTokens> =
         request("refresh", JSONObject().put("refreshToken", refreshToken), parse = ::tokens)

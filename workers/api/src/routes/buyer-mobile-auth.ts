@@ -6,7 +6,12 @@ import {qaPasswordEmail,requireQaDatabase} from "../modules/identity/qa-database
 import {generateSecureToken,hashToken} from "../core/security/password.js";
 import {signJwt,verifyJwt} from "../core/security/jwt.js";
 import {parseCookies} from "../core/security/cookies.js";
-import {SqlAuthRateLimiter} from "../modules/identity/rate-limiter.js";
+import {SqlAuthRateLimiter,type AuthAction} from "../modules/identity/rate-limiter.js";
+import {SqlIdentityRepository} from "../modules/identity/identity-repository.js";
+import {createQaPasswordBuyer} from "../modules/identity/qa-password-signup.js";
+import {passwordHasher,requirePasswordKdf,type PasswordHasher} from "../core/security/password-kdf.js";
+import {verifyTurnstileToken,type AuthTurnstileAction} from "../core/security/turnstile.js";
+import {emailSchema,passwordSchema} from "@velnox/validation";
 const origin="https://velshop.pages.dev";
 const b64=/^[A-Za-z0-9_-]{43}$/;
 const hex=/^[a-f0-9]{64}$/;
@@ -31,16 +36,17 @@ async function json(request:Request,fields:string[]){
 function eligible(grant:Grant|null|undefined,email:string):grant is Grant{
  return !!grant&&uuid.test(grant.sid)&&!!grant.user&&uuid.test(grant.user.id)&&grant.user.role==="customer"&&grant.user.email.toLowerCase()===email;
 }
-export function createBuyerMobileAuthRoutes(deps:{db?:(env:Bindings)=>IDatabaseClient;rate?:(db:IDatabaseClient,env:Bindings,ip:string,subject:string)=>Promise<boolean>}={}){
+export function createBuyerMobileAuthRoutes(deps:{db?:(env:Bindings)=>IDatabaseClient;rate?:(db:IDatabaseClient,env:Bindings,ip:string,subject:string,action:AuthAction)=>Promise<boolean>;passwords?:(env:Bindings)=>PasswordHasher;turnstile?:typeof verifyTurnstileToken}={}){
  const routes=new Hono<{Bindings:Bindings;Variables:Variables}>();
  const dbOf=deps.db??(env=>createNeonClient(env.DATABASE_URL!,env.ENVIRONMENT));
- const rate=deps.rate??((db,env,ip,subject)=>new SqlAuthRateLimiter(db,env.AUTH_RATE_LIMIT_KEY!).consume("refresh",ip,subject));
+ const rate=deps.rate??((db,env,ip,subject,action)=>new SqlAuthRateLimiter(db,env.AUTH_RATE_LIMIT_KEY!).consume(action,ip,subject));
  const dbCall=async<T>(db:IDatabaseClient,statement:string,p:unknown[])=> (await db.query<{data:T}>(statement,p)).rows[0]?.data;
  const handle=async(c:any)=>{
   const env=c.env as Bindings,email=qaPasswordEmail(env),path=c.req.path.split("/").at(-1);
   if(env?.BUYER_QA_MOBILE_AUTH_ENABLED!=="1"||env.ENVIRONMENT!=="qa"||!email||!env.DATABASE_URL||!env.AUTH_RATE_LIMIT_KEY)return failure(503,"UNAVAILABLE");
   // Worker is private. Only the exact Pages gateway may call this namespace.
   if(c.req.header("X-Velnox-Mobile-Gateway")!=="v1")return failure(403,"FORBIDDEN");
+  if((path==="authorize"||path==="exchange")&&env.BUYER_QA_MOBILE_BROWSER_ENABLED!=="1")return failure(503,"UNAVAILABLE");
   const browser=path==="authorize",req=c.req.raw as Request;
   if(browser){
    if(c.req.header("Origin")!==origin||c.req.header("Sec-Fetch-Site")==="cross-site"||c.req.header("Authorization"))return failure(403,"FORBIDDEN");
@@ -48,10 +54,10 @@ export function createBuyerMobileAuthRoutes(deps:{db?:(env:Bindings)=>IDatabaseC
   try{
    const secret=identitySecret(env),db=dbOf(env),marker=env.AUTH_QA_DB_MARKER!;
    await requireQaDatabase(env,db);
-   const guard=async(subject:string)=>{
+   const guard=async(subject:string,action:AuthAction="refresh")=>{
     const ip=c.req.header("CF-Connecting-IP");
     if(!ip||!env.AUTH_RATE_LIMIT_KEY||env.AUTH_RATE_LIMIT_KEY.length<32||env.AUTH_RATE_LIMIT_KEY===secret)return false;
-    return rate(db,env,ip,"mobile:"+subject);
+    return rate(db,env,ip,"mobile:"+subject,action);
    };
    const access=async(token:string,native:boolean)=>{
     try{const p=await verifyJwt(token,secret);
@@ -76,6 +82,39 @@ export function createBuyerMobileAuthRoutes(deps:{db?:(env:Bindings)=>IDatabaseC
     return user?.id===p.id&&user.role==="customer"?ok({user}):failure(401,"UNAUTHORIZED");
    }
    if(c.req.method!=="POST")return failure(404,"NOT_FOUND");
+   if(path==="login"||path==="register"){
+    if(c.req.header("Authorization"))return failure(403,"FORBIDDEN");
+    const register=path==="register";
+    const b=await json(req,register?["email","name","password","turnstileToken"]:["email","password","turnstileToken"]);
+    if(!b)return failure(400,"VALIDATION_ERROR");
+    const address=b.email!.trim().toLowerCase(),password=b.password!,human=b.turnstileToken!;
+    if(!emailSchema.safeParse(address).success||address.length>254||!password||password.length>128||
+       !human||human.length>2048|| (register&&(!passwordSchema.min(15).max(128).safeParse(password).success||!b.name?.trim()||b.name.trim().length>100)))
+       return failure(400,"VALIDATION_ERROR");
+    requirePasswordKdf(env);
+    if(!await guard(address,register?"email_start":"login"))return failure(429,"RATE_LIMITED");
+    // Fixed canonical hostname and distinct mobile action, not a caller-controlled Origin.
+    // The backend, never the app, verifies the one-use genuine Turnstile token.
+    const action:AuthTurnstileAction=register?"mobile_password_register":"mobile_password_login";
+    if(!await (deps.turnstile??verifyTurnstileToken)(human,env.TURNSTILE_SECRET_KEY,c.req.header("CF-Connecting-IP"),origin,action))
+       return failure(400,"VALIDATION_ERROR");
+    const passwords=(deps.passwords??passwordHasher)(env);
+    if(register){
+     if(address!==email)return failure(401,"UNAUTHORIZED");
+     const created=await createQaPasswordBuyer(db,env,{email:address,name:b.name!.trim(),password},passwords);
+     return created?Response.json({success:true,data:{message:"Test account created; sign in to continue."}},{status:201,headers}):failure(409,"CONFLICT");
+    }
+    const user=await new SqlIdentityRepository(db,email).findUserByEmail(address);
+    const dummy="$pbkdf2-sha256$i=600000$"+"00".repeat(16)+"$"+"00".repeat(32);
+    const checked=await passwords.verifyPassword(password,user?.password_hash||dummy);
+    if(!user||!user.password_hash||!checked||user.role!=="customer"||user.status!=="active"||user.email.toLowerCase()!==email)
+      return failure(401,"UNAUTHORIZED");
+    const refreshToken=generateSecureToken(32),newHash=await hashToken(refreshToken);
+    const grant=await dbCall<Grant>(db,"SELECT public.buyer_mobile_issue($1,$2,$3,$4,$5) AS data",[marker,user.id,email,user.password_hash,newHash]);
+    if(!eligible(grant,email))return failure(401,"UNAUTHORIZED");
+    const accessToken=await signJwt({sub:grant.user.id,email:grant.user.email,role:"customer",type:"access",sid:grant.sid,iss:"velnox-api",aud:"velnox-marketplace",client:"mobile"},secret,900);
+    return ok({user:grant.user,tokens:{accessToken,refreshToken,tokenType:"Bearer",expiresIn:900}});
+   }
    if(path==="exchange"||path==="refresh"){
     if(c.req.header("Authorization"))return failure(403,"FORBIDDEN");
     const b=await json(req,path==="exchange"?["code","verifier"]:["refreshToken"]);
@@ -102,7 +141,7 @@ export function createBuyerMobileAuthRoutes(deps:{db?:(env:Bindings)=>IDatabaseC
    return failure(404,"NOT_FOUND");
   }catch{return failure(503,"UNAVAILABLE");}
  };
- routes.post("/authorize",handle);routes.post("/exchange",handle);routes.get("/me",handle);routes.post("/refresh",handle);routes.post("/logout",handle);
+ routes.post("/login",handle);routes.post("/register",handle);routes.post("/authorize",handle);routes.post("/exchange",handle);routes.get("/me",handle);routes.post("/refresh",handle);routes.post("/logout",handle);
  return routes;
 }
 export const buyerMobileAuthRoutes=createBuyerMobileAuthRoutes();
