@@ -170,6 +170,7 @@ export default function PortalQaAuth({ portal }: { portal: RolePortal }) {
             {seller&&ready&&(verification.state==="error"||verification.state==="expired")&&<Button type="button" variant="outline" onClick={verification.reset}>{txt("เริ่มยืนยันใหม่","Restart verification")}</Button>}
             <Button type="submit" disabled={!ready||busy||!email||password.length<15||(seller?!verification.ready&&!verification.peek():!/^\d{6}$/.test(totp))} className="h-11 w-full rounded-squircle bg-brand text-white hover:bg-brand-strong">{busy?<Loader2 className="size-4 animate-spin"/>:<Lock className="size-4"/>}{txt("เข้าสู่ระบบ","Sign in")}</Button>
           </form>}
+        {seller&&!session&&<a href="/auth?sandbox=1" className="text-sm text-brand underline">{txt("เข้าสู่ระบบร้านค้า Sandbox","Sandbox seller sign-in")}</a>}
         {error&&<p role="alert" className="rounded-squircle-sm bg-red-50 p-2 text-xs text-red-700">{error}</p>}
       </CardContent>
     </Card>

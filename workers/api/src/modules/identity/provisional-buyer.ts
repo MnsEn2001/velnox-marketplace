@@ -2,7 +2,7 @@ import type { IDatabaseClient } from "../../core/database/db-client.js";
 import type { PasswordHasher } from "../../core/security/password-kdf.js";
 import { generateSecureToken, hashToken } from "../../core/security/password.js";
 
-export type ProvisionalSurface = "web" | "mobile";
+export type ProvisionalSurface = "web" | "mobile" | "seller-web";
 const SHA = /^[0-9a-f]{64}$/;
 const dummyHash = "$pbkdf2-sha256$i=600000$"+"00".repeat(16)+"$"+"00".repeat(32);
 function identityEmail(input: string) {
@@ -11,7 +11,7 @@ function identityEmail(input: string) {
   return email;
 }
 function validSurface(value: ProvisionalSurface) {
-  if (value !== "web" && value !== "mobile") throw new Error("Invalid session surface");
+  if (value !== "web" && value !== "mobile" && value !== "seller-web") throw new Error("Invalid session surface");
 }
 function validPassword(value: string) {
   if (Array.from(value).length < 8 || value.length > 128 || !/[A-Za-z]/.test(value) || !/[0-9]/.test(value)) throw new Error("Invalid account details");

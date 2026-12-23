@@ -1,6 +1,7 @@
 import { publicOnly } from "@velnox/shared/lib/public-catalog";
 import { CenterFlashHost } from "@velnox/shared/lib/flash-toast";
 import { RequireAuth } from "@velnox/shared/components/RequireAuth";
+import { uuid } from "@/lib/provisional-sandbox";
 import { CartProvider } from "@/lib/cart";
 import { CookieConsentProvider } from "@/lib/cookie-consent";
 import { LanguageProvider, useLanguage } from "@/lib/i18n";
@@ -20,7 +21,7 @@ import { IdentityMerge } from "@velnox/shared/lib/track";
 import { Home, ReceiptText, ShoppingCart, Store, User } from "lucide-react";
 import { lazy, useEffect } from "react";
 import { createRoot } from "react-dom/client";
-import { BrowserRouter, Route, Routes, useLocation } from "react-router";
+import { BrowserRouter, Route, Routes, useLocation, Navigate } from "react-router";
 import "../../../packages/shared/src/index.css";
 
 /**
@@ -62,6 +63,16 @@ const ShopProducts = lazy(() => import("@/pages/ShopProducts"));
 const ShopCategories = lazy(() => import("@/pages/ShopCategories"));
 const ShopProductDetail = lazy(() => import("@/pages/ShopProductDetail"));
 const ShopDetail = lazy(() => import("@/pages/ShopDetail"));
+const ShopSandboxCheckout=lazy(()=>import("@/pages/ShopSandboxCheckout"));
+function SandboxReturn({children}:{children:React.ReactNode}){
+  const {search}=useLocation();
+  const c=new URLSearchParams(search).get("checkout");
+  // This flag is never proof of payment. Only the authenticated order endpoint is.
+  if(window.location.origin==="https://velshop.pages.dev"&&(c==="return"||c==="cancel")){
+    try{const orderId=sessionStorage.getItem("velnox.provisional.sandbox.order");if(uuid(orderId))return <Navigate replace to={"/sandbox-checkout?orderId="+encodeURIComponent(orderId)}/>;}catch{}
+  }
+  return children;
+}
 const ShopCart = lazy(() => import("@/pages/ShopCart"));
 const ShopCheckout = lazy(() => import("@/pages/ShopCheckout"));
 const ShopCheckoutSuccess = lazy(() => import("@/pages/ShopCheckoutSuccess"));
@@ -102,7 +113,8 @@ createRoot(document.getElementById("root")!).render(
           <Route path="/categories" element={<ShopCategories />} />
           {!publicOnly && <><Route path="/products/:productId" element={<ShopProductDetail />} />
           <Route path="/shops/:shopId" element={<ShopDetail />} />
-          <Route path="/cart" element={<ShopCart />} />
+          <Route path="/cart" element={<SandboxReturn><ShopCart /></SandboxReturn>} />
+          <Route path="/sandbox-checkout" element={<ShopSandboxCheckout/>}/>
           <Route
             path="/checkout"
             element={
@@ -116,9 +128,9 @@ createRoot(document.getElementById("root")!).render(
           <Route
             path="/orders"
             element={
-              <RequireAuth>
+              <SandboxReturn><RequireAuth>
                 <MyOrders />
-              </RequireAuth>
+              </RequireAuth></SandboxReturn>
             }
           />
           <Route

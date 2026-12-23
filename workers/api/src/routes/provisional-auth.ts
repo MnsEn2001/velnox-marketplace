@@ -2,6 +2,7 @@ import {Hono} from "hono";
 import {bodyLimit} from "hono/body-limit";
 import {createNeonClient,type IDatabaseClient} from "../core/database/db-client.js";
 import type {PasswordHasher} from "../core/security/password-kdf.js";
+import {hashToken} from "../core/security/password.js";
 import {verifyTurnstileToken} from "../core/security/turnstile.js";
 import {SqlAuthRateLimiter} from "../modules/identity/rate-limiter.js";
 import {provisionalKdfReadiness,provisionalPasswordHasher} from "../modules/identity/provisional-password-kdf.js";
@@ -26,9 +27,9 @@ export function createProvisionalAuthRoutes(deps:{
   routes.use("*",bodyLimit({maxSize:4096,onError:()=>reject(413,"VALIDATION_ERROR")}));
   routes.all("/:surface/:operation",async c=>{
     const {surface,operation}=c.req.param();
-    if((surface!=="web"&&surface!=="mobile")||!["status","register","login","me","logout"].includes(operation)
+    if((surface!=="web"&&surface!=="mobile")||!["status","register","login","me","logout","seller","seller-enroll"].includes(operation)
       ||c.req.url.includes("?"))return reject(404,"NOT_FOUND");
-    if(c.req.method!==(["status","me"].includes(operation)?"GET":"POST"))return reject(405,"METHOD_NOT_ALLOWED");
+    if(c.req.method!==(["status","me","seller"].includes(operation)?"GET":"POST"))return reject(405,"METHOD_NOT_ALLOWED");
     if(new URL(c.req.url).origin!==inside||c.req.header("X-Velnox-Provisional-Gateway")!=="1")return reject(403,"FORBIDDEN");
     if(surface==="web"?c.req.header("Origin")!==canonical||!!c.req.header("Authorization"):!!c.req.header("Origin")||!!c.req.header("Cookie"))return reject(403,"FORBIDDEN");
     const env=c.env,key=env.AUTH_RATE_LIMIT_KEY;
@@ -49,6 +50,36 @@ export function createProvisionalAuthRoutes(deps:{
             AND has_function_privilege(to_regprocedure('velnox_provisional_kdf.bcrypt12(text,text)'), 'EXECUTE')
           )) AS ready`,[kdf.mode==="pgcrypto-bcrypt12"]);
         return readiness.rows[0]?.ready?ok({enabled:true,turnstileRequired:true}):reject(503,"UNAVAILABLE");
+      }
+      if(operation==="seller"||operation==="seller-enroll"){
+        if(surface!=="web"||env.AUTH_PROVISIONAL_SELLER_SANDBOX!=="1")return reject(404,"NOT_FOUND");
+        const tokens=(c.req.header("Cookie")??"").split(";").map(v=>v.trim()).filter(v=>v.startsWith(cookieName+"="));
+        const token=tokens.length===1?tokens[0]?.slice(cookieName.length+1):undefined;
+        if(!token||!opaque.test(token))return reject(401,"UNAUTHORIZED");
+        const digest=await hashToken(token);
+        if(operation==="seller"){
+          const session=(await db.query<{active:boolean}>(`SELECT EXISTS (
+            SELECT 1 FROM velnox_provisional.sessions s JOIN velnox_provisional.accounts a
+              ON a.id=s.account_id AND a.lease_id=s.lease_id
+            WHERE s.token_hash=$1 AND s.surface='web' AND s.expires_at>statement_timestamp()
+              AND a.expires_at>statement_timestamp()
+          ) AS active`,[digest])).rows[0]?.active;
+          if(!session)return reject(401,"UNAUTHORIZED");
+          const {rows}=await db.query<{shop:unknown;balance:unknown}>(`SELECT
+            velnox_provisional_seller.my_shop($1) AS shop,velnox_provisional_seller.my_test_balance($1) AS balance`,[digest]);
+          const balance=rows[0]?.balance??null;
+          return ok({shop:rows[0]?.shop??null,balanceAvailable:balance!==null,balance});
+        }
+        if(!/^application\/json(?:;|$)/i.test(c.req.header("Content-Type")??""))return reject(400,"VALIDATION_ERROR");
+        const body=await c.req.json().catch(()=>null);
+        const name=typeof body?.name==="string"?body.name.trim():"";
+        if(!body||Object.keys(body).length!==2||body.acceptSandboxOnly!==true||name.length<2||
+           name.length>80||/[\u0000-\u001f\u007f]/u.test(name))return reject(400,"VALIDATION_ERROR");
+        const ip=c.req.header("CF-Connecting-IP");
+        if(!ip||!/^[0-9a-f:.]{3,45}$/i.test(ip))return reject(503,"UNAVAILABLE");
+        if(!await new SqlAuthRateLimiter(db,key).consume("email_start",ip,"provisional-seller:"+digest))return reject(429,"RATE_LIMITED");
+        const {rows}=await db.query<{shop:unknown}>("SELECT velnox_provisional_seller.enroll($1,$2) AS shop",[digest,name]);
+        return rows[0]?.shop?ok({shop:rows[0].shop,balanceAvailable:false}):reject(401,"UNAUTHORIZED");
       }
       const service=new ProvisionalBuyerAccounts(db,deps.passwords?.(env)??provisionalPasswordHasher(env,db),kdf.dummy);
       if(operation==="register"||operation==="login"){

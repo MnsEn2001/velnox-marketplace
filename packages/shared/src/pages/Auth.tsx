@@ -1,4 +1,6 @@
 import { Button } from "@velnox/shared/components/ui/button";
+import ProvisionalSellerAuth from "./ProvisionalSellerAuth";
+import ProvisionalSellerEnroll from "./ProvisionalSellerEnroll";
 import PortalQaAuth, { portalQaKind } from "./PortalQaAuth";
 import {
   Card,
@@ -616,7 +618,7 @@ function Auth() {
     return <div className="min-h-screen flex flex-col items-center justify-center bg-background px-4"><Card className="w-full max-w-md"><CardHeader><Logo/><CardTitle>เข้าสู่ระบบทดสอบสำเร็จ</CardTitle><CardDescription>บัญชีทดสอบบนฐานข้อมูลหลัก ยังไม่สามารถซื้อขายหรือเข้าถึงหลังบ้านได้</CardDescription></CardHeader><CardContent className="grid gap-3"><p>{qaSession.name}</p><p className="text-sm break-all">{qaSession.email}</p><p className="text-sm">บทบาท: {qaSession.role}</p>{error&&<p role="alert">{error}</p>}<Button disabled={qaSessionBusy} onClick={logoutQa}>ออกจากระบบทดสอบ</Button></CardContent></Card></div>;
   }
   if(provisional&&provisionalSession){
-    return <div className="min-h-screen flex flex-col items-center justify-center bg-background px-4"><Card className="w-full max-w-md"><CardHeader><Logo/><CardTitle>{lang==="th"?"เข้าสู่ระบบแล้ว":"Signed in"}</CardTitle><CardDescription>{lang==="th"?"ยังไม่ได้ยืนยันอีเมล: ดูสินค้าได้ แต่ยังซื้อขาย ชำระเงิน หรือเข้าถึงระบบส่วนตัวไม่ได้":"Email unverified: browsing only. Checkout, payments and private actions are unavailable."}</CardDescription></CardHeader><CardContent className="grid gap-3"><p>{provisionalSession.name}</p><p className="text-sm break-all">{provisionalSession.email}</p>{error&&<p role="alert">{error}</p>}<Button onClick={()=>navigate("/")}>{lang==="th"?"ดูสินค้า":"Browse products"}</Button><Button variant="outline" disabled={submitting} onClick={logoutProvisional}>{lang==="th"?"ออกจากระบบ":"Sign out"}</Button></CardContent></Card></div>;
+    return <div className="min-h-screen flex flex-col items-center justify-center bg-background px-4"><Card className="w-full max-w-md"><CardHeader><Logo/><CardTitle>{lang==="th"?"เข้าสู่ระบบแล้ว":"Signed in"}</CardTitle><CardDescription>{lang==="th"?"บัญชี Velnox ยังไม่ยืนยันอีเมล สิทธิ์การจองอีเมลหมดอายุใน 30 วัน ดูสินค้าและทดสอบเฉพาะ Sandbox เมื่อพร้อม ไม่รับชำระเงินจริงหรือเข้าถึงระบบส่วนตัว":"Email unverified. Email claim expires in 30 days. Browse and eligible Sandbox tests only; no real payments or private actions."}</CardDescription></CardHeader><CardContent className="grid gap-3"><p>{provisionalSession.name}</p><p className="text-sm break-all">{provisionalSession.email}</p><ProvisionalSellerEnroll thai={lang==="th"}/>{error&&<p role="alert">{error}</p>}<Button onClick={()=>navigate("/")}>{lang==="th"?"ดูสินค้า":"Browse products"}</Button><Button variant="outline" disabled={submitting} onClick={logoutProvisional}>{lang==="th"?"ออกจากระบบ":"Sign out"}</Button></CardContent></Card></div>;
   }
   if (provisional ? provisionalSessionLoading : authLoading || isAuthenticated) {
     return (
@@ -779,7 +781,7 @@ function Auth() {
           </CardHeader>
 
           <CardContent className="grid gap-2.5 px-4 pb-3 pt-2.5">
-            {provisional&&<div role="status" className="rounded-squircle-sm bg-amber-50 px-3 py-2 text-xs text-amber-900">{lang==="th"?"บัญชีทดสอบบนฐานข้อมูลหลัก ยังไม่ยืนยันอีเมล ใช้ดูสินค้าเท่านั้น ยังไม่เปิดซื้อขายหรือรับชำระเงินจริง":"Prelaunch account: email unverified, browse only. Checkout and real payment unavailable."}</div>}
+            {provisional&&<div role="status" className="rounded-squircle-sm bg-amber-50 px-3 py-2 text-xs text-amber-900">{lang==="th"?"บัญชี Velnox ยังไม่ยืนยันอีเมล สิทธิ์การจองอีเมลหมดอายุใน 30 วัน เปิดให้ดูสินค้าและทดสอบเฉพาะ Sandbox เมื่อพร้อม ไม่รับชำระเงินจริง":"Velnox account: email unverified. Email claim expires in 30 days. Browsing and eligible Sandbox tests only; no real payments."}</div>}
             {provisionalNotice&&<p role="status" className="text-xs text-brand-strong">{lang==="th"?"รับคำขอสมัครแล้ว หากเป็นบัญชีใหม่ กรุณาเข้าสู่ระบบ":"Registration request accepted. If this was a new account, please sign in."}</p>}
             {qaPilot&&<div role="status" className="rounded-squircle-sm bg-amber-50 px-3 py-2 text-xs text-amber-900">สำหรับทดสอบเท่านั้น: ใช้บัญชีที่ได้รับอนุญาตบนฐานข้อมูลหลัก ยังไม่รับชำระเงินจริง ห้ามใช้รหัสผ่านที่ใช้กับบริการอื่น{qaPasswordSignup&&" · สมัครโดยไม่ยืนยันว่าเป็นเจ้าของอีเมล"}</div>}
             {!readinessLoading && !modeAvailable && <div role="status" className="rounded-squircle-sm bg-slate-100 px-3 py-2 text-xs text-slate-600">{t(isCenter ? "auth.staffUnavailable" : "auth.serviceUnavailable")}</div>}
@@ -1039,7 +1041,7 @@ export default function AuthPage() {
     import.meta.env.VITE_PORTAL_QA_AUTH === "1");
   return (
     <Suspense>
-      {portal ? <PortalQaAuth portal={portal} /> : <Auth />}
+      {typeof window!=="undefined"&&window.location.origin==="https://velseller.pages.dev"&&new URLSearchParams(window.location.search).get("sandbox")==="1" ? <ProvisionalSellerAuth/> : portal ? <PortalQaAuth portal={portal} /> : <Auth />}
     </Suspense>
   );
 }

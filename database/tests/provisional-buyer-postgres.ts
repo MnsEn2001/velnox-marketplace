@@ -1,9 +1,12 @@
+import {randomUUID} from "node:crypto";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { ProvisionalBuyerAccounts } from "../../workers/api/src/modules/identity/provisional-buyer.ts";
 import { hashPassword, verifyPassword } from "../../workers/api/src/core/security/password.ts";
 import {Hono} from "hono";
+import {createProvisionalSellerPortal} from "../../workers/api/src/routes/provisional-seller-portal.ts";
+import {provisionalSellerGateway} from "../../packages/shared/cloudflare/provisional-seller-gateway.mjs";
 import {createProvisionalAuthRoutes} from "../../workers/api/src/routes/provisional-auth.ts";
 import {verifyTurnstileToken} from "../../workers/api/src/core/security/turnstile.ts";
 import {provisionalAuthGateway} from "../../packages/shared/cloudflare/provisional-auth-gateway.mjs";
@@ -22,6 +25,10 @@ try{
   await client.query(readFileSync("database/clean-migrations/0010_identity_verification_limits.sql","utf8"));
   await client.query(readFileSync("database/clean-migrations/0024_provisional_buyer_accounts.sql","utf8"));
   await client.query(readFileSync("database/clean-migrations/0026_provisional_bcrypt12_kdf.sql","utf8"));
+  await client.query(readFileSync("database/clean-migrations/0028_provisional_sandbox_seller.sql","utf8"));
+  for(const migration of ["0002_marketplace_core.sql","0027_provisional_sandbox_boundary.sql","0029_provisional_sandbox_orders.sql","0030_provisional_test_credit_ledger.sql","0031_provisional_seller_portal_sessions.sql"]){
+    await client.query(readFileSync("database/clean-migrations/"+migration,"utf8"));
+  }
   const kdfArgs:unknown[][]=[];
   const db:IDatabaseClient={
     async query<T>(sql:string,params?:unknown[]){
@@ -70,11 +77,18 @@ try{
       return Response.json({success:true,hostname:"velshop.pages.dev",action:payload.get("response")});
     })
   }));
+  app.route("/api/provisional-seller",createProvisionalSellerPortal({db:()=>db,
+    verify:(token,key,ip,host,action)=>verifyTurnstileToken(token,key,ip,host,action,async (_url,options)=>{
+      const payload=options?.body as URLSearchParams;
+      const challenge=payload.get("response");
+      return Response.json({success:true,hostname:challenge==="seller-login"?"velseller.pages.dev":"velshop.pages.dev",action:"password_login"});
+    })
+  }));
   const canon="https://velshop.pages.dev";
   const webEnv:Bindings={ENVIRONMENT:"test",AUTH_PROVISIONAL_SIGNUP_ENABLED:"0",DATABASE_URL:"unused-local-injected",AUTH_PROVISIONAL_DATABASE_URL:"unused-local-injected",
     AUTH_RATE_LIMIT_KEY:"synthetic-rate-limit-key-at-least-32-characters",TURNSTILE_SECRET_KEY:"synthetic-challenge-key"};
   const call=(surface:string,op:string,body?:unknown,headers:Record<string,string>={},site=canon)=>{
-    const read=op==="status"||op==="me";
+    const read=op==="status"||op==="me"||op==="seller";
     return provisionalAuthGateway({request:new Request(site+"/api/"+surface+"/provisional/"+op,{
       method:read?"GET":"POST",headers:{"CF-Connecting-IP":"192.0.2.123",
         ...(surface==="auth"?{Origin:site}:{}),...(body?{"Content-Type":"application/json"}:{}),...headers},
@@ -106,6 +120,103 @@ try{
   assert.equal((await call("mobile-auth","logout",undefined,bearer)).status,200);
   assert.equal((await call("mobile-auth","me",undefined,bearer)).status,401);
   assert.equal((await call("auth","me",undefined,{Cookie:webCookie})).status,200);
+  const ownerHeaders={Cookie:webCookie};
+  assert.equal((await call("auth","seller",undefined,ownerHeaders)).status,404);
+  webEnv.AUTH_PROVISIONAL_SELLER_SANDBOX="1";
+  assert.equal((await call("auth","seller")).status,401);
+  assert.deepEqual((await (await call("auth","seller",undefined,ownerHeaders)).json()).data,{shop:null,balanceAvailable:false,balance:null});
+  assert.equal((await call("auth","seller-enroll",{name:"Demo Thai Shop",acceptSandboxOnly:false},ownerHeaders)).status,400);
+  assert.equal((await call("mobile-auth","seller",undefined,bearer)).status,404);
+  const enrollment=await call("auth","seller-enroll",{name:"Demo Thai Shop",acceptSandboxOnly:true},ownerHeaders);
+  assert.equal(enrollment.status,200);
+  const shop=(await enrollment.json()).data.shop;
+  assert.equal(shop.name,"Demo Thai Shop");
+  assert.equal(shop.sandboxOnly,true);
+  const duplicate=await call("auth","seller-enroll",{name:"Should Not Rename",acceptSandboxOnly:true},ownerHeaders);
+  assert.equal((await duplicate.json()).data.shop.id,shop.id);
+  assert.equal((await (await call("auth","seller",undefined,ownerHeaders)).json()).data.shop.name,"Demo Thai Shop");
+  const secondToken=await service.login("web",email,"Different!Pass1");
+  assert(secondToken);
+  const secondHeaders={Cookie:"velnox_provisional="+secondToken};
+  assert.deepEqual((await (await call("auth","seller",undefined,secondHeaders)).json()).data,{shop:null,balanceAvailable:false,balance:null});
+  const balance=async(headers:Record<string,string>)=>(await (await call("auth","seller",undefined,headers)).json()).data.balance;
+  assert.deepEqual(await balance(ownerHeaders),{currency:"THB",testOnly:true,withdrawable:false,totalSatang:"0"});
+  const publicOwner=randomUUID(),publicSeller=randomUUID(),publicShop=randomUUID(),category=randomUUID(),product=randomUUID(),rate=randomUUID();
+  await client.query("INSERT INTO public.users(id,email) VALUES($1,'catalog-supplier@example.invalid')",[publicOwner]);
+  await client.query("INSERT INTO public.sellers(id,user_id,business_name,business_type,verification_status) VALUES($1,$2,'Catalog','individual','verified')",[publicSeller,publicOwner]);
+  await client.query("INSERT INTO public.shops(id,seller_id,name,slug) VALUES($1,$2,'Catalog',$1::uuid::text)",[publicShop,publicSeller]);
+  await client.query("INSERT INTO public.categories(id,name,slug) VALUES($1,'Catalog',$1::uuid::text)",[category]);
+  await client.query("INSERT INTO public.products(id,shop_id,category_id,name,slug,price,status,total_quantity) VALUES($1,$2,$3,'Catalog',$1::uuid::text,10111,'published',75)",[product,publicShop,category]);
+  await client.query("INSERT INTO velnox_sandbox.product_test_inventory(product_id,test_units,enabled) VALUES($1,7,true)",[product]);
+  await client.query("INSERT INTO velnox_sandbox.delivery_rates(id,shop_id,postal_prefix,carrier_label,service_label,fee_satang,enabled) VALUES($1,$2,'10','Sandbox','Test',500,true)",[rate,publicShop]);
+  const createOrder=async()=>{
+    const quote=randomUUID(),order=randomUUID(),tag=order.replaceAll("-","");
+    const session="cs_test_"+tag,event="evt_"+tag,intent="pi_"+tag;
+    await client.query(`INSERT INTO velnox_sandbox.checkout_quotes
+      (id,lease_id,cart_revision,product_id,shop_id,quantity,unit_satang,rate_id,postal_code,carrier_label,service_label,shipping_satang,amount_satang)
+      VALUES($1,$2,$3,$4,$5,1,10111,$6,'10100','Sandbox','Test',500,10600)`,[quote,after.accountId,randomUUID(),product,publicShop,rate]);
+    await client.query("INSERT INTO velnox_sandbox.checkout_orders(id,quote_id,lease_id) VALUES($1,$2,$3)",[order,quote,after.accountId]);
+    await client.query("UPDATE velnox_sandbox.checkout_orders SET stripe_session_id=$2,status='open' WHERE id=$1",[order,session]);
+    await client.query("INSERT INTO velnox_sandbox.checkout_events(id,order_id,stripe_session_id,event_type) VALUES($1,$2,$3,'checkout.session.completed')",[event,order,session]);
+    return {order,session,event,intent};
+  };
+  const markPaid=(o:Awaited<ReturnType<typeof createOrder>>)=>client.query("UPDATE velnox_sandbox.checkout_orders SET status='paid',stripe_payment_intent_id=$2 WHERE id=$1",[o.order,o.intent]);
+  const credit=async(o:Awaited<ReturnType<typeof createOrder>>,amount=10600)=>(await client.query(
+    "SELECT velnox_provisional_seller.record_test_credit($1,$2,$3,$4,$5) AS created",[o.order,o.event,o.session,o.intent,amount])).rows[0].created;
+  const unallocated=await createOrder();
+  await markPaid(unallocated);
+  assert.equal(await credit(unallocated),false);
+  await client.query("INSERT INTO velnox_provisional_seller.inventory_allocations(product_id,shop_id,enabled) VALUES($1,$2,true)",[product,shop.id]);
+  assert.equal(await credit(unallocated),false,"late allocation cannot credit an old order");
+  const allocated=await createOrder();
+  await assert.rejects(credit(allocated),{code:"22023"});
+  await markPaid(allocated);
+  await assert.rejects(credit(allocated,10601),{code:"22023"});
+  await assert.rejects(credit({...allocated,session:"cs_live_wrong"}),{code:"22023"});
+  await client.query("UPDATE velnox_provisional_seller.inventory_allocations SET enabled=false WHERE product_id=$1",[product]);
+  assert.equal(await credit(allocated),true);
+  assert.equal(await credit(allocated),false,"duplicate must not append");
+  assert.deepEqual(await balance(ownerHeaders),{currency:"THB",testOnly:true,withdrawable:false,totalSatang:"10111"});
+  assert.equal(await balance(secondHeaders),null);
+  await assert.rejects(client.query("DELETE FROM velnox_provisional_seller.test_credits"),{code:"55000"});
+  assert.equal((await client.query("SELECT total_quantity FROM public.products WHERE id=$1",[product])).rows[0].total_quantity,75);
+  const sellerOrigin="https://velseller.pages.dev";
+  const sellerCall=(op:string,body?:unknown,headers:Record<string,string>={},site=sellerOrigin)=>{
+    const read=op==="status"||op==="me";
+    return provisionalSellerGateway({request:new Request(site+"/api/auth/provisional-seller/"+op,{
+      method:read?"GET":"POST",headers:{"CF-Connecting-IP":"192.0.2.124",Origin:site,
+        ...(body?{"Content-Type":"application/json"}:{}),...headers},
+      body:body?JSON.stringify(body):undefined}),env:{VELNOX_API:{fetch:request=>app.fetch(request,webEnv)}}});
+  };
+  assert.equal((await sellerCall("status")).status,503);
+  webEnv.AUTH_PROVISIONAL_SELLER_WEB="1";
+  assert.deepEqual((await (await sellerCall("status")).json()).data,{enabled:true,turnstileRequired:true});
+  assert.equal((await sellerCall("me",undefined,ownerHeaders)).status,401);
+  const sellerBody={email:apiEmail,password:apiPass,turnstileToken:"seller-login"};
+  assert.equal((await sellerCall("login",sellerBody,{},canon)).status,404);
+  assert.equal((await sellerCall("login",{...sellerBody,turnstileToken:"wrong-host"})).status,400);
+  assert.equal((await sellerCall("login",{...sellerBody,email,password:"Different!Pass1"})).status,401);
+  const sellerLogin=await sellerCall("login",sellerBody);
+  assert.equal(sellerLogin.status,200);
+  const sellerCookie=sellerLogin.headers.get("Set-Cookie")!.split(";")[0]!;
+  assert.match(sellerCookie,/^velnox_provisional_seller=[0-9a-f]{64}$/);
+  assert.equal((await sellerLogin.json()).data.balance.totalSatang,"10111");
+  assert.equal((await sellerCall("me",undefined,{Cookie:sellerCookie})).status,200);
+  assert.equal((await call("auth","me",undefined,{Cookie:sellerCookie})).status,401);
+  assert.equal((await sellerCall("logout",undefined,{Cookie:sellerCookie})).status,200);
+  assert.equal((await sellerCall("me",undefined,{Cookie:sellerCookie})).status,401);
+  assert.equal((await call("auth","me",undefined,ownerHeaders)).status,200);
+  console.log("PASS canonical VelSeller separately-scoped login, hostname-bound challenge, own scoped credit, no buyer-cookie or role exposure");
+  console.log("PASS allocated paid test receipts credit merchandise once; unknown, late, cross-tenant and mutable credits denied");
+  assert.equal((await client.query("SELECT count(*)::int AS n FROM velnox_provisional_seller.shops")).rows[0].n,1);
+  assert.equal((await client.query("SELECT count(*)::int AS n FROM public.users WHERE role<>'customer'")).rows[0].n,0);
+  await client.query("UPDATE velnox_provisional.accounts SET expires_at=now()-interval '1 second' WHERE email=$1",[apiEmail]);
+  assert.equal((await call("auth","seller",undefined,ownerHeaders)).status,401);
+  await service.register({email:apiEmail,name:"Reclaimed Buyer",password:apiPass});
+  const successor=await service.login("web",apiEmail,apiPass);
+  assert(successor);
+  assert.deepEqual((await (await call("auth","seller",undefined,{Cookie:"velnox_provisional="+successor})).json()).data,{shop:null,balanceAvailable:false,balance:null});
+  console.log("PASS sandbox-only enrollment, idempotent same-lease ownership, tenant/surface isolation, no live roles, no inherited shop after expiry");
   assert.match((await call("auth","logout",undefined,{Cookie:webCookie})).headers.get("Set-Cookie")!,/Max-Age=0/);
   for(let i=0;i<7;i++) await call("auth","login",{email:apiEmail,password:apiPass,turnstileToken:"wrong_action"});
   assert.equal((await call("mobile-auth","login",{email:apiEmail,password:apiPass,turnstileToken:"mobile_password_login"})).status,429);

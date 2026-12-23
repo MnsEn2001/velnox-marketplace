@@ -14,7 +14,7 @@ export type VerifiedSandboxEvent = {eventId:string;type:CheckoutEventType;batchI
 const fail=(code:string,msg:string,status=409):never=>{throw new SandboxCheckoutError(status,code,msg);};
 
 export class StripeSandboxClient {
- constructor(private readonly key:string,private readonly paymentMethodConfiguration:string,private readonly send:(input:string,init:RequestInit)=>Promise<Response>=fetch){
+ constructor(private readonly key:string,private readonly paymentMethodConfiguration:string,private readonly send:(input:string,init:RequestInit)=>Promise<Response>=globalThis.fetch.bind(globalThis),private readonly returnFlow:"qa"|"provisional"="qa"){
   // Sandbox never opens with live/unknown keys. Only a dedicated, approved
   // configuration with synchronous methods should be activated; delayed methods
   // still require webhooks and hold stock until terminal state.
@@ -38,18 +38,19 @@ export class StripeSandboxClient {
     "metadata[checkout_batch_id]":batch.id,
     "payment_intent_data[metadata][checkout_batch_id]":batch.id,
     "adaptive_pricing[enabled]":"false",
-    success_url:"https://velshop.pages.dev/orders?checkout=return",
-    cancel_url:"https://velshop.pages.dev/cart?checkout=cancel",
+    success_url:this.returnFlow==="provisional"?"https://velshop.pages.dev/sandbox-checkout?orderId="+batch.id:"https://velshop.pages.dev/orders?checkout=return",
+    cancel_url:this.returnFlow==="provisional"?"https://velshop.pages.dev/sandbox-checkout?orderId="+batch.id:"https://velshop.pages.dev/cart?checkout=cancel",
     expires_at:String(expiresAt),
     integration_identifier:"velnox-sandbox-bxevqfkt",
   });
   // Do not send email, shipping address, cookies, user's amount or payment information.
   // Stable provider idempotency key: retries after ambiguity must use this exact batch.
-  const res=await this.send("https://api.stripe.com/v1/checkout/sessions",{
-    method:"POST",redirect:"error",signal:AbortSignal.timeout(15000),
+  const controller=new AbortController();const deadline=setTimeout(()=>controller.abort(),15000);
+  let res:Response;try{res=await this.send("https://api.stripe.com/v1/checkout/sessions",{
+    method:"POST",redirect:"error",signal:controller.signal,
     headers:{Authorization:"Bearer "+this.key,"Content-Type":"application/x-www-form-urlencoded",
       "Stripe-Version":"2026-11-18.endive","Idempotency-Key":"velnox-sandbox-checkout-"+batch.id},body:params,
-  });
+  });}finally{clearTimeout(deadline);}
   if(!res.ok)fail("STRIPE_NOT_READY","Sandbox checkout is unavailable. Do not create a new reservation until reconciled.",503);
   const x=await res.json() as Record<string,any>;
   if(x.object!=="checkout.session"||x.livemode!==false||!SESSION.test(x.id)||x.amount_total!==batch.amountSatang||x.currency!=="thb"||
