@@ -732,4 +732,18 @@
     <string name="qa_bot_retry">Retry</string>
     <string name="qa_bot_verification_failed">Security verification failed or expired. Verify again.</string>
     <string name="qa_form_or_verification_failed">Request not accepted. Check the form and complete verification again.</string>
+    <string name="delivery_preview_title">Delivery preview</string>
+    <string name="delivery_preview_notice">Choose your carrier. Server-priced preview only; no order created.</string>
+    <string name="delivery_choose_address">Add or select a delivery address.</string>
+    <string name="delivery_no_offers">No configured delivery offers for this address.</string>
+    <string name="delivery_offer_changed">Delivery options changed. Select again.</string>
+    <string name="delivery_cart_changed">Cart changed. Review your items.</string>
+    <string name="delivery_unavailable">Delivery preview unavailable. Try again.</string>
+    <string name="delivery_days">%1$d–%2$d days</string>
+    <string name="delivery_subtotal">Merchandise subtotal</string>
+    <string name="delivery_shipping">Shipping</string>
+    <string name="delivery_rounding">Rounding discount</string>
+    <string name="delivery_total">Preview total</string>
+    <string name="delivery_select_each_shop">Select a carrier for each shop</string>
+    <string name="delivery_payment_unavailable">Payment unavailable</string>
 </resources>

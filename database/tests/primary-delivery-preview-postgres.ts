@@ -1,0 +1,87 @@
+import assert from "node:assert/strict";
+import {readFileSync} from "node:fs";
+import {randomBytes,randomUUID} from "node:crypto";
+import {createRequire} from "node:module";
+import {Hono} from "hono";
+import {primaryBuyerGateway} from "../../packages/shared/cloudflare/primary-buyer-gateway.mjs";
+import {createPrimaryDeliveryPreviewRoutes} from "../../workers/api/src/routes/primary-delivery-preview.ts";
+import {BuyerShippingService} from "../../workers/api/src/modules/shipping/buyer-shipping.ts";
+import {hashToken} from "../../workers/api/src/core/security/password.ts";
+import type {IDatabaseClient} from "../../workers/api/src/core/database/db-client.ts";
+const require=createRequire(import.meta.url);
+assert.equal(process.env.VELNOX_PROVISIONAL_DISPOSABLE,"1");
+const port=Number(process.env.VELNOX_PROVISIONAL_PORT);
+assert(Number.isSafeInteger(port)&&port>1024&&port<65536);
+const pg=require(process.env.VELNOX_PROVISIONAL_PG_MODULE||"pg");
+const client=new pg.Client({host:"127.0.0.1",port,user:"velnox_qa",database:"postgres",ssl:false});
+await client.connect();
+try{
+ for(const sql of ["0001_identity.sql","0002_marketplace_core.sql","0003_commerce_core.sql","0004_payment_ledger.sql",
+ "0010_identity_verification_limits.sql","0011_buyer_shipping.sql","0024_provisional_buyer_accounts.sql","0033_primary_marketplace_accounts.sql","0039_primary_delivery_preview.sql"])
+  await client.query(readFileSync("database/clean-migrations/"+sql,"utf8"));
+ const db:IDatabaseClient={async query<T>(sql:string,params?:unknown[]){
+  const r=await client.query(sql,params);return {rows:r.rows as T[],rowCount:r.rowCount??0};
+ },async transaction(){throw new Error("No commerce transaction permitted here");}};
+ const api=new Hono();api.route("/api/primary-delivery",createPrimaryDeliveryPreviewRoutes({database:()=>db}));
+ const environment={AUTH_PRIMARY_MARKETPLACE_ENABLED:"1",PRIMARY_DELIVERY_PREVIEW_ENABLED:"0",AUTH_PROVISIONAL_DATABASE_URL:"injected-loopback"};
+ const gatewayEnv={VELNOX_API:{fetch:(request:Request)=>api.fetch(request,environment)}},origin="https://velshop.pages.dev";
+ async function account(email:string){
+  const passwordHash="$velnox-bcrypt12-hmac-v1$$2a$12$"+".".repeat(53),web=randomBytes(32).toString("hex"),mobile=randomBytes(32).toString("hex");
+  const id=(await client.query("SELECT velnox_marketplace_auth.register_buyer($1,'Fixture Buyer',$2) id",[email,passwordHash])).rows[0].id;
+  for(const [token,surface] of [[web,"web"],[mobile,"mobile"]]){
+   assert((await client.query("SELECT velnox_marketplace_auth.issue_session($1,$2,$3,$4) ok",[id,passwordHash,await hashToken(token),surface])).rows[0].ok);
+  }
+  const address=(await client.query("INSERT INTO public.addresses(user_id,recipient_name,phone,line1,city,postal_code) VALUES($1,'Fixture','000000000','Fixture Lane','Bangkok','10100') RETURNING id",[id])).rows[0].id;
+  return {id,web,mobile,address};
+ }
+ const a=await account("buyer-one@example.invalid"),b=await account("buyer-two@example.invalid");
+ const supplier=randomUUID(),seller=randomUUID(),shop=randomUUID(),product=randomUUID();
+ await client.query("INSERT INTO public.users(id,email) VALUES($1,'supplier@example.invalid')",[supplier]);
+ await client.query("INSERT INTO public.sellers(id,user_id,business_name,business_type,verification_status) VALUES($1,$2,'Fixture supplier','individual','verified')",[seller,supplier]);
+ await client.query("INSERT INTO public.shops(id,seller_id,name,slug) VALUES($1,$2,'Fixture shop',$1::uuid::text)",[shop,seller]);
+ await client.query("INSERT INTO public.products(id,shop_id,category_id,name,slug,price,status,total_quantity) VALUES($1,$2,'00000000-0000-0000-0000-000000000001','Fixture product',$1::uuid::text,10035,'published',10)",[product,shop]);
+ const cart=(await client.query("INSERT INTO public.carts(user_id) VALUES($1) RETURNING id",[a.id])).rows[0].id;
+ const item=(await client.query("INSERT INTO public.cart_items(cart_id,product_id,quantity) VALUES($1,$2,2) RETURNING id",[cart,product])).rows[0].id;
+ const call=(body:unknown,token=a.web,mobile=false,base=origin)=>primaryBuyerGateway({request:new Request(base+
+  "/api/"+(mobile?"mobile-auth":"auth")+"/provisional/commerce/shipping/quote",{method:"POST",
+  headers:{"Content-Type":"application/json",...(mobile?{Authorization:"Bearer "+token}:{Origin:base,Cookie:"velnox_provisional="+token})},
+  body:JSON.stringify(body)}),env:gatewayEnv});
+ const request={addressId:a.address,cartItemIds:[item],selections:[]};
+ assert.equal((await call(request)).status,503);
+ environment.PRIMARY_DELIVERY_PREVIEW_ENABLED="1";
+ assert.equal((await call({...request,addressId:b.address})).status,404);
+ assert.equal((await call(request,b.web)).status,404);
+ const noOffers=await call(request);
+ assert.equal(noOffers.status,422);assert.equal((await noOffers.json()).error.code,"NO_DELIVERY_OFFERS");
+ async function rate(carrier:string,fee:number,testOnly:boolean,prefix="10"){
+  return (await client.query("INSERT INTO public.platform_delivery_offers(shop_id,carrier_code,service_code,carrier_name,service_name,postal_prefix,fee_satang,min_days,max_days,valid_until,active,is_test) VALUES($1,$2,'std',$2,'Standard',$3,$4,1,3,now()+interval '1 hour',true,$5) RETURNING id",[shop,carrier,prefix,fee,testOnly])).rows[0].id;
+ }
+ const excluded=await rate("qa",500,true),chosen=await rate("carrier_a",3000,false);
+ await rate("carrier_b",4500,false);
+ const discovery=(await (await call(request)).json()).data;
+ assert.equal(discovery.testOnly,false);assert.equal(discovery.total,null);assert.equal(discovery.previewOnly,true);
+ assert.equal(discovery.shops[0].options.length,2);
+ const selection={...request,selections:[{shopId:shop,offerId:chosen}]};
+ const selected=(await (await call(selection)).json()).data;
+ assert.equal(selected.subtotal,"200.70");assert.equal(selected.shippingTotal,"30.00");assert.equal(selected.discount,"0.70");
+ assert.equal(selected.total,"230.00");assert.equal(selected.quoteId,null);assert.equal(selected.checkoutReady,false);
+ assert.equal((await (await call(selection,a.mobile,true)).json()).data.total,"230.00");
+ assert.equal((await call({...request,selections:[{shopId:shop,offerId:excluded}]})).status,409);
+ assert.equal((await call({...request,cartItemIds:[randomUUID()]})).status,409);
+ assert.equal((await client.query("SELECT count(*)::int n FROM public.buyer_shipping_quotes")).rows[0].n,0);
+ assert.equal((await client.query("SELECT count(*)::int n FROM public.orders")).rows[0].n,0);
+ assert.equal((await client.query("SELECT reserved_quantity FROM public.products WHERE id=$1",[product])).rows[0].reserved_quantity,0);
+ // Existing primary pricing engine independently agrees using the same real fixture.
+ const comparison=await new BuyerShippingService(db,false).quote(a.id,selection);
+ assert.equal(comparison.total,selected.total);assert.equal(comparison.discount,selected.discount);
+ await client.query("CREATE ROLE delivery_preview_api");
+ await client.query("GRANT USAGE ON SCHEMA velnox_marketplace_auth TO delivery_preview_api");
+ await client.query("GRANT EXECUTE ON FUNCTION velnox_marketplace_auth.primary_delivery_preview(text,text,uuid,uuid[],uuid,uuid,int,jsonb) TO delivery_preview_api");
+ await client.query("SET ROLE delivery_preview_api");
+ try{
+  assert.equal((await call(selection)).status,200);
+  await assert.rejects(client.query("SELECT * FROM public.addresses"),{code:"42501"});
+  await assert.rejects(client.query("UPDATE public.products SET reserved_quantity=1 WHERE id=$1",[product]),{code:"42501"});
+ }finally{await client.query("RESET ROLE");}
+ console.log("PASS primary Pages web/mobile -> Hono -> real PostgreSQL: actual designated non-test delivery rates only, owner/address/cart scope, selected carrier and whole-THB parity, no quotes/orders/payment/stock writes, EXECUTE-only runtime");
+}finally{await client.end();}

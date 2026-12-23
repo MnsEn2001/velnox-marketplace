@@ -623,7 +623,7 @@ private fun CheckoutBar(
     ) {
         Column(modifier = Modifier.weight(1f)) {
             Text(
-                text = stringResource(R.string.cart_total),
+                text = stringResource(if(com.velnox.app.BuildConfig.QA_CATALOG_ONLY) R.string.delivery_subtotal else R.string.cart_total),
                 style = Text2xs,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )

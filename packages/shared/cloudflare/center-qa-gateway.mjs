@@ -48,17 +48,20 @@ function decisionBody(body){
   (body.reason!==undefined&&(typeof body.reason!=="string"||body.reason.length>1000)))return false;
  return body.status!=="delisted"||typeof body.reason==="string"&&body.reason.trim().length>0;
 }
+const BLOCKS=new Set(["SELLER_NOT_VERIFIED","SHOP_INACTIVE","OWNER_INACTIVE","CATEGORY_INACTIVE","PRODUCT_NOT_READY"]);
 function safeReviewQueue(data){
- if(!data||data.scope!=="synthetic_prelaunch"||!Array.isArray(data.products)||data.products.length>50)return null;
+ if(!data||!["synthetic_prelaunch","primary_marketplace"].includes(data.scope)||!Array.isArray(data.products)||data.products.length>50)return null;
  const ids=new Set();
  const products=[];
  for(const p of data.products){
   if(!p||typeof p!=="object"||typeof p.id!=="string"||!UUID.test(p.id)||ids.has(p.id)||
    typeof p.name!=="string"||p.name.length<1||p.name.length>512||typeof p.shopName!=="string"||p.shopName.length<1||p.shopName.length>512||
    !Number.isSafeInteger(p.price)||p.price<0||p.currency!=="THB"||p.status!=="pending_review")return null;
-  ids.add(p.id);products.push({id:p.id,name:p.name,shopName:p.shopName,price:p.price,currency:"THB",status:"pending_review"});
+  const primary=data.scope==="primary_marketplace";
+  if(primary&&(typeof p.publishEligible!=="boolean"||(p.publishEligible?p.blockedReason!==null:!BLOCKS.has(p.blockedReason))))return null;
+  ids.add(p.id);products.push({...(primary?{publishEligible:p.publishEligible,blockedReason:p.blockedReason}:{}),id:p.id,name:p.name,shopName:p.shopName,price:p.price,currency:"THB",status:"pending_review"});
  }
- return {scope:"synthetic_prelaunch",products};
+ return {scope:data.scope,products};
 }
 function safeReviewDecision(data){
  if(!data||typeof data.productId!=="string"||!UUID.test(data.productId)||typeof data.auditId!=="string"||!UUID.test(data.auditId)||
@@ -121,7 +124,7 @@ export async function centerQaGateway({request,env}){
    if([400,403,404,405,415].includes(res.status))return fail(res.status,"REQUEST_FAILED","Request could not be completed.");
    return unavailable();
   }
-  if(route==="status")return Response.json({success:true,data:{serviceConfigured:payload.data?.serviceConfigured===true,staffLogin:payload.data?.staffLogin===true&&payload.data?.serviceConfigured===true,...(Object.hasOwn(payload.data??{},"productReview")?{productReview:payload.data?.productReview===true&&payload.data?.staffLogin===true&&payload.data?.serviceConfigured===true}:{})}},{headers:HEADERS});
+  if(route==="status")return Response.json({success:true,data:{serviceConfigured:payload.data?.serviceConfigured===true,staffLogin:payload.data?.staffLogin===true&&payload.data?.serviceConfigured===true,...(payload.data?.productReviewScope==="primary_marketplace"?{productReviewScope:"primary_marketplace"}:{}),...(Object.hasOwn(payload.data??{},"productReview")?{productReview:payload.data?.productReview===true&&payload.data?.staffLogin===true&&payload.data?.serviceConfigured===true}:{})}},{headers:HEADERS});
   const outHeaders=new Headers(HEADERS);
   if(route==="login"||route==="logout"){
    const cookie=cookieFor(route,res);if(cookie===null)return unavailable();

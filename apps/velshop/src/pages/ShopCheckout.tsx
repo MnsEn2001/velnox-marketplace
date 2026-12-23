@@ -31,6 +31,7 @@ import {
 } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link, useLocation } from "react-router";
+import {primaryDeliveryPreview,primaryPreviewMessage,type PrimaryDeliveryPreview} from "@/lib/primary-delivery-preview";
 import { toast } from "@velnox/shared/lib/flash-toast";
 
 /* ── Types ─────────────────────────────────────────────────────────────── */
@@ -358,7 +359,92 @@ function PriceSummary({
 
 /* ── Main Component ────────────────────────────────────────────────────── */
 
-export default function ShopCheckout() {
+export default function ShopCheckout(){
+ const {user,isLoading}=useAuth();
+ if(isLoading)return <div className="min-h-screen bg-background"><ShopHeader/><main className="mx-auto max-w-5xl p-6"><Skeleton className="h-24 rounded-xl"/></main></div>;
+ return user?.accountType==="marketplace"?<PrimaryCheckoutPreview/>:<LegacyShopCheckout/>;
+}
+
+function PrimaryCheckoutPreview(){
+ const {t}=useLanguage(),{lines,syncing,error:cartError}=useCart();
+ const location=useLocation();
+ const nav=(location.state??{}) as {selectedCartItems?:string[];buyNow?:boolean;buyNowProductId?:string;buyNowVariantId?:string|null;buyNowQty?:number;buyNowItem?:BuyNowItem};
+ const [addresses,setAddresses]=useState<AddressRow[]|null>(null),[address,setAddress]=useState(""),[addressError,setAddressError]=useState(false),[retry,setRetry]=useState(0);
+ const [choice,setChoice]=useState<{key:string;map:Record<string,string>}|null>(null);
+ const [answer,setAnswer]=useState<{key:string;signature:string;preview:PrimaryDeliveryPreview}|null>(null);
+ const [failure,setFailure]=useState("");
+ const [busy,setBusy]=useState(false);
+ useEffect(()=>{
+  const controller=new AbortController();setAddressError(false);setAddresses(null);
+  fetch("/api/auth/provisional/commerce/addresses",{credentials:"same-origin",cache:"no-store",redirect:"error",signal:controller.signal})
+   .then(async response=>{const value=await response.json();
+    if(!response.ok||value?.success!==true||!Array.isArray(value.data?.items))throw Error("Address unavailable");
+    if(!controller.signal.aborted){const rows=value.data.items as AddressRow[];setAddresses(rows);setAddress(previous=>rows.some(r=>r.id===previous)?previous:(rows.find(r=>r.isDefault)??rows[0])?.id??"");}
+   }).catch(()=>{if(!controller.signal.aborted){setAddresses([]);setAddressError(true);setAddress("");}});
+  return()=>controller.abort();
+ },[retry]);
+ const selected=nav.selectedCartItems?.length?lines.filter(line=>nav.selectedCartItems!.includes(line.id)):lines;
+ const buy=nav.buyNow===true&&typeof nav.buyNowProductId==="string";
+ const quantity=nav.buyNowQty??nav.buyNowItem?.qty??1;
+ const validCart=buy?Number.isSafeInteger(quantity)&&quantity>=1&&quantity<=99:
+  !syncing&&!cartError&&selected.length>0&&(!nav.selectedCartItems?.length||selected.length===nav.selectedCartItems.length);
+ const payload=address&&addresses?.some(a=>a.id===address)&&validCart?(buy?{addressId:address,buyNow:{productId:nav.buyNowProductId,variantId:nav.buyNowVariantId??null,quantity}}:
+  {addressId:address,cartItemIds:selected.map(line=>line.id)}):null;
+ const key=JSON.stringify([payload,buy?null:selected.map(line=>[line.id,line.qty,line.price])]);
+ const choices=choice?.key===key?choice.map:{};
+ const signature=JSON.stringify([key,choices]);
+ const options=answer?.key===key?answer.preview:null;
+ const final=answer?.signature===signature?answer.preview:null;
+ useEffect(()=>{
+  if(!payload){setBusy(false);setFailure("");return;}
+  const controller=new AbortController();
+  setBusy(true);setFailure("");
+  const timer=setTimeout(()=>{
+   fetch("/api/auth/provisional/commerce/shipping/quote",{method:"POST",headers:{"Content-Type":"application/json"},credentials:"same-origin",cache:"no-store",redirect:"error",
+    signal:controller.signal,body:JSON.stringify({...payload,selections:Object.entries(choices).map(([shopId,offerId])=>({shopId,offerId}))})})
+    .then(async response=>{
+      const body=await response.json(),preview=response.ok?primaryDeliveryPreview(body):null;
+      if(controller.signal.aborted)return;
+      if(!preview){setAnswer(null);setFailure(primaryPreviewMessage(response.status,body?.error?.code));if(body?.error?.code==="OFFER_UNAVAILABLE")setChoice(null);return;}
+      setAnswer({key,signature,preview});
+    }).catch(()=>{if(!controller.signal.aborted){setAnswer(null);setFailure(primaryPreviewMessage(503));}})
+    .finally(()=>{if(!controller.signal.aborted)setBusy(false);});
+  },180);
+  return()=>{clearTimeout(timer);controller.abort();};
+ // The serialized request/selection is the exact preview identity.
+ },[signature,retry]);
+ const total=final&&!busy&&!failure&&final.total!==null?final:null;
+ return <div className="min-h-screen bg-background text-slate-900"><ShopHeader/>
+  <main className="mx-auto w-full max-w-6xl space-y-4 px-4 py-5 sm:px-6 sm:py-10">
+   <div className="flex items-center gap-2"><Button asChild variant="ghost" size="icon"><Link to="/cart" aria-label={t("checkout.backToCart")}><ArrowLeft className="size-4"/></Link></Button><h1 className="text-xl font-bold sm:text-2xl">{t("checkout.title")}</h1></div>
+   <div className="grid min-w-0 gap-4 lg:grid-cols-[minmax(0,2fr)_minmax(0,1fr)]">
+    <div className="space-y-4">
+     <section className="min-w-0 rounded-xl border border-slate-200 bg-white p-4">
+      <h2 className="mb-3 flex items-center gap-2 font-semibold"><MapPin className="size-4 text-brand"/>{t("checkout.compactAddress")}</h2>
+      {addresses===null?<Skeleton className="h-20 rounded-xl"/>:addressError?<><p role="alert">{t("checkout.addressLoadFailed")}</p><Button variant="outline" onClick={()=>setRetry(n=>n+1)}>{t("common.retry")}</Button></>:
+       addresses.length===0?<Link className="text-brand underline" to="/addresses">{t("checkout.addAddress")}</Link>:
+       <fieldset className="space-y-2">{addresses.map(a=><label key={a.id} className="flex cursor-pointer items-start gap-3 rounded-lg border p-3"><input className="mt-1" type="radio" name="primary-address" checked={a.id===address} onChange={()=>setAddress(a.id)}/><span className="min-w-0 break-words"><span className="block font-medium">{a.recipientName} · {a.phone}</span><span className="text-sm text-slate-600">{formatAddress(a)}</span></span></label>)}</fieldset>}
+     </section>
+     <section className="rounded-xl border border-slate-200 bg-white p-4"><h2 className="mb-3 font-semibold"><ShoppingBag className="mr-2 inline size-4"/>รายการสินค้า</h2>
+      {buy?<p className="text-sm">{nav.buyNowItem?.name??"สินค้าที่เลือกซื้อ"} × {quantity}</p>:syncing?<p>กำลังตรวจสอบตะกร้า…</p>:!validCart?<Link className="text-brand underline" to="/cart">กลับไปตรวจสอบสินค้าในตะกร้า</Link>:<ul className="space-y-2 text-sm">{selected.map(line=><li key={line.id} className="flex justify-between gap-3"><span className="min-w-0 break-words">{line.name}</span><span className="shrink-0">× {line.qty}</span></li>)}</ul>}
+     </section>
+     <section className="min-w-0 rounded-xl border border-slate-200 bg-white p-4">
+      {options?<BuyerDeliverySelector shops={options.shops} choices={choices} onChoose={(shopId,offerId)=>setChoice({key,map:{...choices,[shopId]:offerId}})} t={t} disabled={busy} testOnly={false}/>:<h2 className="font-semibold">{t("checkout.chooseCarrier")}</h2>}
+      {busy&&<p role="status" className="mt-2 flex gap-2 text-sm text-slate-600"><Loader2 className="size-4 animate-spin"/>กำลังตรวจสอบค่าจัดส่ง</p>}
+      {failure&&<div role="alert" className="mt-2 space-y-2 text-sm text-rose-700"><p>{failure}</p><Button variant="outline" onClick={()=>setRetry(n=>n+1)}>{t("common.retry")}</Button></div>}
+      {!payload&&!failure&&<p className="mt-2 text-sm text-slate-500">เลือกที่อยู่และสินค้าที่ต้องการก่อนตรวจสอบค่าจัดส่ง</p>}
+     </section>
+    </div>
+    <section className="self-start rounded-xl border border-slate-200 bg-white p-4"><h2 className="mb-3 font-semibold">สรุปยอดจากระบบ</h2>
+     {total?<dl className="space-y-2 text-sm"><div className="flex justify-between"><dt>ค่าสินค้า</dt><dd>฿{total.subtotal}</dd></div><div className="flex justify-between"><dt>ค่าส่ง</dt><dd>฿{total.shippingTotal}</dd></div><div className="flex justify-between"><dt>ส่วนลดจากการปัดเศษ</dt><dd>฿{total.discount}</dd></div><div className="flex justify-between border-t pt-2 text-base font-bold"><dt>ยอดรวม</dt><dd>฿{total.total}</dd></div></dl>:<p className="text-sm text-slate-500">เลือกขนส่งครบทุกร้านเพื่อดูยอดรวม</p>}
+     <p className="my-4 rounded-lg bg-amber-50 p-3 text-sm text-amber-900">ยอดนี้เป็นการตรวจสอบเบื้องต้น ยังไม่จองสต็อก สร้างคำสั่งซื้อ หรือเปิดชำระเงิน</p>
+     <Button disabled className="w-full">ระบบชำระเงินยังไม่พร้อม</Button>
+    </section>
+   </div>
+  </main><ShopFooter/></div>;
+}
+
+function LegacyShopCheckout() {
   const { t } = useLanguage();
   const { user, isAuthenticated, isLoading: authLoading } = useAuth();
   const { lines, total, count, clear, reload, syncing } = useCart();

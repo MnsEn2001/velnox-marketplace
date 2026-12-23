@@ -20,6 +20,7 @@ export interface CenterQaEnv {
   CENTER_QA_MACHINE_CREDENTIALS?: string;
   CENTER_QA_PASSWORD_KEY?: string;
   CENTER_QA_MODERATION_ENABLED?: string;
+  CENTER_PRIMARY_MODERATION_ENABLED?: string;
 }
 const METHOD = new Map([["status","GET"],["login","POST"],["me","GET"],["overview","GET"],["product-review","GET"],["product-review/decision","POST"],["logout","POST"]]);
 const COOKIE=/^[0-9a-f]{64}$/;
@@ -101,16 +102,17 @@ export function createCenterQaWorker(dbFactory:(databaseUrl:string,environment:s
         encryptionKey:env.CENTER_QA_ENCRYPTION_KEY,rateLimitKey:env.CENTER_QA_RATE_LIMIT_KEY,allowedEmails:allow,
         machineCredentials:env.CENTER_QA_MACHINE_CREDENTIALS,machinePasswordKey:env.CENTER_QA_PASSWORD_KEY,
       });
+      const primaryReview=env.CENTER_PRIMARY_MODERATION_ENABLED==="1";
       if(route==="status"){
         const ready=await service.ready(CENTER_ORIGIN);
         let productReview=false;
-        if(ready&&env.CENTER_QA_MODERATION_ENABLED==="1"){
+        if(ready&&(primaryReview||env.CENTER_QA_MODERATION_ENABLED==="1")){
           try{productReview=(await db.query<{ok:boolean}>(`SELECT
-            has_function_privilege(current_user,'public.center_qa_product_review_queue(text,text)','EXECUTE')
-            AND has_function_privilege(current_user,'public.center_qa_product_review_decide(text,text,uuid,text,text)','EXECUTE') AS ok`)).rows[0]?.ok===true;}
+            has_function_privilege(current_user,$1,'EXECUTE')
+            AND has_function_privilege(current_user,$2,'EXECUTE') AS ok`,primaryReview?['public.center_primary_product_review_queue(text,text)','public.center_primary_product_review_decide(text,text,uuid,text,text)']:['public.center_qa_product_review_queue(text,text)','public.center_qa_product_review_decide(text,text,uuid,text,text)'])).rows[0]?.ok===true;}
           catch{}
         }
-        return Response.json({success:true,data:{serviceConfigured:ready,staffLogin:ready,...(env.CENTER_QA_MODERATION_ENABLED==="1"?{productReview}:{})}},{headers:HEADERS});
+        return Response.json({success:true,data:{serviceConfigured:ready,staffLogin:ready,...((primaryReview||env.CENTER_QA_MODERATION_ENABLED==="1")?{productReview,...(primaryReview?{productReviewScope:"primary_marketplace"}:{})}:{})}},{headers:HEADERS});
       }
       let body:unknown;
       if(method==="POST"){
@@ -128,11 +130,11 @@ export function createCenterQaWorker(dbFactory:(databaseUrl:string,environment:s
       }
       const token=sessionCookie(req.headers.get("Cookie"));
       if(route==="product-review"||route==="product-review/decision"){
-        if(env.CENTER_QA_MODERATION_ENABLED!=="1")return unavailable();
+        if(!primaryReview&&env.CENTER_QA_MODERATION_ENABLED!=="1")return unavailable();
         if(!token)return denied();
         const actor=await service.authenticate(token,CENTER_ORIGIN);
-        const data=route==="product-review"?await centerQaProductQueue(db,env.CENTER_QA_DATABASE_MARKER,token,actor):
-          await centerQaReviewDecision(db,env.CENTER_QA_DATABASE_MARKER,token,actor,body);
+        const data=route==="product-review"?await centerQaProductQueue(db,env.CENTER_QA_DATABASE_MARKER,token,actor,primaryReview):
+          await centerQaReviewDecision(db,env.CENTER_QA_DATABASE_MARKER,token,actor,body,primaryReview);
         return Response.json({success:true,data},{headers:HEADERS});
       }
       if(route==="overview"){

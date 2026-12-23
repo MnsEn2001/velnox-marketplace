@@ -15,6 +15,7 @@ import { buyerQaProfileRoutes } from "./routes/buyer-qa-profile.js";
 import { authRoutes } from "./routes/auth.js";
 import { primarySellerProductRoutes } from "./routes/primary-seller-products.js";
 import { primaryBuyerProfileRoutes } from "./routes/primary-buyer-profile.js";
+import { primaryDeliveryPreviewRoutes } from "./routes/primary-delivery-preview.js";
 import { primaryBuyerCartAddressRoutes } from "./routes/primary-buyer-cart-address.js";
 import { provisionalSellerPortal } from "./routes/provisional-seller-portal.js";
 import { provisionalSandboxRoutes } from "./routes/provisional-sandbox-checkout.js";
@@ -65,7 +66,8 @@ export function createApplication() {
       const primaryProfile=c.env?.AUTH_PRIMARY_MARKETPLACE_ENABLED==="1"&&c.env?.PRIMARY_BUYER_PROFILE_ENABLED==="1"&&/^\/api\/primary-buyer\/(?:web|mobile)\/(?:profile|upload\/(?:avatar|cover)|media\/[a-f0-9-]{36})$/.test(path);
       const primaryBuyer=c.env?.AUTH_PRIMARY_MARKETPLACE_ENABLED==="1"&&c.env?.PRIMARY_BUYER_CART_ADDRESS_ENABLED==="1"&&/^\/api\/primary-buyer\/(?:web|mobile)\/(?:cart(?:\/(?:add|remove|item\/[a-f0-9-]{36}))?|addresses(?:\/(?:create|[a-f0-9-]{36}))?)$/.test(path);
       const primarySeller=c.env?.AUTH_PRIMARY_MARKETPLACE_ENABLED==="1"&&c.env?.PRIMARY_SELLER_PRODUCTS_ENABLED==="1"&&/^\/api\/primary-seller\/(?:categories|products(?:\/[a-f0-9-]{36}\/(?:stock|submit-review))?|shops\/[a-f0-9-]{36}\/drafts)$/.test(path);
-      if(!health&&!auth&&!primarySeller&&!primaryProfile&&!primaryBuyer&&!provisionalSeller&&!provisionalSandbox&&!provisional&&!buyerMobile&&!buyerProfile&&!buyerCheckout&&!buyerDelivery&&!buyerCartAddress)return c.json({success:false,error:{code:"UNAVAILABLE",message:"This route is not enabled."}},503);
+      const primaryDelivery=c.env?.AUTH_PRIMARY_MARKETPLACE_ENABLED==="1"&&c.env?.PRIMARY_DELIVERY_PREVIEW_ENABLED==="1"&&/^\/api\/primary-delivery\/(?:web|mobile)\/shipping\/quote$/.test(path);
+      if(!health&&!auth&&!primaryDelivery&&!primarySeller&&!primaryProfile&&!primaryBuyer&&!provisionalSeller&&!provisionalSandbox&&!provisional&&!buyerMobile&&!buyerProfile&&!buyerCheckout&&!buyerDelivery&&!buyerCartAddress)return c.json({success:false,error:{code:"UNAVAILABLE",message:"This route is not enabled."}},503);
       if(auth&&!["GET","OPTIONS"].includes(c.req.method)&&!origin)
         return c.json({success:false,error:{code:"FORBIDDEN",message:"Trusted origin is required."}},403);
       if(auth&&c.req.method!=="OPTIONS")c.header("Cache-Control","no-store");
@@ -135,6 +137,7 @@ export function createApplication() {
   app.route("/api/mobile-auth",buyerMobileAuthRoutes);
   app.route("/api/provisional-auth",provisionalAuthRoutes);
   app.route("/api/primary-seller",primarySellerProductRoutes);
+  app.route("/api/primary-delivery",primaryDeliveryPreviewRoutes);
   app.route("/api/primary-buyer",primaryBuyerCartAddressRoutes);
   app.route("/api/primary-buyer",primaryBuyerProfileRoutes);
   app.route("/api/provisional-sandbox",provisionalSandboxRoutes);

@@ -732,4 +732,18 @@
     <string name="qa_bot_retry">ลองใหม่</string>
     <string name="qa_bot_verification_failed">การยืนยันความปลอดภัยไม่สำเร็จหรือหมดอายุ กรุณายืนยันใหม่</string>
     <string name="qa_form_or_verification_failed">ยังไม่รับคำขอ กรุณาตรวจสอบข้อมูลและยืนยันความปลอดภัยใหม่</string>
+    <string name="delivery_preview_title">ตรวจสอบค่าจัดส่ง</string>
+    <string name="delivery_preview_notice">เลือกขนส่งด้วยตัวเอง ค่าจัดส่งและยอดรวมจากเซิร์ฟเวอร์ ยังไม่ใช่คำสั่งซื้อ</string>
+    <string name="delivery_choose_address">กรุณาเพิ่มหรือเลือกที่อยู่จัดส่ง</string>
+    <string name="delivery_no_offers">ยังไม่มีค่าจัดส่งจริงที่รองรับที่อยู่นี้</string>
+    <string name="delivery_offer_changed">ตัวเลือกขนส่งเปลี่ยนแล้ว กรุณาเลือกใหม่</string>
+    <string name="delivery_cart_changed">สินค้าในตะกร้าเปลี่ยนแล้ว กรุณากลับไปตรวจสอบ</string>
+    <string name="delivery_unavailable">ยังไม่สามารถตรวจสอบค่าจัดส่งได้ กรุณาลองอีกครั้ง</string>
+    <string name="delivery_days">%1$d–%2$d วัน</string>
+    <string name="delivery_subtotal">ค่าสินค้า (ไม่รวมส่ง)</string>
+    <string name="delivery_shipping">ค่าส่ง</string>
+    <string name="delivery_rounding">ส่วนลดปัดเศษ</string>
+    <string name="delivery_total">ยอดรวมโดยประมาณ</string>
+    <string name="delivery_select_each_shop">เลือกขนส่งให้ครบทุกร้าน</string>
+    <string name="delivery_payment_unavailable">ยังไม่เปิดชำระเงิน</string>
 </resources>

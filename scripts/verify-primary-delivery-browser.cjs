@@ -1,0 +1,52 @@
+/* Offline browser UI fixture; gateway/PG contract is validated separately. */
+const assert=require("node:assert/strict"),path=require("node:path"),fs=require("node:fs/promises");
+const {chromium}=require(process.env.PLAYWRIGHT_MODULE||"playwright");
+const base=path.resolve("apps/velshop/dist"),origin="https://velshop.pages.dev";
+const u="30000000-0000-4000-8000-000000000001",ad="30000000-0000-4000-8000-000000000002",
+ shop="30000000-0000-4000-8000-000000000003",product="30000000-0000-4000-8000-000000000004",item="30000000-0000-4000-8000-000000000005",
+ offer="30000000-0000-4000-8000-000000000006";
+async function main(){
+ const browser=await chromium.launch({executablePath:process.env.CHROMIUM_EXECUTABLE||undefined,args:["--no-sandbox"]});
+ const context=await browser.newContext({viewport:{width:390,height:844},serviceWorkers:"block"});
+ let requests=[],unexpected=[];
+ try{
+  await context.route("**/*",async route=>{
+   const req=route.request(),url=new URL(req.url());
+   if(url.origin!==origin)return route.abort();
+   const json=(data,status=200)=>route.fulfill({status,json:{success:status===200,data}});
+   if(url.pathname==="/api/auth/provisional/me")return json({user:{accountType:"marketplace",accountId:u,name:"Fixture",email:"fixture@example.invalid",emailVerified:false,scope:"provisional-browse"}});
+   if(url.pathname==="/api/auth/provisional/commerce/cart")return json({items:[{id:item,productId:product,productName:"Fixture product",quantity:2,priceSnapshot:100.35,availableStock:10,shopId:shop,shopName:"Fixture shop"}]});
+   if(url.pathname==="/api/auth/provisional/commerce/addresses")return json({items:[{id:ad,label:"Home",recipientName:"Fixture",phone:"000000000",line1:"Fixture street",postalCode:"10100",province:"Bangkok",country:"TH",isDefault:true}]});
+   if(url.pathname==="/api/auth/provisional/commerce/shipping/quote"){
+    const input=req.postDataJSON();requests.push(input);
+    assert.equal(input.addressId,ad);assert.deepEqual(input.cartItemIds,[item]);
+    const selected=input.selections?.some(s=>s.shopId===shop&&s.offerId===offer);
+    return json({method:"buyer_selected_carrier",previewOnly:true,checkoutReady:false,quoteId:null,testOnly:false,currency:"THB",
+     subtotal:"200.70",shippingTotal:selected?"30.00":null,discount:selected?"0.70":null,total:selected?"230.00":null,
+     shops:[{shopId:shop,shopName:"Fixture shop",selectedOfferId:selected?offer:null,options:[{offerId:offer,carrierName:"Fixture Carrier",serviceName:"Standard",fee:"30.00",minDays:1,maxDays:3,testOnly:false}]}]});
+   }
+   if(url.pathname.startsWith("/api/")){
+    if(req.method()!=="GET"&&/\b(order|orders|checkout|payment|payments|stripe|cart)\b/.test(url.pathname))unexpected.push(url.pathname);
+    return json(null,404);
+   }
+   let file=path.resolve(base,"."+decodeURIComponent(url.pathname));
+   if(!file.startsWith(base+"/"))return route.abort();
+   if(!(await fs.stat(file).catch(()=>null))?.isFile())file=path.join(base,"index.html");
+   const ext=path.extname(file),type=({".html":"text/html",".js":"application/javascript",".css":"text/css",".svg":"image/svg+xml",".json":"application/json"})[ext]||"application/octet-stream";
+   return route.fulfill({body:await fs.readFile(file),contentType:type});
+  });
+  const page=await context.newPage();await page.goto(origin+"/checkout");
+  await page.getByText("Fixture Carrier",{exact:false}).first().waitFor({timeout:15000});
+  await page.getByRole("radio").last().check();
+  await page.getByText("฿230.00",{exact:true}).waitFor({timeout:10000});
+  assert.equal(await page.getByRole("button",{name:"ระบบชำระเงินยังไม่พร้อม",exact:true}).isDisabled(),true);
+  for(const width of [320,390,768,1440]){
+   await page.setViewportSize({width,height:844});
+   assert(await page.locator("html").evaluate(el=>el.scrollWidth<=el.clientWidth+1),"overflow at "+width);
+  }
+  assert(requests.length>=2);
+  assert.deepEqual(unexpected,[]);
+  console.log("PASS built VelShop checkout UI in Chromium, synthetic canonical API fixture: selected carrier, exact server total, payment disabled, four widths and no other commerce mutations");
+ }finally{await browser.close();}
+}
+main().catch(error=>{console.error(error.message);process.exitCode=1});

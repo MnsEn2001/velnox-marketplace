@@ -26,12 +26,17 @@ class PrimaryCustomerApi(client: OkHttpClient, private val ownerId: () -> String
                 .header("Cache-Control","no-store")
                 .method(method, body?.toString()?.toRequestBody("application/json".toMediaType())).build()
             client.newCall(request).execute().use { res ->
-                if (!res.isSuccessful) return@withContext CustomerResult.Failed(when (res.code) {
+                if (!res.isSuccessful) {
+                    val code = if(path=="shipping/quote") runCatching {
+                        JSONObject(res.peekBody(4096).string()).optJSONObject("error")?.optString("code")
+                    }.getOrNull()?.takeIf { it in setOf("NO_DELIVERY_OFFERS","OFFER_UNAVAILABLE","CART_CHANGED","STOCK_UNAVAILABLE","ADDRESS_NOT_FOUND","DESTINATION_UNSUPPORTED") } else null
+                    return@withContext CustomerResult.Failed(when (res.code) {
                     401 -> CustomerError.Unauthorized
                     404 -> CustomerError.NotFound
                     400,409,422,429 -> CustomerError.Rejected
                     else -> CustomerError.Server
-                })
+                    },code)
+                }
                 val json = JSONObject(res.body?.string() ?: return@withContext unavailable())
                 require(json.opt("success") == true)
                 val data = json.getJSONObject("data")
@@ -174,6 +179,11 @@ class PrimaryCustomerApi(client: OkHttpClient, private val ownerId: () -> String
             }
         }catch(_:IOException){CustomerResult.Failed(CustomerError.Network)}
         catch(_:Exception){unavailable()}
+    }
+
+    override suspend fun deliveryPreview(token:String, request:DeliveryPreviewRequest):CustomerResult<DeliveryPreview> {
+        val body = runCatching { DeliveryPreviewCodec.encode(request) }.getOrElse { return rejected() }
+        return this.request(token,"POST","shipping/quote",body) { data -> DeliveryPreviewCodec.decode(data,request) }
     }
 
     // Other private surfaces are deliberately unavailable until their primary APIs are ready.

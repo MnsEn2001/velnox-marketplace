@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'mobile_auth.dart';
+import 'delivery_preview.dart';
 
 class PrimaryCommerce {
   const PrimaryCommerce();
@@ -168,6 +169,18 @@ class _PrimaryCommerceState extends State<PrimaryCommerceScreen> {
                             icon: const Icon(Icons.delete_outline))
                       ]));
                 })),
+        if (!widget.addresses && rows.isNotEmpty)
+          Padding(
+              padding: const EdgeInsets.all(12),
+              child: FilledButton(
+                  onPressed: busy
+                      ? null
+                      : () => Navigator.of(context).push(MaterialPageRoute(
+                          builder: (_) => DeliveryPreviewScreen(
+                              cartIds: rows
+                                  .map((r) => r['id'] as String)
+                                  .toList()))),
+                  child: const Text('เลือกขนส่ง'))),
         if (!widget.addresses)
           const Padding(
               padding: EdgeInsets.all(12),

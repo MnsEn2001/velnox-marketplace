@@ -181,6 +181,29 @@ private final class QAMobileAuth: NSObject, UIImagePickerControllerDelegate, UIN
       func complete(_ status:Int, _ data:[String:Any]?) {
         self.busy = false
         if status == 401 { self.tokens = nil }
+        if path == "shipping/quote" {
+          guard status==200,let data=data,self.exactBool(data["testOnly"],false),
+            self.exactBool(data["previewOnly"],true),self.exactBool(data["checkoutReady"],false),
+            data["quoteId"] is NSNull,data["expiresAt"] is NSNull,
+            data["method"] as? String=="buyer_selected_carrier",data["currency"] as? String=="THB",
+            let shops=data["shops"] as? [[String:Any]],(1...100).contains(shops.count) else {
+            let code=data?["errorCode"] as? String ?? "UNAVAILABLE"
+            result(FlutterError(code:["NO_DELIVERY_OFFERS","OFFER_UNAVAILABLE","CART_CHANGED","STOCK_UNAVAILABLE","DESTINATION_UNSUPPORTED"].contains(code) ? code : "UNAVAILABLE",message:nil,details:nil));return
+          }
+          let fields=Set(["method","previewOnly","checkoutReady","quoteId","expiresAt","testOnly","currency","subtotal","shippingTotal","discount","total"])
+          var safe=data.filter{fields.contains($0.key)}
+          let shopFields=Set(["shopId","shopName","selectedOfferId"])
+          let optionFields=Set(["offerId","carrierName","serviceName","fee","minDays","maxDays","testOnly"])
+          var safeShops:[[String:Any]]=[]
+          for shop in shops {
+            guard let options=shop["options"] as? [[String:Any]],(1...40).contains(options.count) else { self.unavailable(result);return }
+            var value=shop.filter{shopFields.contains($0.key)}
+            value["options"]=options.map{$0.filter{optionFields.contains($0.key)}}
+            safeShops.append(value)
+          }
+          safe["shops"]=safeShops
+          result(safe);return
+        }
         guard (status == 200 || status == 201), let data = data,
           data["id"] as? String == owner, data["email"] as? String == user["email"],
           let name = data["name"] as? String, !name.isEmpty,
@@ -270,6 +293,27 @@ private final class QAMobileAuth: NSObject, UIImagePickerControllerDelegate, UIN
     var path = "", method = "GET"
     var body: [String: Any]?
     switch operation {
+      case "deliveryPreview":
+        guard let address = id(args["addressId"]),
+          let selections = args["selections"] as? [[String:Any]], selections.count <= 100 else { unavailable(result); return }
+        var selected:[[String:String]] = []
+        for selection in selections {
+          guard let shop=id(selection["shopId"]),let offer=id(selection["offerId"]),
+            !selected.contains(where:{$0["shopId"]==shop}) else { unavailable(result); return }
+          selected.append(["shopId":shop,"offerId":offer])
+        }
+        var quote:[String:Any]=["addressId":address,"selections":selected]
+        if let lines=args["cartItemIds"] as? [String] {
+          guard args["buyNow"]==nil, (1...100).contains(lines.count), Set(lines).count==lines.count,
+            lines.allSatisfy({id($0) != nil}) else { unavailable(result); return }
+          quote["cartItemIds"]=lines
+        } else if let item=args["buyNow"] as? [String:Any] {
+          guard let product=id(item["productId"]),let quantity=item["quantity"] as? Int,(1...99).contains(quantity) else { unavailable(result); return }
+          var line:[String:Any]=["productId":product,"quantity":quantity]
+          if let variant=item["variantId"] { guard let v=id(variant) else { unavailable(result); return };line["variantId"]=v }
+          quote["buyNow"]=line
+        } else { unavailable(result);return }
+        path="shipping/quote";method="POST";body=quote
       case "cart": path = "cart"
       case "addresses": path = "addresses"
       case "add":

@@ -33,3 +33,13 @@ test("legacy Center role-limited tabs have both navigation and content guards",a
  expect(file).toContain('{canSee("audit") && <AuditLogTab />}');
  expect(file).toContain('{canSee("incidents") && <PaymentIncidentTab />}');
 });
+
+test("primary moderation scope is explicit and exposes verification block only",()=>{
+ const pending={...p,publishEligible:false,blockedReason:"SELLER_NOT_VERIFIED"};
+ const primary={scope:"primary_marketplace",products:[pending]};
+ expect(parseQaReviewQueue(primary)).toBeNull();
+ expect(parseQaReviewQueue(primary,"primary_marketplace")).toEqual([pending]);
+ expect(parseQaReviewQueue({...primary,products:[{...pending,publishEligible:true}]},"primary_marketplace")).toBeNull();
+ const html=renderToStaticMarkup(<CenterQaProductReview primary role="center_admin" sessionId="fixture" thai={false} onExpired={()=>{}}/>);
+ expect(html).toContain("Unverified sellers cannot publish");
+});

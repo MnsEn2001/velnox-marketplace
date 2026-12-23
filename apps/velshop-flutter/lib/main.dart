@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'mobile_auth.dart';
 import 'catalog.dart';
 import 'primary_commerce.dart';
+import 'delivery_preview.dart';
 import 'primary_profile.dart';
 
 typedef SearchProducts = Future<List<Product>> Function(String);
@@ -105,12 +106,24 @@ class _MarketState extends State<Market> {
                       itemCount: products.length,
                       itemBuilder: (_, i) => ListTile(
                           title: Text(products[i].name),
+                          onTap: Platform.isIOS && products[i].available == true
+                              ? () {
+                                  Navigator.of(context).push(MaterialPageRoute(
+                                      builder: (_) => DeliveryPreviewScreen(
+                                              buyNow: {
+                                                'productId': products[i].id,
+                                                'quantity': 1
+                                              })));
+                                }
+                              : null,
                           subtitle: Text([
                             if (products[i].shopName.isNotEmpty)
                               products[i].shopName,
                             if (products[i].available == false) 'สินค้าหมด',
                             if (products[i].available == null)
                               'ยังไม่ทราบจำนวนสต็อก',
+                            if (Platform.isIOS && products[i].available == true)
+                              'แตะเพื่อตรวจสอบค่าจัดส่ง',
                           ].join(' · ')),
                           trailing:
                               Row(mainAxisSize: MainAxisSize.min, children: [

@@ -84,6 +84,8 @@ import com.velnox.app.feature.cart.CartState
 import com.velnox.app.feature.catalog.ProductDetailScreen
 import com.velnox.app.feature.catalog.ShopScreen
 import com.velnox.app.feature.checkout.CheckoutScreen
+import com.velnox.app.feature.checkout.PrimaryDeliveryPreviewScreen
+import com.velnox.app.core.customer.CheckoutLine
 import com.velnox.app.feature.home.ALL_CATEGORY
 import com.velnox.app.feature.home.CategoryScreen
 import com.velnox.app.feature.home.HomeScreen
@@ -190,6 +192,7 @@ private fun VelnoxNavHost(
     var tabKey by rememberSaveable { mutableStateOf(AppTab.Home.key) }
     var overlayStack by rememberSaveable { mutableStateOf<List<String>>(emptyList()) }
     val overlayKey: String? = overlayStack.lastOrNull()
+    var previewBuyNow by remember { mutableStateOf<CheckoutLine?>(null) }
     var loginReasonKey by rememberSaveable { mutableStateOf<String?>(null) }
     var pendingDestinationKey by rememberSaveable { mutableStateOf<String?>(null) }
 
@@ -361,7 +364,7 @@ private fun VelnoxNavHost(
     fun requestOverlay(key: String) {
         val reason = AccessPolicy.reasonForOverlay(key)
         if (BuildConfig.QA_CATALOG_ONLY && (reason != null || key == "notifications") &&
-            !(key in setOf("settings",SettingsPage.Addresses.key,SettingsPage.EditProfile.key) && sessionState.user?.accountType == "marketplace")) {
+            !(key in setOf("settings",SettingsPage.Addresses.key,SettingsPage.EditProfile.key,"checkout","delivery-buy-now") && sessionState.user?.accountType == "marketplace")) {
             privateUnavailable()
             return
         }
@@ -800,7 +803,13 @@ private fun VelnoxNavHost(
                             onOpenCategory = ::openCategory,
                         )
 
-                        "checkout" -> CheckoutScreen(
+                        "delivery-buy-now" -> if (BuildConfig.QA_CATALOG_ONLY && sessionState.user?.accountType=="marketplace") {
+                            PrimaryDeliveryPreviewScreen(null,previewBuyNow,::popOverlay,{requestOverlay(SettingsPage.Addresses.key)})
+                        }
+                        "checkout" -> if (BuildConfig.QA_CATALOG_ONLY && sessionState.user?.accountType=="marketplace") {
+                            val ids=cart.items.filter{it.selected}.mapNotNull{it.remoteItemId}
+                            PrimaryDeliveryPreviewScreen(ids,null,::popOverlay,{requestOverlay(SettingsPage.Addresses.key)})
+                        } else CheckoutScreen(
                             cartState = cart,
                             onBack = ::popOverlay,
                             onManageAddresses = { requestOverlay(SettingsPage.Addresses.key) },
@@ -909,7 +918,11 @@ private fun VelnoxNavHost(
                                         }
                                     },
                                     onBuyNow = { product, variant, qty, imageUrl ->
-                                        if (BuildConfig.QA_CATALOG_ONLY) privateUnavailable()
+                                        if (BuildConfig.QA_CATALOG_ONLY) {
+                                            if(!sessionState.isAuthenticated) askForSignIn(LoginReason.Checkout,tabDestination(AppTab.Cart))
+                                            else if(sessionState.user?.accountType!="marketplace") privateUnavailable()
+                                            else {previewBuyNow=CheckoutLine(product.id,variant?.id,qty);requestOverlay("delivery-buy-now")}
+                                        }
                                         else if (sessionState.isAuthenticated) {
                                             scope.launch {
                                                 val added = cart.addRemote(

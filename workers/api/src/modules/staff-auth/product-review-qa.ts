@@ -40,21 +40,24 @@ export function parseCenterQaReviewDecision(body:unknown):ProductReviewDecision{
   if(b.status==="delisted"&&!reason)throw invalid();
   return {productId:b.productId,status:b.status,reason};
 }
-export async function centerQaProductQueue(db:IDatabaseClient,marker:string|undefined,token:string,actor:StaffPrincipal){
+const PRIMARY_BLOCKS=new Set(["SELLER_NOT_VERIFIED","SHOP_INACTIVE","OWNER_INACTIVE","CATEGORY_INACTIVE","PRODUCT_NOT_READY"]);
+export async function centerQaProductQueue(db:IDatabaseClient,marker:string|undefined,token:string,actor:StaffPrincipal,primary=false){
   const resolved=validContext(actor,marker,token);
   let rows:Record<string,unknown>[];
-  try{rows=(await db.query<Record<string,unknown>>("SELECT * FROM public.center_qa_product_review_queue($1,$2)",[resolved,await hashToken(token)])).rows;}
+  try{rows=(await db.query<Record<string,unknown>>(primary?"SELECT * FROM public.center_primary_product_review_queue($1,$2)":"SELECT * FROM public.center_qa_product_review_queue($1,$2)",[resolved,await hashToken(token)])).rows;}
   catch(e){return mapSqlError(e);}
   if(rows.length>50)throw identityUnavailable();
-  return {scope:"synthetic_prelaunch",products:rows.map(row=>{
+  return {scope:primary?"primary_marketplace":"synthetic_prelaunch",products:rows.map(row=>{
     if(typeof row.product_id!=="string"||!UUID.test(row.product_id)||row.status!=="pending_review"||row.currency!=="THB")throw identityUnavailable();
-    return {id:row.product_id,name:safeText(row.product_name,512),shopName:safeText(row.shop_name,512),price:safePrice(row.price_satang),currency:"THB",status:"pending_review"};
+    const blocked=row.blocked_reason;
+    if(primary&&(typeof row.publish_eligible!=="boolean"||(row.publish_eligible?blocked!==null:typeof blocked!=="string"||!PRIMARY_BLOCKS.has(blocked))))throw identityUnavailable();
+    return {...(primary?{publishEligible:row.publish_eligible,blockedReason:blocked}:{}),id:row.product_id,name:safeText(row.product_name,512),shopName:safeText(row.shop_name,512),price:safePrice(row.price_satang),currency:"THB",status:"pending_review"};
   })};
 }
-export async function centerQaReviewDecision(db:IDatabaseClient,marker:string|undefined,token:string,actor:StaffPrincipal,body:unknown){
+export async function centerQaReviewDecision(db:IDatabaseClient,marker:string|undefined,token:string,actor:StaffPrincipal,body:unknown,primary=false){
   const resolved=validContext(actor,marker,token), d=parseCenterQaReviewDecision(body);
   let rows:Record<string,unknown>[];
-  try{rows=(await db.query<Record<string,unknown>>("SELECT * FROM public.center_qa_product_review_decide($1,$2,$3,$4,$5)",[resolved,await hashToken(token),d.productId,d.status,d.reason])).rows;}
+  try{rows=(await db.query<Record<string,unknown>>(primary?"SELECT * FROM public.center_primary_product_review_decide($1,$2,$3,$4,$5)":"SELECT * FROM public.center_qa_product_review_decide($1,$2,$3,$4,$5)",[resolved,await hashToken(token),d.productId,d.status,d.reason])).rows;}
   catch(e){return mapSqlError(e);}
   if(rows.length===0)throw identityError(404,"NOT_FOUND","Product not found.");
   if(rows.length!==1||rows[0]!.product_id!==d.productId||rows[0]!.status!==d.status||typeof rows[0]!.audit_id!=="string"||!UUID.test(rows[0]!.audit_id as string))throw identityUnavailable();

@@ -65,7 +65,8 @@ function SummaryRow({ label, value }: { label: string; value: string }) {
 
 export default function ShopCart() {
   const { lines, count, setQty, remove, syncing, error: cartError, reload } = useCart();
-  const { isAuthenticated, isLoading } = useAuth();
+  const { user, isAuthenticated, isLoading } = useAuth();
+  const primary=user?.accountType==="marketplace";
   const { t } = useLanguage();
   const navigate = useNavigate();
   const [busyId, setBusyId] = useState<string | null>(null);
@@ -415,11 +416,11 @@ export default function ShopCart() {
                 {t("cartPage.selectedItems", { count: summary.itemCount })}
               </p>
               <p className="truncate text-lg font-bold tabular-nums tracking-tight text-slate-900">
-                {formatBaht(summary.total)}
+                {formatBaht(primary?summary.subtotal:summary.total)}
               </p>
               <p className="truncate text-2xs text-slate-400">
-                {t("cart.subtotal")} {formatBaht(summary.subtotal)} · {t("cart.discount")}{" "}
-                {formatBaht(summary.discount)} · {t("cart.shipping")} {formatBaht(summary.shipping)}
+                {primary?"ค่าสินค้าเท่านั้น · ยังไม่รวมค่าจัดส่ง":<>{t("cart.subtotal")} {formatBaht(summary.subtotal)} · {t("cart.discount")}{" "}
+                {formatBaht(summary.discount)} · {t("cart.shipping")} {formatBaht(summary.shipping)}</>}
               </p>
               <span className="mt-0.5 flex items-center gap-1 text-2xs font-medium text-brand">
                 {t("cartPage.orderSummary")}
@@ -519,15 +520,15 @@ export default function ShopCart() {
 
           <div className="border-t border-slate-100 px-5 py-4 text-sm">
             <SummaryRow label={t("cart.subtotal")} value={formatBaht(summary.subtotal)} />
-            <SummaryRow label={t("cart.discount")} value={formatBaht(summary.discount)} />
+            {!primary&&<SummaryRow label={t("cart.discount")} value={formatBaht(summary.discount)} />}
             <SummaryRow
               label={t("cart.shipping")}
-              value={summary.shipping > 0 ? formatBaht(summary.shipping) : t("checkout.shippingFree")}
+              value={primary?"ตรวจสอบในขั้นตอนเลือกขนส่ง":summary.shipping > 0 ? formatBaht(summary.shipping) : t("checkout.shippingFree")}
             />
             <div className="mt-3 flex items-center justify-between border-t border-slate-100 pt-3">
-              <span className="text-sm font-medium text-slate-500">{t("cart.total")}</span>
+              <span className="text-sm font-medium text-slate-500">{primary?"ยอดสินค้า (ไม่รวมค่าจัดส่ง)":t("cart.total")}</span>
               <span className="text-xl font-bold tabular-nums tracking-tight text-slate-900">
-                {formatBaht(summary.total)}
+                {formatBaht(primary?summary.subtotal:summary.total)}
               </span>
             </div>
           </div>

@@ -69,6 +69,9 @@ interface CustomerApi {
     /** `POST /api/customer/wishlist/toggle` — returns true when the product is now wishlisted. */
     suspend fun toggleWishlist(token: String, productId: String): CustomerResult<Boolean>
 
+    suspend fun deliveryPreview(token:String, request: DeliveryPreviewRequest): CustomerResult<DeliveryPreview> =
+        CustomerResult.Failed(CustomerError.Server)
+
     // ---- checkout & orders
     /** `POST /api/customer/shipping/quote` — server-authoritative shipping & total quote. */
     suspend fun shippingQuote(

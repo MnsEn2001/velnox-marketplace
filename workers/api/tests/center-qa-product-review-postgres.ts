@@ -47,6 +47,8 @@ try{
  await ownerPool.query("GRANT EXECUTE ON FUNCTION center_qa_overview(text,text) TO velnox_center_http_runtime");
  await ownerPool.query("GRANT EXECUTE ON FUNCTION center_qa_product_review_queue(text,text) TO velnox_center_http_runtime");
  await ownerPool.query("GRANT EXECUTE ON FUNCTION center_qa_product_review_decide(text,text,uuid,text,text) TO velnox_center_http_runtime");
+ await ownerPool.query("GRANT EXECUTE ON FUNCTION center_primary_product_review_queue(text,text) TO velnox_center_http_runtime");
+ await ownerPool.query("GRANT EXECUTE ON FUNCTION center_primary_product_review_decide(text,text,uuid,text,text) TO velnox_center_http_runtime");
  await ownerPool.query("GRANT SELECT, UPDATE(last_totp_counter) ON center_staff_credentials TO velnox_center_http_runtime");
  await ownerPool.query("GRANT SELECT, INSERT, UPDATE(revoked_at) ON center_staff_sessions TO velnox_center_http_runtime");
  await ownerPool.query("GRANT SELECT, INSERT, UPDATE ON center_staff_login_windows TO velnox_center_http_runtime");
@@ -213,8 +215,52 @@ try{
  assert.equal((await ownerPool.query("SELECT count(*)::int n FROM center_staff_sessions WHERE token_hash=$1",[token])).rows[0].n,0);
  await assert.rejects(runtimePool.query("UPDATE users SET role='owner'"),{code:"42501"});
  await assert.rejects(runtimePool.query("UPDATE center_staff_credentials SET enabled=true"),{code:"42501"});
+ // Same actual MFA session, explicit separate capability required for primary products.
+ env.CENTER_PRIMARY_MODERATION_ENABLED="1";
+ assert.deepEqual((await json(await req("status"))).data,{serviceConfigured:true,staffLogin:true,productReview:true,productReviewScope:"primary_marketplace"});
+ assert.equal((await req("product-review","GET",undefined,{Cookie:pair})).status,403);
+ await ownerPool.query("INSERT INTO public.center_primary_product_review_grants(user_id,enabled) VALUES($1,true)",[admin]);
+ async function primaryDraft(email:string){
+  const stored="$velnox-bcrypt12-hmac-v1$$2a$12$"+".".repeat(53),web=crypto.randomUUID().replaceAll("-","").repeat(2),sellerToken=crypto.randomUUID().replaceAll("-","").repeat(2);
+  const id=(await ownerPool.query("SELECT velnox_marketplace_auth.register_buyer($1,'Primary fixture',$2) id",[email,stored])).rows[0].id;
+  assert((await ownerPool.query("SELECT velnox_marketplace_auth.issue_session($1,$2,$3,'web') ok",[id,stored,await hashToken(web)])).rows[0].ok);
+  const shop=(await ownerPool.query("SELECT velnox_marketplace_auth.enroll_shop($1,'Actual primary fixture') shop",[await hashToken(web)])).rows[0].shop;
+  assert((await ownerPool.query("SELECT velnox_marketplace_auth.issue_session($1,$2,$3,'seller-web') ok",[id,stored,await hashToken(sellerToken)])).rows[0].ok);
+  const draft=(await ownerPool.query("SELECT velnox_marketplace_auth.seller_product_draft($1,$2,'00000000-0000-0000-0000-000000000001','Fixture primary product','',17900,NULL,10) product",[await hashToken(sellerToken),shop.id])).rows[0].product;
+  assert.equal((await ownerPool.query("SELECT velnox_marketplace_auth.seller_product_change($1,$2,'submit',NULL) product",[await hashToken(sellerToken),draft.id])).rows[0].product.status,"pending_review");
+  return {id,product:draft.id};
+ }
+ const pendingPrimary=await primaryDraft("primary-review-pending@example.test"),eligiblePrimary=await primaryDraft("primary-review-approved@example.test");
+ // Explicit operator fixture assignment; the moderation API must never change it.
+ await ownerPool.query("UPDATE public.sellers SET verification_status='verified' WHERE user_id=$1",[eligiblePrimary.id]);
+ const primaryQueue=(await json(await req("product-review","GET",undefined,{Cookie:pair}))).data;
+ assert.equal(primaryQueue.scope,"primary_marketplace");assert.equal(primaryQueue.products.length,2);
+ const pendingEntry=primaryQueue.products.find((p:any)=>p.id===pendingPrimary.product),eligibleEntry=primaryQueue.products.find((p:any)=>p.id===eligiblePrimary.product);
+ assert.equal(pendingEntry.publishEligible,false);assert.equal(pendingEntry.blockedReason,"SELLER_NOT_VERIFIED");
+ assert.equal(eligibleEntry.publishEligible,true);assert.equal(eligibleEntry.blockedReason,null);
+ assert.equal((await decide(outside,"published")).status,404);
+ assert.equal((await decide(pendingPrimary.product,"published")).status,409);
+ assert.equal((await ownerPool.query("SELECT verification_status FROM public.sellers WHERE user_id=$1",[pendingPrimary.id])).rows[0].verification_status,"unverified");
+ assert.equal((await decide(pendingPrimary.product,"delisted","Primary product not eligible")).status,200);
+ const primaryOutcomes=await Promise.all([decide(eligiblePrimary.product,"published"),decide(eligiblePrimary.product,"published")]);
+ assert.deepEqual(primaryOutcomes.map(x=>x.status).sort(),[200,409]);
+ assert.deepEqual((await ownerPool.query("SELECT product_id,actor_user_id,next_status FROM public.product_moderation_events WHERE product_id=$1",[eligiblePrimary.product])).rows,[{product_id:eligiblePrimary.product,actor_user_id:admin,next_status:"published"}]);
+ await assert.rejects(runtimePool.query("SELECT * FROM center_primary_product_review_grants"),{code:"42501"});
+ const primaryRollback=await primaryDraft("primary-review-rollback@example.test");
+ await ownerPool.query("UPDATE public.sellers SET verification_status='verified' WHERE user_id=$1",[primaryRollback.id]);
+ await ownerPool.query("ALTER TABLE public.product_moderation_events ADD CONSTRAINT primary_review_force_failure CHECK(false) NOT VALID");
+ assert.equal((await decide(primaryRollback.product,"published")).status,503);
+ assert.equal((await ownerPool.query("SELECT status FROM public.products WHERE id=$1",[primaryRollback.product])).rows[0].status,"pending_review");
+ await ownerPool.query("ALTER TABLE public.product_moderation_events DROP CONSTRAINT primary_review_force_failure");
+ await ownerPool.query("UPDATE public.center_primary_product_review_grants SET enabled=false WHERE user_id=$1",[admin]);
+ assert.equal((await req("product-review","GET",undefined,{Cookie:pair})).status,403);
+ env.CENTER_PRIMARY_MODERATION_ENABLED="0";
+ console.log("PASS primary review: existing MFA session + explicit grant, actual primary seller drafts only, KYC unchanged, authorized audit, concurrent approve one winner, grant revocation");
  r=await req("logout","POST",{},{Cookie:pair});assert.equal(r.status,200);assert.match(r.headers.get("Set-Cookie")!,/Max-Age=0$/);
  assert.equal((await req("me","GET",undefined,{Cookie:pair})).status,401);
+ env.CENTER_PRIMARY_MODERATION_ENABLED="1";
+ assert.equal((await req("product-review","GET",undefined,{Cookie:pair})).status,401);
+ env.CENTER_PRIMARY_MODERATION_ENABLED="0";
  assert.equal((await req("overview","GET",undefined,{Cookie:pair})).status,401);
  const own=await req("login","POST",login(ownerEmail));assert.equal(own.status,200);assert.equal((await json(own)).data.user.role,"owner");
  const ownPair=own.headers.get("Set-Cookie")!.split(";")[0]!;
