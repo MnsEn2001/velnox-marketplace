@@ -14,8 +14,8 @@ async function body(request,fields){
 }
 export async function mobileAuthGateway({request,env}){
  const url=new URL(request.url),route=url.pathname.split("/").at(-1);
- const fields={authorize:["challenge"],exchange:["code","verifier"],refresh:["refreshToken"],logout:["refreshToken"]};
- if(url.origin!==ORIGIN||url.search||!["authorize","exchange","me","refresh","logout"].includes(route)||url.pathname!=="/api/mobile-auth/"+route)return failure(404,"NOT_FOUND");
+ const fields={login:["email","password","turnstileToken"],register:["email","name","password","turnstileToken"],authorize:["challenge"],exchange:["code","verifier"],refresh:["refreshToken"],logout:["refreshToken"]};
+ if(url.origin!==ORIGIN||url.search||!["login","register","authorize","exchange","me","refresh","logout"].includes(route)||url.pathname!=="/api/mobile-auth/"+route)return failure(404,"NOT_FOUND");
  if(request.method!==(route==="me"?"GET":"POST"))return failure(405,"METHOD_NOT_ALLOWED");
  if(!env.VELNOX_API)return failure(503,"UNAVAILABLE");
  const authorize=route==="authorize",auth=request.headers.get("Authorization"),cookie=request.headers.get("Cookie")||"";
@@ -47,10 +47,11 @@ export async function mobileAuthGateway({request,env}){
   const tokens=(t)=>t&&typeof t.accessToken==="string"&&jwt.test("Bearer "+t.accessToken)&&hex.test(t.refreshToken)&&t.expiresIn===900?{accessToken:t.accessToken,refreshToken:t.refreshToken,tokenType:"Bearer",expiresIn:900}:null;
   let data;
   if(route==="me"){const u=user(d.user);if(!u)return failure(503,"UNAVAILABLE");data={user:u};}
-  else if(route==="exchange"){const u=user(d.user),t=tokens(d.tokens);if(!u||!t)return failure(503,"UNAVAILABLE");data={user:u,tokens:t};}
+  else if(route==="exchange"||route==="login"){const u=user(d.user),t=tokens(d.tokens);if(!u||!t)return failure(503,"UNAVAILABLE");data={user:u,tokens:t};}
   else if(route==="refresh"){data=tokens(d);if(!data)return failure(503,"UNAVAILABLE");}
+  else if(route==="register"){data={message:"Test account created; sign in to continue."};}
   else data={};
   // Explicit projection; no Set-Cookie, no redirect, no CORS.
-  return Response.json({success:true,data},{headers});
+  return Response.json({success:true,data},{headers,status:route==="register"?201:200});
  }catch{return failure(503,"UNAVAILABLE");}
 }

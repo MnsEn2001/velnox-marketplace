@@ -153,17 +153,9 @@ function Auth() {
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
   const returnTo = searchParams.get("returnTo");
-  const mobileChallenge=searchParams.get("mobile_challenge");
-  const mobileState=searchParams.get("mobile_state");
-  const mobileIntent=window.location.origin==="https://velshop.pages.dev"&&searchParams.get("qa")==="1"&&
-    searchParams.getAll("mobile_challenge").length===1&&searchParams.getAll("mobile_state").length===1&&
-    /^[A-Za-z0-9_-]{43}$/.test(mobileChallenge??"")&&/^[A-Za-z0-9_-]{43}$/.test(mobileState??"");
-
   const qaPilot=qaAuthOnly&&(searchParams.get("qa")==="1"||buyerQaCommerce);
   const [qaSession,setQaSession]=useState<{name?:string;email?:string;role?:string}|null>(null);
   const [qaSessionBusy,setQaSessionBusy]=useState(false);
-  const [mobileApprovedHref,setMobileApprovedHref]=useState<string|null>(null);
-  useEffect(()=>setMobileApprovedHref(null),[mobileChallenge,mobileState]);
   async function readQaSession(){
     const get=()=>fetch(`${apiBaseUrl}/auth/me`,{credentials:"include",cache:"no-store",redirect:"error"});
     let r=await get();
@@ -175,21 +167,7 @@ function Auth() {
     if(!r.ok||data?.success!==true||!data?.data?.user?.id)return null;
     return data.data.user;
   }
-  useEffect(()=>{if(qaPilot&&(!buyerQaCommerce||mobileIntent))readQaSession().then(setQaSession).catch(()=>{});},[qaPilot,mobileIntent]);
-  async function approveMobileLogin(){
-    if(!mobileIntent||qaSessionBusy||qaSession?.role!=="customer")return;
-    setQaSessionBusy(true);setError(null);
-    try{
-      const r=await fetch("/api/mobile-auth/authorize",{method:"POST",credentials:"include",headers:{"Content-Type":"application/json"},body:JSON.stringify({challenge:mobileChallenge}),cache:"no-store",redirect:"error"});
-      const payload=await r.json().catch(()=>null);
-      const code=payload?.data?.code;
-      if(!r.ok||payload?.success!==true||typeof code!=="string"||!/^[a-f0-9]{64}$/.test(code))throw Error("mobile authorization");
-      // Fixed QA application callback. Only a short-lived PKCE code and state, never a session token.
-      setMobileApprovedHref("com.velnox.app.qa:/oauth/callback?code="+encodeURIComponent(code)+"&state="+encodeURIComponent(mobileState!));
-    }catch{setError("ยังไม่สามารถอนุญาตการเข้าสู่ระบบบนมือถือได้ กรุณาลองใหม่");}
-    finally{setQaSessionBusy(false);}
-  }
-
+  useEffect(()=>{if(qaPilot&&!buyerQaCommerce)readQaSession().then(setQaSession).catch(()=>{});},[qaPilot]);
   async function logoutQa(){
     setQaSessionBusy(true);
     try{const r=await fetch(`${apiBaseUrl}/auth/logout`,{method:"POST",credentials:"include",headers:{"Content-Type":"application/json"},body:"{}",redirect:"error"});
@@ -255,7 +233,7 @@ function Auth() {
   const isCenter = currentSite() === "velcenter";
   const qaPasswordSignup=qaPilot&&readiness.qaPasswordSignup===true;
   const modeAvailable = !isCenter && (mode === "login" ? readiness.passwordLogin : readiness.verifiedSignup || qaPasswordSignup);
-  const googleReady=!mobileIntent&&qaPilot&&currentSite()==="velshop"&&firstPartyAuth&&readiness.qaGoogleLogin===true;
+  const googleReady=qaPilot&&currentSite()==="velshop"&&firstPartyAuth&&readiness.qaGoogleLogin===true;
   const challengeAction = googleReady&&googleIntent ? "google_start" : mode === "login" ? "password_login" : qaPasswordSignup ? "password_register" : verificationSent ? "email_signup_complete" : "email_signup_start";
   const turnstile = useTurnstile({ action: challengeAction, enabled: modeAvailable||(googleReady&&googleIntent) });
   const turnstileRef = turnstile.containerRef;
@@ -291,7 +269,7 @@ function Auth() {
 
   // ---- Redirect after auth session is created -------------
   useEffect(() => {
-    if (authLoading || !isAuthenticated || mobileIntent) return;
+    if (authLoading || !isAuthenticated) return;
     const target =
       returnTo?.startsWith("/") && !returnTo.startsWith("//") && !returnTo.includes("\\") && !returnTo.startsWith("/auth")
         ? returnTo
@@ -304,7 +282,7 @@ function Auth() {
     } else {
       navigate(target);
     }
-  }, [authLoading, isAuthenticated, navigate, returnTo, user?.role, mobileIntent]);
+  }, [authLoading, isAuthenticated, navigate, returnTo, user?.role]);
 
   // A blocked Google start comes back as `?error=preauth_required` — the
   // challenge was not solved (or the proof expired), so say so plainly instead
@@ -506,7 +484,7 @@ function Auth() {
         const code = data?.error?.code as string | undefined;
         throw new Error(t(turnstileMessageKey(code) ?? credentialErrorKey(res.status, code, "login")));
       }
-      if(qaPilot&&(!buyerQaCommerce||mobileIntent)){
+      if(qaPilot&&!buyerQaCommerce){
         const testUser=await readQaSession();
         if(!testUser)throw new Error(t("auth.sessionUnavailable"));
         setQaSession(testUser);setPassword("");turnstile.consume();return;
@@ -589,9 +567,6 @@ function Auth() {
   // effect navigates — show a quiet loading state instead of the login form.
   // The auth state is the source of truth; the form only ever renders for a
   // confirmed UNAUTHENTICATED session.
-  if(mobileIntent&&qaSession?.role==="customer"){
-    return <div className="min-h-screen flex flex-col items-center justify-center bg-background px-4"><Card className="w-full max-w-md"><CardHeader><Logo/><CardTitle>ยืนยันเข้าสู่ระบบบน Velnox QA</CardTitle><CardDescription>อนุญาตเฉพาะเมื่อคุณเป็นผู้เริ่มเข้าสู่ระบบจากแอปมือถือของคุณเอง ระบบจะสร้างเซสชันใหม่แยกจากเว็บ โดยไม่ส่งรหัสผ่านกลับไปยังแอป</CardDescription></CardHeader><CardContent className="grid gap-3"><p className="font-medium">{qaSession.name}</p><p className="text-sm break-all">{qaSession.email}</p><div className="rounded-squircle-sm bg-muted p-3 text-sm">รหัสตรวจสอบบนอุปกรณ์: <strong>{mobileState!.slice(0,6).toUpperCase()}</strong><p className="text-xs mt-1">ตรวจให้ตรงกับแอปก่อนอนุญาต</p></div>{error&&<p role="alert">{error}</p>}{mobileApprovedHref?<a href={mobileApprovedHref} rel="noreferrer" className="rounded-squircle-sm bg-primary text-primary-foreground p-3 text-center font-medium">เปิด Velnox QA</a>:<Button disabled={qaSessionBusy} onClick={approveMobileLogin}>อนุญาตการเข้าสู่ระบบ</Button>}<Button variant="outline" onClick={()=>navigate("/auth?qa=1")}>ยกเลิก</Button></CardContent></Card></div>;
-  }
   if(qaPilot&&!buyerQaCommerce&&qaSession){
     return <div className="min-h-screen flex flex-col items-center justify-center bg-background px-4"><Card className="w-full max-w-md"><CardHeader><Logo/><CardTitle>เข้าสู่ระบบทดสอบสำเร็จ</CardTitle><CardDescription>บัญชีทดสอบบนฐานข้อมูลหลัก ยังไม่สามารถซื้อขายหรือเข้าถึงหลังบ้านได้</CardDescription></CardHeader><CardContent className="grid gap-3"><p>{qaSession.name}</p><p className="text-sm break-all">{qaSession.email}</p><p className="text-sm">บทบาท: {qaSession.role}</p>{error&&<p role="alert">{error}</p>}<Button disabled={qaSessionBusy} onClick={logoutQa}>ออกจากระบบทดสอบ</Button></CardContent></Card></div>;
   }
