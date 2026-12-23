@@ -13,8 +13,8 @@ android {
         applicationId = "com.velnox.app"
         minSdk = 26
         targetSdk = 35
-        versionCode = 7
-        versionName = "1.0.6"
+        versionCode = 9
+        versionName = "1.0.8"
         buildConfigField("boolean", "QA_CATALOG_ONLY", "false")
 
         // The deployed Velnox API. Primary target is Cloudflare Workers (velnox-api.ma0979354966-js91934.workers.dev),

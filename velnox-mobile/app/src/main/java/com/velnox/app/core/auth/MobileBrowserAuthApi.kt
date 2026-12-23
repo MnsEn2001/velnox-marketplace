@@ -23,13 +23,18 @@ class MobileBrowserAuthApi(client: OkHttpClient) : AuthApi {
             if (body != null) builder.post(body.toString().toRequestBody("application/json".toMediaType()))
             else if (path == "provisional/logout") builder.post(ByteArray(0).toRequestBody(null))
             client.newCall(builder.build()).execute().use { response ->
-                if (!response.isSuccessful) return@withContext ApiResult.Error(when (response.code) {
-                    400 -> AuthError.Validation
-                    401 -> if (path.endsWith("login")) AuthError.InvalidCredentials else AuthError.Unauthorized
-                    403 -> AuthError.AccountDisabled
-                    429 -> AuthError.RateLimited
+                if (!response.isSuccessful) {
+                    val errorCode = runCatching { JSONObject(response.peekBody(4096).string()).optJSONObject("error")?.optString("code") }.getOrNull()
+                    return@withContext ApiResult.Error(when {
+                    response.code == 400 && errorCode in setOf("BOT_VERIFICATION_FAILED","TURNSTILE_FAILED","TURNSTILE_VERIFICATION_FAILED") -> AuthError.BotVerificationFailed
+                    response.code == 400 && path in setOf("provisional/login","provisional/register") -> AuthError.ValidationOrVerification
+                    response.code == 400 -> AuthError.Validation
+                    response.code == 401 -> if (path.endsWith("login")) AuthError.InvalidCredentials else AuthError.Unauthorized
+                    response.code == 403 -> AuthError.AccountDisabled
+                    response.code == 429 -> AuthError.RateLimited
                     else -> AuthError.Server
-                })
+                    })
+                }
                 val json = JSONObject(response.body?.string() ?: return@withContext ApiResult.Error(AuthError.Server))
                 if (!json.optBoolean("success", false)) return@withContext ApiResult.Error(AuthError.Server)
                 ApiResult.Ok(parse(json.optJSONObject("data") ?: JSONObject()))
@@ -75,7 +80,7 @@ class MobileBrowserAuthApi(client: OkHttpClient) : AuthApi {
     }
 
     override suspend fun provisionalLogin(email: String, password: String, turnstileToken: String): ApiResult<AuthSession> {
-        if (turnstileToken.isBlank()) return ApiResult.Error(AuthError.Validation)
+        if (turnstileToken.isBlank() || turnstileToken.length > 2048) return ApiResult.Error(AuthError.BotVerificationFailed)
         return request("provisional/login", JSONObject().put("email", email).put("password", password).put("turnstileToken", turnstileToken)) { data ->
             val access = data.getString("accessToken")
             val expiry = data.getLong("expiresIn")
@@ -85,7 +90,7 @@ class MobileBrowserAuthApi(client: OkHttpClient) : AuthApi {
         }
     }
     override suspend fun provisionalRegister(name: String, email: String, password: String, turnstileToken: String): ApiResult<Unit> {
-        if (turnstileToken.isBlank()) return ApiResult.Error(AuthError.Validation)
+        if (turnstileToken.isBlank() || turnstileToken.length > 2048) return ApiResult.Error(AuthError.BotVerificationFailed)
         return request("provisional/register", JSONObject().put("name", name).put("email", email).put("password", password).put("turnstileToken", turnstileToken)) { data ->
             require(data.opt("accepted") == true && data.opt("emailVerified") == false)
         }

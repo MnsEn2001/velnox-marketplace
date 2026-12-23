@@ -180,4 +180,23 @@ class MobileBrowserAuthApiTest {
         assertNull(store.state)
         assertEquals(6, seen.size)
     }
+
+    @Test fun explicitVerificationFailureDistinguishedFromLegacyAmbiguousValidation()=runBlocking {
+        for ((code,expected) in listOf("BOT_VERIFICATION_FAILED" to AuthError.BotVerificationFailed,"VALIDATION_ERROR" to AuthError.ValidationOrVerification)) {
+            var calls=0
+            val api=MobileBrowserAuthApi(OkHttpClient.Builder().addInterceptor { chain->
+                calls++
+                val r=chain.request()
+                assertEquals("/api/mobile-auth/provisional/register",r.url.encodedPath)
+                val body=JSONObject(Buffer().also{r.body!!.writeTo(it)}.readUtf8())
+                assertEquals(setOf("name","email","password","turnstileToken"),body.keys().asSequence().toSet())
+                assertEquals("provider-token",body.getString("turnstileToken"))
+                assertEquals("Test1234",body.getString("password"))
+                Response.Builder().request(r).protocol(Protocol.HTTP_1_1).code(400).message("Rejected")
+                    .body("""{"success":false,"error":{"code":"$code"}}""".toResponseBody("application/json".toMediaType())).build()
+            }.build())
+            assertEquals(ApiResult.Error(expected),api.provisionalRegister("Buyer","buyer@example.invalid","Test1234","provider-token"))
+            assertEquals(1,calls)
+        }
+    }
 }

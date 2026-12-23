@@ -44,4 +44,8 @@ class CredentialRulesTest {
         assertEquals(PasswordStrength.Good, PasswordStrength.of("longerpassword123"))
         assertEquals(PasswordStrength.Strong, PasswordStrength.of("VeryLongTest123!"))
     }
+    @Test fun unicodeCodePointMinimumMatchesServer(){
+        assertNotNull(CredentialRules.passwordError("A1😀😀😀")) // 5 characters, 8 UTF16 units
+        assertNull(CredentialRules.passwordError("A1😀😀😀abc")) // exactly 8 characters
+    }
 }

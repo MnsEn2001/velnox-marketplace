@@ -169,6 +169,23 @@ fun ProfileScreen(
     val customerRepository = rememberCustomerRepository()
     val scope = rememberCoroutineScope()
     val snackbarHostState = remember { SnackbarHostState() }
+    val primary = com.velnox.app.BuildConfig.QA_CATALOG_ONLY && user.accountType == "marketplace"
+    val primaryAvatar = user.avatar?.takeIf { primary && it.isNotBlank() }
+    val primaryCover = user.coverUrl?.takeIf { primary && it.isNotBlank() }
+    var avatarBytes by remember(user.id, primaryAvatar) { mutableStateOf<ByteArray?>(null) }
+    var coverBytes by remember(user.id, primaryCover) { mutableStateOf<ByteArray?>(null) }
+    LaunchedEffect(user.id, primaryAvatar) {
+        if(primaryAvatar!=null) when(val result=customerRepository.call { api, token -> api.profileMedia(token,primaryAvatar) }) {
+            is CustomerResult.Ok -> avatarBytes=result.value
+            is CustomerResult.Failed -> snackbarHostState.showSnackbar(context.getString(R.string.profile_image_upload_failed))
+        }
+    }
+    LaunchedEffect(user.id, primaryCover) {
+        if(primaryCover!=null) when(val result=customerRepository.call { api, token -> api.profileMedia(token,primaryCover) }) {
+            is CustomerResult.Ok -> coverBytes=result.value
+            is CustomerResult.Failed -> snackbarHostState.showSnackbar(context.getString(R.string.profile_image_upload_failed))
+        }
+    }
     var cacheBustVersion by remember { mutableLongStateOf(System.currentTimeMillis()) }
 
     var showPhotoOptionsFor by remember { mutableStateOf<PhotoTarget?>(null) }
@@ -184,12 +201,12 @@ fun ProfileScreen(
                 val p = res.value
                 session.updateProfile(
                     name = p.name,
-                    avatar = p.avatarUrl,
-                    coverUrl = p.coverUrl,
+                    avatar = if(primary) p.avatarUrl.orEmpty() else p.avatarUrl,
+                    coverUrl = if(primary) p.coverUrl.orEmpty() else p.coverUrl,
                 )
                 cacheBustVersion = System.currentTimeMillis()
             }
-            else -> Unit
+            is CustomerResult.Failed -> if(primary) snackbarHostState.showSnackbar(context.getString(R.string.customer_error_server)) else Unit
         }
     }
 
@@ -234,6 +251,17 @@ fun ProfileScreen(
 
                         when (uploadResult) {
                             is CustomerResult.Ok -> {
+                                if(primary){
+                                    val refreshed=customerRepository.call { api, token -> api.profile(token) }
+                                    val confirmed=(refreshed as? CustomerResult.Ok)?.value
+                                    if(confirmed==null || (if(target==PhotoTarget.Avatar) confirmed.avatarUrl else confirmed.coverUrl)!=uploadResult.value) {
+                                        snackbarHostState.showSnackbar(context.getString(R.string.profile_image_upload_failed))
+                                        return@launch
+                                    }
+                                    if(target==PhotoTarget.Avatar) pendingAvatarSuccess=true else pendingCoverSuccess=true
+                                    session.updateProfile(name=confirmed.name,avatar=confirmed.avatarUrl.orEmpty(),coverUrl=confirmed.coverUrl.orEmpty())
+                                    return@launch
+                                }
                                 val cdnUrl = uploadResult.value
                                 if (target == PhotoTarget.Avatar) {
                                     session.updateProfile(avatar = cdnUrl)
@@ -320,14 +348,18 @@ fun ProfileScreen(
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
                 item {
-                    val rawAvatar = preferences.current.avatarUri?.takeIf { it.isNotBlank() } ?: user.avatar
-                    val rawCover = preferences.current.coverUri?.takeIf { it.isNotBlank() } ?: user.coverUrl
-                    val resolvedAvatar = bust(rawAvatar, cacheBustVersion)
-                    val resolvedCover = bust(rawCover, cacheBustVersion)
+                    val rawAvatar = if(primary) null else preferences.current.avatarUri?.takeIf { it.isNotBlank() } ?: user.avatar
+                    val rawCover = if(primary) null else preferences.current.coverUri?.takeIf { it.isNotBlank() } ?: user.coverUrl
+                    val resolvedAvatar = if(primary) null else bust(rawAvatar, cacheBustVersion)
+                    val resolvedCover = if(primary) null else bust(rawCover, cacheBustVersion)
                     ProfileHeaderCard(
                         user = user,
                         avatarUri = resolvedAvatar,
                         coverUri = resolvedCover,
+                        privateAvatarModel = if(primary) avatarBytes?.let { coil.request.ImageRequest.Builder(context).data(it)
+                            .memoryCachePolicy(coil.request.CachePolicy.DISABLED).diskCachePolicy(coil.request.CachePolicy.DISABLED).build() } else null,
+                        privateCoverModel = if(primary) coverBytes?.let { coil.request.ImageRequest.Builder(context).data(it)
+                            .memoryCachePolicy(coil.request.CachePolicy.DISABLED).diskCachePolicy(coil.request.CachePolicy.DISABLED).build() } else null,
                         isUploadingAvatar = isUploadingAvatar,
                         isUploadingCover = isUploadingCover,
                         onEditAvatar = {
@@ -363,7 +395,7 @@ fun ProfileScreen(
                     )
                 }
 
-            item {
+            if(!primary) item {
                 StatsRow(
                     onOpenOrders = onOpenOrders,
                     onOpenWishlist = onOpenWishlist,
@@ -371,7 +403,7 @@ fun ProfileScreen(
                 )
             }
 
-            item {
+            if(!primary) item {
                 OrderShortcutsCard(
                     onOpenOrders = onOpenOrders,
                     onOpenOrdersWithFilter = onOpenOrdersWithFilter,
@@ -502,6 +534,8 @@ private fun ProfileHeaderCard(
     user: AuthUser,
     avatarUri: String?,
     coverUri: String?,
+    privateAvatarModel: Any? = null,
+    privateCoverModel: Any? = null,
     isUploadingAvatar: Boolean = false,
     isUploadingCover: Boolean = false,
     onEditAvatar: () -> Unit,
@@ -531,9 +565,9 @@ private fun ProfileHeaderCard(
                     .height(116.dp)
                     .velnoxClickable(role = Role.Button, onClick = onEditCover),
             ) {
-                if (!coverUri.isNullOrBlank()) {
+                if (privateCoverModel != null || !coverUri.isNullOrBlank()) {
                     AsyncImage(
-                        model = resolveImageModel(coverUri),
+                        model = privateCoverModel ?: resolveImageModel(coverUri),
                         contentDescription = stringResource(R.string.profile_change_cover),
                         contentScale = ContentScale.Crop,
                         modifier = Modifier.fillMaxSize(),
@@ -612,9 +646,9 @@ private fun ProfileHeaderCard(
                             strokeWidth = 2.dp,
                             modifier = Modifier.size(24.dp),
                         )
-                    } else if (!avatarUri.isNullOrBlank()) {
+                    } else if (privateAvatarModel != null || !avatarUri.isNullOrBlank()) {
                         AsyncImage(
-                            model = resolveImageModel(avatarUri),
+                            model = privateAvatarModel ?: resolveImageModel(avatarUri),
                             contentDescription = stringResource(R.string.profile_change_avatar),
                             contentScale = ContentScale.Crop,
                             modifier = Modifier.fillMaxSize(),

@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'mobile_auth.dart';
 import 'catalog.dart';
 import 'primary_commerce.dart';
+import 'primary_profile.dart';
 
 typedef SearchProducts = Future<List<Product>> Function(String);
 
@@ -193,6 +194,14 @@ class _MobileAccountButtonState extends State<MobileAccountButton> {
                     Navigator.pop(dialog, false);
                     Navigator.of(context).push(MaterialPageRoute(
                         builder: (_) =>
+                            PrimaryProfileScreen(ownerId: signedUser['id']!)));
+                  },
+                  child: const Text('แก้ไขโปรไฟล์')),
+              TextButton(
+                  onPressed: () {
+                    Navigator.pop(dialog, false);
+                    Navigator.of(context).push(MaterialPageRoute(
+                        builder: (_) =>
                             const PrimaryCommerceScreen(addresses: false)));
                   },
                   child: const Text('รถเข็น')),
@@ -215,10 +224,10 @@ class _MobileAccountButtonState extends State<MobileAccountButton> {
         ),
       );
       if (logout == true) await auth.logout();
-    } catch (_) {
+    } catch (error) {
       if (mounted)
-        ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
-            content: Text('ไม่สามารถยืนยันบัญชีได้ กรุณาลองอีกครั้ง')));
+        ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(content: Text(mobileAuthErrorMessage(error))));
     } finally {
       if (mounted) setState(() => busy = false);
     }

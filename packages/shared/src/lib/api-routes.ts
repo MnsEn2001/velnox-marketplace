@@ -218,11 +218,11 @@ function buildQuery(params: Record<string, string | number | undefined | null>):
 
 const ACTION_MAP: Record<string, (args?: any) => Promise<any>> = {
   // Customer actions
-  "api.customer.myProfile": () => firstPartyAuth && typeof window!=="undefined" && window.location.hostname==="velshop.pages.dev" ? apiGetFresh("/api/buyer-qa/profile") : apiGet("/api/customer/profile"),
+  "api.customer.myProfile": () => getAuthState().user?.accountType==="marketplace" ? apiGetFresh("/api/auth/provisional/commerce/profile") : firstPartyAuth && typeof window!=="undefined" && window.location.hostname==="velshop.pages.dev" ? apiGetFresh("/api/buyer-qa/profile") : apiGet("/api/customer/profile"),
   // Fresh (no 60s cache): it carries the chat-unread count behind the badge,
   // where a stale body is visible as a wrong number.
   "api.customer.accountSummary": () => apiGetFresh("/api/customer/account-summary"),
-  "api.customer.updateProfileAction": (a) => apiPut(firstPartyAuth && typeof window!=="undefined" && window.location.hostname==="velshop.pages.dev" ? "/api/buyer-qa/profile" : "/api/customer/profile", a),
+  "api.customer.updateProfileAction": (a) => apiPut(getAuthState().user?.accountType==="marketplace" ? "/api/auth/provisional/commerce/profile" : firstPartyAuth && typeof window!=="undefined" && window.location.hostname==="velshop.pages.dev" ? "/api/buyer-qa/profile" : "/api/customer/profile", a),
   "api.customer.getProfileImageUploadIntent": (a) => apiPost("/api/customer/profile-image/upload-intent", a),
   "api.customer.saveProfileImage": (a) => apiPost("/api/customer/profile-image/save", a),
   "api.customer.directProfileImage": (a) => apiPost("/api/customer/profile-image/direct", a),

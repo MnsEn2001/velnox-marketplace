@@ -35,7 +35,7 @@ private final class NoRedirectDelegate: NSObject, URLSessionTaskDelegate {
 
 /// Native credentials; WKWebView is used only for the genuine challenge.
 @available(iOS 13.0, *)
-private final class QAMobileAuth: NSObject {
+private final class QAMobileAuth: NSObject, UIImagePickerControllerDelegate, UINavigationControllerDelegate {
   private struct Tokens {
     let access: String
     let refresh: String?
@@ -47,6 +47,7 @@ private final class QAMobileAuth: NSObject {
   private var challenge: ChallengeController?
   private var tokens: Tokens?
   private var busy = false
+  private var photoCompletion: ((UIImage?) -> Void)?
   private let delegate = NoRedirectDelegate()
   private lazy var http: URLSession = {
     let config = URLSessionConfiguration.ephemeral
@@ -67,6 +68,9 @@ private final class QAMobileAuth: NSObject {
     case "login", "register":
       guard let args = call.arguments as? [String: String] else { unavailable(result); return }
       authenticate(call.method, args: args, result: result)
+    case "profile":
+      guard let args = call.arguments as? [String:Any] else { unavailable(result); return }
+      profile(args, result: result)
     case "commerce":
       guard let args = call.arguments as? [String: Any] else { unavailable(result); return }
       commerce(args, result: result)
@@ -93,7 +97,7 @@ private final class QAMobileAuth: NSObject {
   private func authenticate(_ route: String, args: [String: String], result: @escaping FlutterResult) {
     guard !busy, tokens == nil, let email = args["email"], !email.isEmpty,
       let password = args["password"], !password.isEmpty,
-      route != "register" || ((8...128).contains(password.utf16.count) &&
+      route != "register" || (password.unicodeScalars.count >= 8 && password.utf16.count <= 128 &&
         password.range(of: "[A-Za-z]", options: .regularExpression) != nil &&
         password.range(of: "[0-9]", options: .regularExpression) != nil &&
         !(args["name"] ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty),
@@ -111,6 +115,13 @@ private final class QAMobileAuth: NSObject {
       if route == "register" { body["name"] = args["name"]! }
       self.request(provisional ? "provisional/" + route : route, body: body, bearer: nil) { status, data in
         self.busy = false
+        if status >= 400 {
+          let code = data?["errorCode"] as? String
+          let safe = code == "BOT_VERIFICATION_FAILED" ? "BOT_VERIFICATION_FAILED" :
+             status == 400 ? "VALIDATION_OR_VERIFICATION" : status == 401 ? "INVALID_CREDENTIALS" :
+             status == 429 ? "RATE_LIMITED" : "UNAVAILABLE"
+          result(FlutterError(code:safe,message:nil,details:nil)); return
+        }
         if route == "register" {
           if provisional {
             guard status == 202, self.exactBool(data?["accepted"], true),
@@ -131,7 +142,14 @@ private final class QAMobileAuth: NSObject {
       guard let self = self else { result(FlutterError(code: "UNAVAILABLE", message: nil, details: nil)); return }
       let controller = ChallengeController(action: route == "login" ? "mobile_password_login" : "mobile_password_register", completion: submit)
       self.challenge = controller
-      controller.modalPresentationStyle = .fullScreen
+      controller.modalPresentationStyle = .pageSheet
+      controller.isModalInPresentation = true
+      controller.preferredContentSize = CGSize(width:344,height:320)
+      if #available(iOS 16.0, *) {
+        controller.sheetPresentationController?.detents = [.custom { _ in 340 }]
+      } else if #available(iOS 15.0, *) {
+        controller.sheetPresentationController?.detents = [.medium()]
+      }
       top.present(controller, animated: true)
     }
     // Each native auth attempt reads current canonical server policy. Missing or
@@ -145,6 +163,100 @@ private final class QAMobileAuth: NSObject {
       provisional = true
       presentChallenge()
     }
+  }
+
+  private let mediaPattern = "^/api/mobile-auth/provisional/commerce/media/[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$"
+  private func validMedia(_ path: String) -> Bool {
+    return path.range(of: mediaPattern, options: .regularExpression) != nil
+  }
+  private func profile(_ args: [String:Any], result: @escaping FlutterResult) {
+    guard !busy, let t = tokens, t.provisional, t.expiresAt > Date(),
+      let operation = args["operation"] as? String else { unavailable(result); return }
+    busy = true
+    let finishError = { self.busy = false; self.unavailable(result) }
+    request("provisional/me", body:nil, bearer:t.access) { status, data in
+      guard status == 200, let user = self.parseProvisionalUser(data?["user"] as? [String:Any]), let owner = user["id"] else {
+        if status == 401 || status == 403 { self.tokens = nil }; finishError(); return
+      }
+      func complete(_ status:Int, _ data:[String:Any]?) {
+        self.busy = false
+        if status == 401 { self.tokens = nil }
+        guard (status == 200 || status == 201), let data = data,
+          data["id"] as? String == owner, data["email"] as? String == user["email"],
+          let name = data["name"] as? String, !name.isEmpty,
+          self.exactBool(data["emailVerified"],true) || self.exactBool(data["emailVerified"],false)
+        else { self.unavailable(result); return }
+        var safe:[String:Any] = ["id":owner, "email":user["email"]!, "name":name, "emailVerified":self.exactBool(data["emailVerified"],true)]
+        if let phone=data["phone"] as? String { safe["phone"]=phone }
+        if let since=data["memberSince"] as? NSNumber { safe["memberSince"]=since }
+        for field in ["avatarUrl","coverUrl"] {
+          if let path = data[field] as? String {
+            guard self.validMedia(path) else { self.unavailable(result); return }
+            safe[field]=path
+          }
+        }
+        result(safe)
+      }
+      switch operation {
+        case "get":
+          self.request("provisional/commerce/profile",body:nil,bearer:t.access,completion:complete)
+        case "update":
+          guard let name=args["name"] as? String, let phone=args["phone"] as? String,
+            (2...80).contains(name.trimmingCharacters(in:.whitespacesAndNewlines).count),
+            phone.isEmpty || phone.range(of:"^[0-9+() -]{6,20}$",options:.regularExpression) != nil else { finishError(); return }
+          self.request("provisional/commerce/profile",body:["name":name,"phone":phone],bearer:t.access,method:"PUT",completion:complete)
+        case "media":
+          guard let path=args["path"] as? String, self.validMedia(path) else { finishError(); return }
+          var req=URLRequest(url:URL(string:"https://velshop.pages.dev"+path)!)
+          req.setValue("Bearer "+t.access,forHTTPHeaderField:"Authorization")
+          req.setValue("no-store",forHTTPHeaderField:"Cache-Control")
+          self.http.dataTask(with:req) { bytes,res,error in
+            self.busy=false
+            guard error==nil,let response=res as? HTTPURLResponse,response.statusCode==200,
+              let data=bytes, (1...5242880).contains(data.count),
+              ["image/png","image/jpeg","image/webp"].contains(response.mimeType ?? ""),
+              UIImage(data:data) != nil else { self.unavailable(result); return }
+            result(FlutterStandardTypedData(bytes:data))
+          }.resume()
+        case "pickUpload":
+          guard let kind=args["kind"] as? String, ["avatar","cover"].contains(kind),
+            let presenter=self.window?.rootViewController,
+            UIImagePickerController.isSourceTypeAvailable(.photoLibrary) else { finishError(); return }
+          var top=presenter
+          while let next=top.presentedViewController {top=next}
+          self.photoCompletion={ image in
+            guard let image=image else {self.busy=false; result(nil);return}
+            let scale=min(1.0,CGFloat(kind=="avatar" ? 800 : 1600)/max(image.size.width,image.size.height))
+            let size=CGSize(width:max(1,image.size.width*scale),height:max(1,image.size.height*scale))
+            let format=UIGraphicsImageRendererFormat();format.scale=1
+            let resized=UIGraphicsImageRenderer(size:size,format:format).image { _ in image.draw(in:CGRect(origin:.zero,size:size)) }
+            guard let bytes=resized.jpegData(compressionQuality:0.85),(1...5242880).contains(bytes.count) else {finishError();return}
+            var req=URLRequest(url:URL(string:"https://velshop.pages.dev/api/mobile-auth/provisional/commerce/upload/"+kind)!)
+            req.httpMethod="POST";req.httpBody=bytes;req.setValue("image/jpeg",forHTTPHeaderField:"Content-Type")
+            req.setValue("Bearer "+t.access,forHTTPHeaderField:"Authorization")
+            req.setValue("no-store",forHTTPHeaderField:"Cache-Control")
+            self.http.dataTask(with:req){ raw,response,error in
+              let status=(response as? HTTPURLResponse)?.statusCode ?? 0
+              guard error==nil,status==201,let raw=raw,raw.count<=65536,
+                let json=(try? JSONSerialization.jsonObject(with:raw)) as? [String:Any],
+                self.exactBool(json["success"],true),let data=json["data"] as? [String:Any] else {finishError();return}
+              complete(status,data)
+            }.resume()
+          }
+          let picker=UIImagePickerController();picker.sourceType = .photoLibrary;picker.delegate=self
+          top.present(picker,animated:true)
+        default: finishError()
+      }
+    }
+  }
+  func imagePickerControllerDidCancel(_ picker: UIImagePickerController) {
+    let callback=photoCompletion;photoCompletion=nil
+    picker.dismiss(animated:true){callback?(nil)}
+  }
+  func imagePickerController(_ picker: UIImagePickerController,didFinishPickingMediaWithInfo info:[UIImagePickerController.InfoKey:Any]) {
+    let callback=photoCompletion;photoCompletion=nil
+    let image=info[.originalImage] as? UIImage
+    picker.dismiss(animated:true){callback?(image)}
   }
 
   private func commerce(_ args: [String: Any], result: @escaping FlutterResult) {
@@ -258,6 +370,11 @@ private final class QAMobileAuth: NSObject {
     }
     http.dataTask(with: request) { bytes, response, error in
       let status = (response as? HTTPURLResponse)?.statusCode ?? 0
+      if status >= 400, let bytes=bytes, bytes.count <= 4096,
+        let json=(try? JSONSerialization.jsonObject(with:bytes)) as? [String:Any],
+        let failure=json["error"] as? [String:Any], let code=failure["code"] as? String {
+        completion(status,["errorCode":code]); return
+      }
       guard error == nil, (status == 200 || status == 201 || status == 202), let bytes = bytes, bytes.count <= 64 * 1024,
         let json = (try? JSONSerialization.jsonObject(with: bytes)) as? [String: Any],
         json["success"] as? Bool == true else { completion(status, nil); return }
@@ -299,6 +416,7 @@ private final class ChallengeController: UIViewController, WKNavigationDelegate 
   private let web: WKWebView
   private var timer: Timer?
   private var deadline = Date()
+  private var polling = false
   init(action: String, completion: @escaping (String?) -> Void) {
     self.url = URL(string: "https://velshop.pages.dev/mobile-verify.html?action=" + action)!
     let config = WKWebViewConfiguration()
@@ -311,23 +429,33 @@ private final class ChallengeController: UIViewController, WKNavigationDelegate 
   override func viewDidLoad() {
     super.viewDidLoad()
     view.backgroundColor = .systemBackground
+    let title = UILabel()
+    title.text = "การยืนยันความปลอดภัย"; title.font = .preferredFont(forTextStyle: .headline)
+    let subtitle = UILabel()
+    subtitle.text = "ยืนยันเพื่อดำเนินการต่อ"; subtitle.font = .preferredFont(forTextStyle: .subheadline)
+    subtitle.textColor = .secondaryLabel
     let button = UIButton(type: .system)
     button.setTitle("ยกเลิก", for: .normal)
     button.addTarget(self, action: #selector(cancel), for: .touchUpInside)
-    let stack = UIStackView(arrangedSubviews: [button, web])
+    web.backgroundColor = .white
+    web.isOpaque = true
+    web.layer.cornerRadius = 12
+    let stack = UIStackView(arrangedSubviews: [title, subtitle, web, button])
     stack.axis = .vertical
+    stack.spacing = 8
     stack.translatesAutoresizingMaskIntoConstraints = false
     view.addSubview(stack)
     NSLayoutConstraint.activate([
-      stack.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor),
-      stack.bottomAnchor.constraint(equalTo: view.safeAreaLayoutGuide.bottomAnchor),
-      stack.leadingAnchor.constraint(equalTo: view.leadingAnchor),
-      stack.trailingAnchor.constraint(equalTo: view.trailingAnchor)
+      stack.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor,constant:12),
+      stack.leadingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.leadingAnchor,constant:16),
+      stack.trailingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.trailingAnchor,constant:-16),
+      stack.bottomAnchor.constraint(lessThanOrEqualTo: view.safeAreaLayoutGuide.bottomAnchor,constant:-8),
+      web.heightAnchor.constraint(equalToConstant:214)
     ])
     web.navigationDelegate = self
     deadline = Date().addingTimeInterval(300)
     web.load(URLRequest(url: url))
-    timer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in self?.poll() }
+    timer = Timer.scheduledTimer(withTimeInterval: 0.25, repeats: true) { [weak self] _ in self?.poll() }
   }
   @objc private func cancel() { finish(nil) }
   private func finish(_ token: String?) {
@@ -339,10 +467,14 @@ private final class ChallengeController: UIViewController, WKNavigationDelegate 
   }
   private func poll() {
     if Date() >= deadline { finish(nil); return }
-    guard web.url == url, !web.isLoading else { return }
-    web.evaluateJavaScript("(function(){const t=window.__velnoxTurnstileToken;if(typeof t==='string'&&t.length){window.__velnoxTurnstileToken=null;return t}return null})()") { [weak self] data, error in
-      guard let self = self, self.web.url == self.url, error == nil,
-        let token = data as? String, (1...2048).contains(token.count) else { return }
+    guard web.url == url, !web.isLoading, !polling, completion != nil else { return }
+    polling = true
+    web.evaluateJavaScript("(typeof window.__velnoxTurnstileToken==='string'?window.__velnoxTurnstileToken:null)") { [weak self] data, error in
+      guard let self = self else { return }
+      self.polling = false
+      guard self.web.url == self.url, error == nil, self.completion != nil,
+        let token = data as? String, (1...2048).contains(token.utf16.count),
+        !token.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty else { return }
       self.finish(token)
     }
   }

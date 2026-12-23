@@ -725,4 +725,11 @@
     <string name="qa_provisional_account_title">บัญชีสำหรับเรียกดูสินค้า</string>
     <string name="qa_email_unverified">ยังไม่ได้ยืนยันอีเมล</string>
     <string name="qa_provisional_registration_received">ได้รับคำขอสมัครสมาชิกแล้ว กรุณาลองเข้าสู่ระบบ</string>
+    <string name="qa_bot_title">การยืนยันความปลอดภัย</string>
+    <string name="qa_bot_subtitle">ยืนยันเพื่อดำเนินการต่อ</string>
+    <string name="qa_bot_loading">กำลังโหลดการตรวจสอบ</string>
+    <string name="qa_bot_load_failed">โหลดการตรวจสอบไม่สำเร็จ กรุณาลองใหม่</string>
+    <string name="qa_bot_retry">ลองใหม่</string>
+    <string name="qa_bot_verification_failed">การยืนยันความปลอดภัยไม่สำเร็จหรือหมดอายุ กรุณายืนยันใหม่</string>
+    <string name="qa_form_or_verification_failed">ยังไม่รับคำขอ กรุณาตรวจสอบข้อมูลและยืนยันความปลอดภัยใหม่</string>
 </resources>

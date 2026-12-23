@@ -9,7 +9,7 @@ import org.json.JSONObject
 import java.io.IOException
 
 /** Primary-account cart/address only. Never route bearer credentials to legacy or other commerce APIs. */
-class PrimaryCustomerApi(client: OkHttpClient) : CustomerApi {
+class PrimaryCustomerApi(client: OkHttpClient, private val ownerId: () -> String? = { null }) : CustomerApi {
     private val client = client.newBuilder().cookieJar(CookieJar.NO_COOKIES)
         .followRedirects(false).followSslRedirects(false).retryOnConnectionFailure(false).build()
     private val uuid = Regex("^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$")
@@ -95,16 +95,88 @@ class PrimaryCustomerApi(client: OkHttpClient) : CustomerApi {
     override suspend fun removeCartItem(token:String,itemId:String): CustomerResult<RemoteCart> =
         if(!uuid.matches(itemId)) rejected() else request(token,"DELETE","cart/item/$itemId",parse=::cart)
 
+    private val mediaPath = Regex("^/api/mobile-auth/provisional/commerce/media/[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$")
+    private fun profileObject(data: JSONObject, expected: String): CustomerProfile {
+        require(data.id("id") == expected && ownerId() == expected && data.opt("emailVerified") is Boolean)
+        val avatar = data.stringOrNull("avatarUrl")
+        val cover = data.stringOrNull("coverUrl")
+        require((avatar == null || mediaPath.matches(avatar)) && (cover == null || mediaPath.matches(cover)))
+        require(data.getString("name").isNotBlank() && data.getString("email").isNotBlank())
+        return CustomerProfile(data.getString("name"), data.getString("email"), data.stringOrNull("phone"), avatar, cover,
+            data.getLong("memberSince"))
+    }
+
+    private fun validImage(bytes: ByteArray, mime: String): Boolean {
+        if (bytes.size !in 12..5242880) return false
+        fun at(i:Int)=bytes[i].toInt() and 255
+        return when(mime){
+            "image/png" -> listOf(137,80,78,71,13,10,26,10).indices.all { at(it)==listOf(137,80,78,71,13,10,26,10)[it] }
+            "image/jpeg" -> at(0)==255 && at(1)==216 && at(2)==255
+            "image/webp" -> bytes.copyOfRange(0,4).decodeToString()=="RIFF" && bytes.copyOfRange(8,12).decodeToString()=="WEBP"
+            else -> false
+        }
+    }
+
+    private suspend fun <T> privateProfileRequest(token: String, method: String, path: String,
+        body: RequestBody? = null, parse: (JSONObject, String) -> T): CustomerResult<T> = withContext(Dispatchers.IO) {
+        val owner = ownerId()?.takeIf { uuid.matches(it) } ?: return@withContext rejected()
+        if (!token.matches(tokenFormat)) return@withContext CustomerResult.Failed(CustomerError.Unauthorized)
+        try {
+            val request = Request.Builder().url("https://velshop.pages.dev/api/mobile-auth/provisional/commerce/$path")
+                .header("Authorization","Bearer $token").header("Accept","application/json")
+                .header("Cache-Control","no-store").method(method,body).build()
+            client.newCall(request).execute().use { res ->
+                if (!res.isSuccessful) return@withContext CustomerResult.Failed(when(res.code) {
+                    401 -> CustomerError.Unauthorized
+                    404 -> CustomerError.NotFound
+                    400,409,413,415,422,429 -> CustomerError.Rejected
+                    else -> CustomerError.Server
+                })
+                val json = JSONObject(res.body?.string() ?: return@withContext unavailable())
+                require(json.opt("success")==true && ownerId()==owner)
+                CustomerResult.Ok(parse(json.getJSONObject("data"),owner))
+            }
+        } catch (_: IOException) { CustomerResult.Failed(CustomerError.Network) }
+        catch (_: Exception) { unavailable() }
+    }
+    override suspend fun profile(token:String) = privateProfileRequest(token,"GET","profile",parse=::profileObject)
+    override suspend fun updateProfile(token:String,update:ProfileUpdate):CustomerResult<CustomerProfile> {
+        val name=update.name.trim(); val phone=update.phone?.trim().orEmpty()
+        if(name.length !in 2..80 || name.any{it.isISOControl()} ||
+            (phone.isNotEmpty() && !Regex("^[0-9+() -]{6,20}$").matches(phone))) return rejected()
+        val body=JSONObject().put("name",name).put("phone",phone).toString().toRequestBody("application/json".toMediaType())
+        return privateProfileRequest(token,"PUT","profile",body,::profileObject)
+    }
+    override suspend fun uploadProfileImage(token:String,kind:String,bytes:ByteArray,mimeType:String,filename:String):CustomerResult<String> {
+        if(kind !in setOf("avatar","cover") || !validImage(bytes,mimeType))return rejected()
+        return privateProfileRequest(token,"POST","upload/$kind",bytes.toRequestBody(mimeType.toMediaType())) { data, owner ->
+            val p=profileObject(data,owner)
+            requireNotNull(if(kind=="avatar")p.avatarUrl else p.coverUrl)
+        }
+    }
+    override suspend fun profileMedia(token:String,path:String):CustomerResult<ByteArray> = withContext(Dispatchers.IO) {
+        val owner=ownerId()?.takeIf{uuid.matches(it)} ?: return@withContext rejected()
+        if(!mediaPath.matches(path) || !token.matches(tokenFormat))return@withContext rejected()
+        try{
+            val req=Request.Builder().url("https://velshop.pages.dev$path").header("Authorization","Bearer $token")
+                .header("Cache-Control","no-store").header("Accept","image/png,image/jpeg,image/webp").build()
+            client.newCall(req).execute().use { res ->
+                if(!res.isSuccessful)return@withContext CustomerResult.Failed(when(res.code){401->CustomerError.Unauthorized;404->CustomerError.NotFound;else->CustomerError.Server})
+                val body=res.body ?: return@withContext unavailable()
+                if(body.contentLength()>5242880)return@withContext rejected()
+                val source=body.source()
+                source.request(5242881)
+                if(source.buffer.size>5242880)return@withContext rejected()
+                val bytes=source.readByteArray()
+                val mime=body.contentType()?.let{"${it.type}/${it.subtype}"}.orEmpty()
+                require(validImage(bytes,mime) && ownerId()==owner)
+                CustomerResult.Ok(bytes)
+            }
+        }catch(_:IOException){CustomerResult.Failed(CustomerError.Network)}
+        catch(_:Exception){unavailable()}
+    }
+
     // Other private surfaces are deliberately unavailable until their primary APIs are ready.
-    override suspend fun profile(token: String): CustomerResult<CustomerProfile> = unavailable()
-    override suspend fun updateProfile(token: String, update: ProfileUpdate): CustomerResult<CustomerProfile> = unavailable()
-    override suspend fun uploadProfileImage(
-        token: String,
-        kind: String,
-        bytes: ByteArray,
-        mimeType: String,
-        filename: String,
-    ): CustomerResult<String> = unavailable()
     override suspend fun wishlist(token: String): CustomerResult<List<WishlistEntry>> = unavailable()
     override suspend fun toggleWishlist(token: String, productId: String): CustomerResult<Boolean> = unavailable()
     override suspend fun shippingQuote(

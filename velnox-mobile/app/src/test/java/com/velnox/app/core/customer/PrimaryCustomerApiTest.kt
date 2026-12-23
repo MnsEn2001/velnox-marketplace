@@ -59,4 +59,40 @@ class PrimaryCustomerApiTest {
             assertTrue(api.cart(token) is CustomerResult.Failed)
         }
     }
+
+    @Test fun profileMediaUsesOwnerOnlyBearerAndExactPaths()=runBlocking {
+        val path="/api/mobile-auth/provisional/commerce/media/$addr"
+        val png=byteArrayOf(137.toByte(),80,78,71,13,10,26,10,0,0,0,0)
+        var calls=0
+        var owner: String? = product
+        val api=PrimaryCustomerApi(OkHttpClient.Builder().addInterceptor { chain->
+            val r=chain.request();calls++
+            assertEquals("velshop.pages.dev",r.url.host)
+            assertNull(r.url.query);assertNull(r.header("Cookie"));assertNull(r.header("Origin"))
+            assertEquals("Bearer $token",r.header("Authorization"))
+            val media=r.url.encodedPath==path
+            if(r.url.encodedPath.endsWith("/upload/avatar")){
+                assertEquals("POST",r.method);assertEquals("image/png",r.body!!.contentType().toString())
+                assertArrayEquals(png,Buffer().also{r.body!!.writeTo(it)}.readByteArray())
+            }
+            if(r.method=="PUT"){
+                val body=JSONObject(Buffer().also{r.body!!.writeTo(it)}.readUtf8())
+                assertEquals("Buyer Updated",body.getString("name"));assertEquals("",body.getString("phone"))
+            }
+            val data="""{"id":"$product","name":"Buyer Updated","email":"buyer@example.invalid","phone":null,"emailVerified":false,"memberSince":1234,"avatarUrl":"$path","coverUrl":null}"""
+            Response.Builder().request(r).protocol(Protocol.HTTP_1_1).code(200).message("OK")
+                .body(if(media)png.toResponseBody("image/png".toMediaType()) else """{"success":true,"data":$data}""".toResponseBody("application/json".toMediaType())).build()
+        }.build()){owner}
+        assertEquals(path,(api.profile(token) as CustomerResult.Ok).value.avatarUrl)
+        assertEquals("Buyer Updated",(api.updateProfile(token,ProfileUpdate("Buyer Updated","")) as CustomerResult.Ok).value.name)
+        assertEquals(path,(api.uploadProfileImage(token,"avatar",png,"image/png","photo.png") as CustomerResult.Ok).value)
+        assertArrayEquals(png,(api.profileMedia(token,path) as CustomerResult.Ok).value)
+        assertTrue(api.profileMedia(token,"https://evil.invalid$path") is CustomerResult.Failed)
+        assertTrue(api.profileMedia(token,path+"?v=1") is CustomerResult.Failed)
+        assertTrue(api.uploadProfileImage(token,"cover",png,"image/svg+xml","x") is CustomerResult.Failed)
+        assertTrue(api.uploadProfileImage(token,"cover",ByteArray(5242881),"image/png","x") is CustomerResult.Failed)
+        assertEquals(4,calls)
+        owner=line
+        assertTrue(api.profile(token) is CustomerResult.Failed)
+    }
 }

@@ -1,0 +1,70 @@
+import {Hono} from "hono";
+import {bodyLimit} from "hono/body-limit";
+import {z} from "@velnox/validation";
+import {createNeonClient,type IDatabaseClient} from "../core/database/db-client.js";
+import {hashToken} from "../core/security/password.js";
+import type {Bindings,Variables} from "../types.js";
+
+const site="https://velseller.pages.dev";
+const headers={"Cache-Control":"private, no-store","X-Content-Type-Options":"nosniff","Referrer-Policy":"no-referrer"};
+const err=(status:number,code:string)=>Response.json({success:false,error:{code,message:"Seller product request could not be completed."}},{status,headers});
+const ok=(data:unknown,status=200)=>Response.json({success:true,data},{status,headers});
+const U=z.string().regex(/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i).transform(s=>s.toLowerCase());
+const qty=z.number().int().min(0).max(1_000_000);
+const money=z.number().int().min(1).max(100_000_000);
+const draft=z.object({categoryId:U,name:z.string().trim().min(1).max(160),description:z.string().max(4000).default(""),
+ priceBaht:money,originalPriceBaht:money.nullable().optional(),totalQuantity:qty}).strict()
+ .refine(x=>x.originalPriceBaht==null||x.originalPriceBaht>=x.priceBaht);
+const stock=z.object({totalQuantity:qty}).strict();
+const conflict=new Set(["DRAFT_LIMIT","PRODUCT_NOT_EDITABLE","STOCK_RESERVED","VARIANTS_REQUIRED","PRODUCT_NOT_READY"]);
+type Scope={Bindings:Bindings;Variables:Variables&{productDigest:string}};
+export function createPrimarySellerProductRoutes({database=(env:Bindings)=>createNeonClient(env.AUTH_PROVISIONAL_DATABASE_URL!,env.ENVIRONMENT)}:{database?:(env:Bindings)=>IDatabaseClient}={}){
+ const routes=new Hono<Scope>();
+ routes.use("*",async(c,next)=>{
+  const env=c.env;
+  if(env.AUTH_PRIMARY_MARKETPLACE_ENABLED!=="1"||env.AUTH_PROVISIONAL_SELLER_WEB!=="1"||env.PRIMARY_SELLER_PRODUCTS_ENABLED!=="1"||
+    !env.AUTH_PROVISIONAL_DATABASE_URL)return err(503,"MARKETPLACE_NOT_READY");
+  if(new URL(c.req.url).origin!=="https://velnox-identity.internal"||c.req.header("X-Velnox-Primary-Seller-Gateway")!=="1"||
+    c.req.header("Origin")!==site||c.req.header("Authorization"))return err(403,"FORBIDDEN");
+  const token=/^velnox_provisional_seller=([a-f0-9]{64})$/.exec(c.req.header("Cookie")??"")?.[1];
+  if(!token)return err(401,"UNAUTHORIZED");
+  c.set("productDigest",await hashToken(token));
+  return next();
+ },bodyLimit({maxSize:20000,onError:()=>err(413,"PAYLOAD_TOO_LARGE")}));
+ routes.onError(()=>err(503,"MARKETPLACE_UNAVAILABLE"));
+ async function rpc(c:any,sql:string,args:unknown[]=[],status=200){
+  try{
+   const data=(await database(c.env).query<{data:any}>(sql,[c.get("productDigest"),...args])).rows[0]?.data;
+   if(data==null)return err(401,"UNAUTHORIZED");
+   if(data.error==="NOT_FOUND")return err(404,"NOT_FOUND");
+   if(data.error==="VALIDATION_ERROR")return err(400,"VALIDATION_ERROR");
+   if(conflict.has(data.error))return err(409,data.error);
+   if(data.error)return err(503,"MARKETPLACE_UNAVAILABLE");
+   return ok(data,status);
+  }catch{return err(503,"MARKETPLACE_UNAVAILABLE");}
+ }
+ function media(c:any){return /^application\/json(?:\s*;|$)/i.test(c.req.header("Content-Type")??"");}
+ routes.get("/categories",c=>rpc(c,"SELECT velnox_marketplace_auth.seller_product_categories($1) AS data"));
+ routes.get("/products",c=>rpc(c,"SELECT velnox_marketplace_auth.seller_products($1) AS data"));
+ routes.post("/shops/:id/drafts",async c=>{
+  if(!media(c))return err(415,"VALIDATION_ERROR");
+  const id=U.safeParse(c.req.param("id")),body=draft.safeParse(await c.req.json().catch(()=>null));
+  if(!id.success||!body.success)return err(400,"VALIDATION_ERROR");
+  const d=body.data;
+  return rpc(c,"SELECT velnox_marketplace_auth.seller_product_draft($1,$2,$3,$4,$5,$6,$7,$8) AS data",
+   [id.data,d.categoryId,d.name,d.description,d.priceBaht*100,d.originalPriceBaht==null?null:d.originalPriceBaht*100,d.totalQuantity],201);
+ });
+ routes.patch("/products/:id/stock",async c=>{
+  if(!media(c))return err(415,"VALIDATION_ERROR");
+  const id=U.safeParse(c.req.param("id")),body=stock.safeParse(await c.req.json().catch(()=>null));
+  return id.success&&body.success?rpc(c,"SELECT velnox_marketplace_auth.seller_product_change($1,$2,'stock',$3) AS data",
+   [id.data,body.data.totalQuantity]):err(400,"VALIDATION_ERROR");
+ });
+ routes.post("/products/:id/submit-review",async c=>{
+  const id=U.safeParse(c.req.param("id"));
+  if(await c.req.text())return err(400,"VALIDATION_ERROR");
+  return id.success?rpc(c,"SELECT velnox_marketplace_auth.seller_product_change($1,$2,'submit',NULL) AS data",[id.data]):err(404,"NOT_FOUND");
+ });
+ return routes;
+}
+export const primarySellerProductRoutes=createPrimarySellerProductRoutes();

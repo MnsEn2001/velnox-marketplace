@@ -128,7 +128,7 @@ export function createProvisionalAuthRoutes(deps:{
           return reject(429,"RATE_LIMITED");
         const action=operation==="register"?(surface==="mobile"?"mobile_password_register":"password_register"):(surface==="mobile"?"mobile_password_login":"password_login");
         if(!await (deps.verify??verifyTurnstileToken)(body.turnstileToken,env.TURNSTILE_SECRET_KEY,ip,canonical,action))
-          return reject(400,"VALIDATION_ERROR");
+          return reject(400,"BOT_VERIFICATION_FAILED");
         if(operation==="register")return ok(await service.register({email,name:body.name,password}),202);
         const token=await service.login(surface,email,password);
         const user=token?await service.account(surface,token):null;

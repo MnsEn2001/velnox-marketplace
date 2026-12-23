@@ -7,6 +7,8 @@ package com.velnox.app.core.customer
  */
 interface CustomerApi {
 
+    suspend fun profileMedia(token: String, path: String): CustomerResult<ByteArray> = CustomerResult.Failed(CustomerError.Server)
+
     // ---- profile & addresses
     /** `GET /api/customer/profile` */
     suspend fun profile(token: String): CustomerResult<CustomerProfile>

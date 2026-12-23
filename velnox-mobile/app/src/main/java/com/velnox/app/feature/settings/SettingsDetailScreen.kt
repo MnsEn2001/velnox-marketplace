@@ -302,12 +302,17 @@ private fun EditProfilePage() {
     var phone by rememberSaveable { mutableStateOf("") }
     var saved by remember { mutableStateOf(false) }
     var saving by remember { mutableStateOf(false) }
+    var loaded by remember { mutableStateOf(false) }
     var errorMessage by remember { mutableStateOf<String?>(null) }
 
     // The phone number lives only on the server; the session does not carry it.
     LaunchedEffect(Unit) {
         when (val result = repository.call { api, token -> api.profile(token) }) {
-            is CustomerResult.Ok -> if (phone.isEmpty()) phone = result.value.phone.orEmpty()
+            is CustomerResult.Ok -> {
+                phone = result.value.phone.orEmpty()
+                name = result.value.name ?: name
+                loaded = true
+            }
             is CustomerResult.Failed -> errorMessage = result.userMessage(context)
         }
     }
@@ -360,6 +365,8 @@ private fun EditProfilePage() {
         onClick = {
             if (saving) {
                 // A save is already in flight.
+            } else if (!loaded && com.velnox.app.BuildConfig.QA_CATALOG_ONLY) {
+                errorMessage = context.getString(R.string.customer_error_server)
             } else if (name.isBlank()) {
                 errorMessage = context.getString(R.string.address_validation_error)
             } else {

@@ -44,10 +44,26 @@ class MobileAuth {
 /// Same enrollment constraints as the QA backend. Login remains server-authoritative.
 String? registrationPasswordError(String? value) {
   final password = value ?? '';
-  if (password.length < 8) return 'รหัสผ่านต้องมีอย่างน้อย 8 ตัวอักษร';
+  if (password.runes.length < 8) return 'รหัสผ่านต้องมีอย่างน้อย 8 ตัวอักษร';
   if (password.length > 128) return 'รหัสผ่านต้องมีไม่เกิน 128 ตัวอักษร';
   if (!RegExp(r'[A-Za-z]').hasMatch(password))
     return 'รหัสผ่านต้องมีตัวอักษรภาษาอังกฤษ';
   if (!RegExp(r'[0-9]').hasMatch(password)) return 'รหัสผ่านต้องมีตัวเลข';
   return null;
+}
+
+String mobileAuthErrorMessage(Object error) {
+  if (error is PlatformException) {
+    switch (error.code) {
+      case 'BOT_VERIFICATION_FAILED':
+        return 'การยืนยันความปลอดภัยไม่สำเร็จหรือหมดอายุ กรุณายืนยันใหม่';
+      case 'VALIDATION_OR_VERIFICATION':
+        return 'ยังไม่รับคำขอ กรุณาตรวจสอบข้อมูลและยืนยันความปลอดภัยใหม่';
+      case 'INVALID_CREDENTIALS':
+        return 'อีเมลหรือรหัสผ่านไม่ถูกต้อง';
+      case 'RATE_LIMITED':
+        return 'มีคำขอมากเกินไป กรุณารอสักครู่แล้วลองใหม่';
+    }
+  }
+  return 'ไม่สามารถยืนยันบัญชีได้ กรุณาลองอีกครั้ง';
 }

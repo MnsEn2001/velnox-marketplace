@@ -68,6 +68,12 @@ enum class AuthError {
     /** 400 `VALIDATION_ERROR`: the server rejected the payload. */
     Validation,
 
+    /** Genuine challenge was rejected or expired. Never retry an already used token. */
+    BotVerificationFailed,
+
+    /** Legacy API conflates a rejected form and rejected verification. */
+    ValidationOrVerification,
+
     /** 429 from the per-IP limiter. */
     RateLimited,
 

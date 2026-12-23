@@ -23,10 +23,14 @@ object CredentialRules {
 
     // Do not enforce new-account rules when an existing customer signs in.
     fun loginPasswordError(password: String): CredentialError? =
-        if (password.isEmpty()) CredentialError(R.string.login_error_password_required) else null
+        when {
+            password.isEmpty() -> CredentialError(R.string.login_error_password_required)
+            password.length > 128 -> CredentialError(R.string.register_error_password_long)
+            else -> null
+        }
 
     fun passwordError(password: String, minimum: Int = 8): CredentialError? = when {
-        password.length < minimum -> CredentialError(R.string.register_error_password_short)
+        password.codePointCount(0, password.length) < minimum -> CredentialError(R.string.register_error_password_short)
         password.length > 128 -> CredentialError(R.string.register_error_password_long)
         !password.any { it in 'A'..'Z' || it in 'a'..'z' } -> CredentialError(R.string.register_error_password_needs_letter)
         !password.any { it in '0'..'9' } -> CredentialError(R.string.register_error_password_needs_digit)

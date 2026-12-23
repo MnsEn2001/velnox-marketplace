@@ -111,4 +111,17 @@ void main() {
     expect(user?['emailVerified'], 'false');
     expect(user?.containsKey('accessToken'), false);
   });
+  test('verification failures have distinct messages and match Unicode minimum',
+      () {
+    expect(
+        mobileAuthErrorMessage(
+            PlatformException(code: 'BOT_VERIFICATION_FAILED')),
+        contains('ยืนยันใหม่'));
+    expect(
+        mobileAuthErrorMessage(
+            PlatformException(code: 'VALIDATION_OR_VERIFICATION')),
+        contains('ตรวจสอบข้อมูล'));
+    expect(registrationPasswordError('A1😀😀😀'), isNotNull);
+    expect(registrationPasswordError('A1😀😀😀abc'), isNull);
+  });
 }

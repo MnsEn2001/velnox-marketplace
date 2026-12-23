@@ -102,7 +102,12 @@ try{
   assert.deepEqual((await (await call("auth","status")).json()).data,{enabled:true,turnstileRequired:true});
   assert.equal((await call("mobile-auth","status",undefined,{Origin:canon})).status,403);
   const apiEmail="route@example.invalid",apiPass="DemoPassword123";
-  assert.equal((await call("auth","register",{email:apiEmail,password:apiPass,name:"Route Buyer",turnstileToken:"mobile_password_register"})).status,400);
+  const wrongChallenge=await call("auth","register",{email:apiEmail,password:apiPass,name:"Route Buyer",turnstileToken:"mobile_password_register"});
+  assert.equal(wrongChallenge.status,400);
+  assert.equal((await wrongChallenge.json()).error.code,"BOT_VERIFICATION_FAILED");
+  const invalidFields=await call("auth","register",{email:apiEmail,password:"short",name:"Route Buyer",turnstileToken:"password_register"});
+  assert.equal(invalidFields.status,400);
+  assert.equal((await invalidFields.json()).error.code,"VALIDATION_ERROR");
   assert.equal((await call("auth","register",{email:apiEmail,password:apiPass,name:"Route Buyer",turnstileToken:"password_register"})).status,202);
   const webLogin=await call("auth","login",{email:apiEmail,password:apiPass,turnstileToken:"password_login"});
   assert.equal(webLogin.status,200);

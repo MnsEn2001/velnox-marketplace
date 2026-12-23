@@ -361,7 +361,7 @@ private fun VelnoxNavHost(
     fun requestOverlay(key: String) {
         val reason = AccessPolicy.reasonForOverlay(key)
         if (BuildConfig.QA_CATALOG_ONLY && (reason != null || key == "notifications") &&
-            !(key == SettingsPage.Addresses.key && sessionState.user?.accountType == "marketplace")) {
+            !(key in setOf("settings",SettingsPage.Addresses.key,SettingsPage.EditProfile.key) && sessionState.user?.accountType == "marketplace")) {
             privateUnavailable()
             return
         }
@@ -1253,6 +1253,8 @@ private fun authMessage(error: AuthError): Int = when (error) {
     AuthError.RateLimited -> R.string.login_error_rate_limited
     AuthError.AccountDisabled -> R.string.login_error_account_disabled
     AuthError.Validation -> R.string.login_error_validation
+    AuthError.BotVerificationFailed -> R.string.qa_bot_verification_failed
+    AuthError.ValidationOrVerification -> R.string.qa_form_or_verification_failed
     AuthError.EmailExists -> R.string.register_error_email_exists
     AuthError.EmailNotConfigured -> R.string.login_error_email_not_configured
     AuthError.InvalidResetToken -> R.string.login_error_invalid_reset_token
@@ -1321,7 +1323,7 @@ private fun TabContent(
             // nothing rather than an account that is not real.
             val user = sessionState.user
             if (user != null) {
-                if (BuildConfig.QA_CATALOG_ONLY) {
+                if (BuildConfig.QA_CATALOG_ONLY && user.accountType != "marketplace") {
                     Column(modifier = Modifier.fillMaxSize().padding(24.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                         Text(stringResource(if (user.accountType == "marketplace") R.string.qa_account_title else R.string.qa_provisional_account_title), style = MaterialTheme.typography.headlineSmall)
                         Text(user.name, style = MaterialTheme.typography.titleLarge)

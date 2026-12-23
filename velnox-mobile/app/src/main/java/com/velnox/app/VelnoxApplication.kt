@@ -118,7 +118,7 @@ class VelnoxApplication : Application(), ImageLoaderFactory {
         )
 
         customer = CustomerRepository(
-            api = if (BuildConfig.QA_CATALOG_ONLY) PrimaryCustomerApi(sharedClient) else CustomerRemoteDataSource(context = this, client = sharedClient, router = router),
+            api = if (BuildConfig.QA_CATALOG_ONLY) PrimaryCustomerApi(sharedClient) { session.state.user?.id } else CustomerRemoteDataSource(context = this, client = sharedClient, router = router),
             token = {
                 if (!BuildConfig.QA_CATALOG_ONLY) sessions.current()
                 else if (session.state.user?.accountType == "marketplace") {

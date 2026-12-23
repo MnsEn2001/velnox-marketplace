@@ -725,4 +725,11 @@
     <string name="qa_provisional_account_title">Browsing account</string>
     <string name="qa_email_unverified">Email not verified</string>
     <string name="qa_provisional_registration_received">Registration request received. Please try signing in.</string>
+    <string name="qa_bot_title">Security verification</string>
+    <string name="qa_bot_subtitle">Verify to continue</string>
+    <string name="qa_bot_loading">Loading verification</string>
+    <string name="qa_bot_load_failed">Could not load verification. Try again.</string>
+    <string name="qa_bot_retry">Retry</string>
+    <string name="qa_bot_verification_failed">Security verification failed or expired. Verify again.</string>
+    <string name="qa_form_or_verification_failed">Request not accepted. Check the form and complete verification again.</string>
 </resources>
