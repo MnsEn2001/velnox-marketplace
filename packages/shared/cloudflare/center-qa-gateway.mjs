@@ -2,12 +2,13 @@
 const ORIGIN="https://velcenter.pages.dev";
 const INTERNAL="https://velnox-center-qa.internal";
 const NAME="__Host-velcenter_staff";
-const METHODS=new Map([["status","GET"],["login","POST"],["me","GET"],["logout","POST"]]);
+const METHODS=new Map([["status","GET"],["login","POST"],["me","GET"],["overview","GET"],["logout","POST"]]);
 const MAX=4096;
 const HEADERS={"Cache-Control":"no-store","X-Content-Type-Options":"nosniff","Referrer-Policy":"no-referrer"};
 const fail=(status,code,message)=>Response.json({success:false,error:{code,message}},{status,headers:HEADERS});
 const unavailable=()=>fail(503,"UNAVAILABLE","Center identity is not ready.");
 const ROLES=new Set(["center_staff","center_admin","center_superadmin","staff","admin","owner"]);
+const OVERVIEW_FIELDS=["buyerCount","sellerCount","verifiedSellerCount","pendingSellerCount","shopCount","activeShopCount","productCount","draftProductCount","pendingProductCount","publishedProductCount","orderCount","paidOrderCount"];
 const UUID=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 function ownCookie(raw){
  if(!raw||raw.length>8192)return null;
@@ -40,6 +41,12 @@ function safeUser(data){
  if(!u||typeof u!=="object"||!UUID.test(u.id)||typeof u.name!=="string"||u.name.length>255||typeof u.email!=="string"||u.email.length>254||
     !ROLES.has(u.role)||u.audience!=="velcenter"||u.method!=="password+totp")return null;
  return {id:u.id,name:u.name,email:u.email,role:u.role,audience:"velcenter",method:"password+totp"};
+}
+function safeOverview(data){
+ if(!data||typeof data!=="object"||data.scope!=="synthetic_prelaunch"||OVERVIEW_FIELDS.some(k=>!Number.isSafeInteger(data[k])||data[k]<0))return null;
+ if(data.verifiedSellerCount+data.pendingSellerCount>data.sellerCount||data.activeShopCount>data.shopCount||
+    data.draftProductCount+data.pendingProductCount+data.publishedProductCount>data.productCount||data.paidOrderCount>data.orderCount)return null;
+ return {scope:"synthetic_prelaunch",...Object.fromEntries(OVERVIEW_FIELDS.map(k=>[k,data[k]]))};
 }
 function setCookies(headers){
  return typeof headers.getSetCookie==="function"?headers.getSetCookie():typeof headers.getAll==="function"?headers.getAll("Set-Cookie"):headers.has("Set-Cookie")?[headers.get("Set-Cookie")]:[];
@@ -79,12 +86,13 @@ export async function centerQaGateway({request,env}){
   const ip=request.headers.get("CF-Connecting-IP");
   if(route==="login"&&(!ip||ip.length>64||!/^[a-f0-9.:]+$/i.test(ip)))return unavailable();
   if(route==="login")headers.set("CF-Connecting-IP",ip);
-  if(route==="me"||route==="logout"){const own=ownCookie(request.headers.get("Cookie"));if(own)headers.set("Cookie",own);}
+  if(route==="me"||route==="overview"||route==="logout"){const own=ownCookie(request.headers.get("Cookie"));if(own)headers.set("Cookie",own);}
   const res=await env.VELNOX_CENTER_QA.fetch(new Request(INTERNAL+url.pathname,{method,headers,body,redirect:"manual"}));
   if(res.status>=300&&res.status<400)return unavailable();
   const payload=await res.json();
   if(!res.ok||payload?.success!==true){
    if(res.status===401)return fail(401,"UNAUTHORIZED","Invalid staff credentials or session.");
+   if(res.status===403)return fail(403,"FORBIDDEN","Center access is not permitted.");
    if(res.status===429)return fail(429,"RATE_LIMITED","Try again later.");
    if([400,403,404,405,415].includes(res.status))return fail(res.status,"REQUEST_FAILED","Request could not be completed.");
    return unavailable();
@@ -95,6 +103,7 @@ export async function centerQaGateway({request,env}){
    const cookie=cookieFor(route,res);if(cookie===null)return unavailable();
    outHeaders.set("Set-Cookie",cookie);
   }
+  if(route==="overview"){const overview=safeOverview(payload.data);if(!overview)return unavailable();return Response.json({success:true,data:overview},{headers:outHeaders});}
   if(route==="logout")return Response.json({success:true,data:{}},{headers:outHeaders});
   const user=safeUser(payload.data);if(!user)return unavailable();
   return Response.json({success:true,data:{user}},{headers:outHeaders});

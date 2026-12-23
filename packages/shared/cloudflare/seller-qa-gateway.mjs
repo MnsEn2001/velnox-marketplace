@@ -16,7 +16,7 @@ async function bounded(req){
 }
 export async function sellerQaGateway({request:req,env}){
  const url=new URL(req.url),path=url.pathname.slice(ROOT.length);
- const get=["status","me","shop","products"].includes(path),post=["login","logout"].includes(path)||/^shops\/[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}\/drafts$/i.test(path);
+ const get=["status","me","shop","products","categories"].includes(path),post=["login","logout"].includes(path)||/^shops\/[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}\/drafts$/i.test(path);
  if(url.origin!==ORIGIN||!url.pathname.startsWith(ROOT)||url.search||(!get&&!post))return err(404,"NOT_FOUND");
  if(req.method!==(get?"GET":"POST"))return err(405,"METHOD_NOT_ALLOWED");
  const origin=req.headers.get("Origin");
