@@ -6,6 +6,9 @@ package com.velnox.app.core.auth
  */
 interface AuthApi {
 
+    /** Only a canonical server response explicitly permitting QA login can skip the challenge. */
+    suspend fun turnstileRequired(register: Boolean): Boolean = true
+
     suspend fun verifiedLogin(email: String, password: String, turnstileToken: String): ApiResult<AuthSession> = ApiResult.Error(AuthError.ProviderUnavailable)
     suspend fun verifiedRegister(name: String, email: String, password: String, turnstileToken: String): ApiResult<Unit> = ApiResult.Error(AuthError.ProviderUnavailable)
 

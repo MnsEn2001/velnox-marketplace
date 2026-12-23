@@ -15,8 +15,8 @@ async function body(request,fields){
 export async function mobileAuthGateway({request,env}){
  const url=new URL(request.url),route=url.pathname.split("/").at(-1);
  const fields={login:["email","password","turnstileToken"],register:["email","name","password","turnstileToken"],authorize:["challenge"],exchange:["code","verifier"],refresh:["refreshToken"],logout:["refreshToken"]};
- if(url.origin!==ORIGIN||url.search||!["login","register","authorize","exchange","me","refresh","logout"].includes(route)||url.pathname!=="/api/mobile-auth/"+route)return failure(404,"NOT_FOUND");
- if(request.method!==(route==="me"?"GET":"POST"))return failure(405,"METHOD_NOT_ALLOWED");
+ if(url.origin!==ORIGIN||url.search||!["status","login","register","authorize","exchange","me","refresh","logout"].includes(route)||url.pathname!=="/api/mobile-auth/"+route)return failure(404,"NOT_FOUND");
+ if(request.method!==(["status","me"].includes(route)?"GET":"POST"))return failure(405,"METHOD_NOT_ALLOWED");
  if(!env.VELNOX_API)return failure(503,"UNAVAILABLE");
  const authorize=route==="authorize",auth=request.headers.get("Authorization"),cookie=request.headers.get("Cookie")||"";
  const forward=new Headers({"Accept":"application/json","X-Velnox-Mobile-Gateway":"v1"});
@@ -33,7 +33,7 @@ export async function mobileAuthGateway({request,env}){
  }
  const ip=request.headers.get("CF-Connecting-IP");if(ip&&/^[0-9a-f:.]{3,45}$/i.test(ip))forward.set("CF-Connecting-IP",ip);
  let payload;
- if(route!=="me"){
+ if(!["status","me"].includes(route)){
   try{const data=await body(request,fields[route]);if(route==="authorize"&&!b64.test(data.challenge)||route==="exchange"&&(!hex.test(data.code)||!b64.test(data.verifier))||["refresh","logout"].includes(route)&&!hex.test(data.refreshToken))throw Error();payload=JSON.stringify(data);}catch{return failure(400,"VALIDATION_ERROR");}
   forward.set("Content-Type","application/json");
  }
@@ -46,7 +46,8 @@ export async function mobileAuthGateway({request,env}){
   const user=(u)=>u&&u.role==="customer"&&typeof u.id==="string"&&typeof u.email==="string"?{id:u.id,email:u.email,name:u.name??null,role:u.role,avatarUrl:null,createdAt:u.createdAt}:null;
   const tokens=(t)=>t&&typeof t.accessToken==="string"&&jwt.test("Bearer "+t.accessToken)&&hex.test(t.refreshToken)&&t.expiresIn===900?{accessToken:t.accessToken,refreshToken:t.refreshToken,tokenType:"Bearer",expiresIn:900}:null;
   let data;
-  if(route==="me"){const u=user(d.user);if(!u)return failure(503,"UNAVAILABLE");data={user:u};}
+  if(route==="status"){if(d.passwordLogin!==true||typeof d.loginTurnstileRequired!=="boolean"||typeof d.registerTurnstileRequired!=="boolean")return failure(503,"UNAVAILABLE");data={passwordLogin:true,loginTurnstileRequired:d.loginTurnstileRequired,registerTurnstileRequired:d.registerTurnstileRequired};}
+  else if(route==="me"){const u=user(d.user);if(!u)return failure(503,"UNAVAILABLE");data={user:u};}
   else if(route==="exchange"||route==="login"){const u=user(d.user),t=tokens(d.tokens);if(!u||!t)return failure(503,"UNAVAILABLE");data={user:u,tokens:t};}
   else if(route==="refresh"){data=tokens(d);if(!data)return failure(503,"UNAVAILABLE");}
   else if(route==="register"){data={message:"Test account created; sign in to continue."};}

@@ -40,6 +40,20 @@ class MobileBrowserAuthApi(client: OkHttpClient) : AuthApi {
         }
     }
 
+    override suspend fun turnstileRequired(register: Boolean): Boolean {
+        val result = request("status", null) { data ->
+            // Do not coerce strings or missing fields to booleans. Any ambiguity is protected.
+            val loginRequired = data.opt("loginTurnstileRequired")
+            val registerRequired = data.opt("registerTurnstileRequired")
+            if (data.opt("passwordLogin") != true || loginRequired !is Boolean || registerRequired !is Boolean) true
+            else if (register) registerRequired else loginRequired
+        }
+        return when (result) {
+            is ApiResult.Ok -> result.value
+            is ApiResult.Error -> true
+        }
+    }
+
     private fun user(data: JSONObject): AuthUser {
         val id = data.getString("id")
         val email = data.getString("email")

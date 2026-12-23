@@ -95,6 +95,8 @@ try{
   env.AUTH_QA_EMAIL=nativeEmail;
   const signup=(t:string)=>call("register",{email:nativeEmail,name:"Native Test",password,turnstileToken:t});
   const login=(t:string,pass=password)=>call("login",{email:nativeEmail,password:pass,turnstileToken:t});
+  assert.deepEqual((await (await call("status")).json() as any).data,{passwordLogin:true,loginTurnstileRequired:true,registerTurnstileRequired:true});
+  assert.equal((await signup("")).status,400);
   assert.equal((await signup("invalid")).status,400);
   assert.equal((await signup("valid:password_register:wrong-action")).status,400);
   assert.equal((await signup("valid:mobile_password_register:correct")).status,201);
@@ -116,6 +118,22 @@ try{
   assert.equal(web.user.email,native.user.email);
   assert.notEqual(web.tokens.accessToken,native.tokens.accessToken);
   console.log("PASS "+dir+": direct native signup/login and web login resolve identical real DB user; bad action, wrong password, rejected/replayed token blocked.");
+  env.BUYER_QA_MOBILE_TURNSTILE_REQUIRED="0";
+  env.AUTH_QA_EMAIL="no-challenge@example.invalid";
+  await owner.query("DELETE FROM auth_rate_windows");
+  assert.deepEqual((await (await call("status")).json() as any).data,{passwordLogin:true,loginTurnstileRequired:false,registerTurnstileRequired:false});
+  assert.equal((await call("status",undefined,{Origin:origin})).status,403);
+  assert.equal((await call("register",{email:nativeEmail,name:"Other",password,turnstileToken:""})).status,401);
+  const pilot={email:env.AUTH_QA_EMAIL,password,turnstileToken:""};
+  assert.equal((await call("register",{...pilot,name:"Pilot"})).status,201);
+  assert.equal((await call("login",{...pilot,password:"wrong"})).status,401);
+  const pilotLogin=await call("login",pilot);assert.equal(pilotLogin.status,200,await pilotLogin.clone().text());
+  const pilotGrant=(await pilotLogin.json() as any).data;
+  assert.equal((await call("me",undefined,{Authorization:"Bearer "+pilotGrant.tokens.accessToken})).status,200);
+  assert.equal((await call("login",{...pilot,email:nativeEmail})).status,401);
+  env.ENVIRONMENT="production";assert.equal((await call("status")).status,503);assert.equal((await call("login",pilot)).status,503);
+  env.ENVIRONMENT="qa";
+  console.log("PASS "+dir+": explicit private QA-only flag, empty challenge signup/login, no cross-account login and production unavailable.");
   await pool.end();pool=null;
   console.log("PASS "+dir+": PKCE browser cookie → separate native session; wrong verifier, replay, concurrent exchange, cross-account, revoked web, scoped grants, refresh and logout.");
  }

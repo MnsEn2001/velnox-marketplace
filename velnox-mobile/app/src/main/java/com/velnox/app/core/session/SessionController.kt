@@ -97,6 +97,8 @@ class SessionController(
      * Email + password sign-in. Returns the failure so the caller can show a
      * message; the state only becomes [SessionState.Authenticated] on success.
      */
+    suspend fun turnstileRequired(register: Boolean): Boolean = repository.turnstileRequired(register)
+
     suspend fun signInVerified(email: String, password: String, turnstileToken: String): SignInResult = restoreAndLoginMutex.withLock {
         notice = null
         when (val result = repository.signInVerified(email, password, turnstileToken)) {

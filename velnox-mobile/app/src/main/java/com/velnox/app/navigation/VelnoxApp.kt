@@ -510,14 +510,25 @@ private fun VelnoxNavHost(
             if (isSubmitting) return
             isSubmitting = true
             signInErrorRes = null
-            verification = "mobile_password_login" to { token -> scope.launch {
-                val result = session.signInVerified(email, password, token)
-                isSubmitting = false
-                when (result) {
-                    is SignInResult.Success -> { closeAuth(); openTab(AppTab.Account) }
-                    is SignInResult.Failure -> signInErrorRes = authMessage(result.error)
+            val finish: (String) -> Unit = { token ->
+                scope.launch {
+                    val result = session.signInVerified(email, password, token)
+                    isSubmitting = false
+                    when (result) {
+                        is SignInResult.Success -> { closeAuth(); openTab(AppTab.Account) }
+                        is SignInResult.Failure -> signInErrorRes = authMessage(result.error)
+                    }
                 }
-            } }
+            }
+            scope.launch {
+                // Query the canonical service on every attempt; absent/malformed status
+                // defaults to a real challenge, never an unverified login.
+                if (session.turnstileRequired(register = false)) {
+                    verification = "mobile_password_login" to finish
+                } else {
+                    finish("")
+                }
+            }
             return
         }
         if (isSubmitting) return
@@ -558,14 +569,23 @@ private fun VelnoxNavHost(
             if (isSubmitting) return
             isSubmitting = true
             signInErrorRes = null
-            verification = "mobile_password_register" to { token -> scope.launch {
-                val result = session.registerVerified(name, email, password, token)
-                isSubmitting = false
-                when (result) {
-                    is ApiResult.Ok -> { goToStep(AuthStep.Login); registrationEmail = email; registrationComplete = true }
-                    is ApiResult.Error -> signInErrorRes = authMessage(result.error)
+            val finish: (String) -> Unit = { token ->
+                scope.launch {
+                    val result = session.registerVerified(name, email, password, token)
+                    isSubmitting = false
+                    when (result) {
+                        is ApiResult.Ok -> { goToStep(AuthStep.Login); registrationEmail = email; registrationComplete = true }
+                        is ApiResult.Error -> signInErrorRes = authMessage(result.error)
+                    }
                 }
-            } }
+            }
+            scope.launch {
+                if (session.turnstileRequired(register = true)) {
+                    verification = "mobile_password_register" to finish
+                } else {
+                    finish("")
+                }
+            }
             return
         }
         if (isSubmitting) return

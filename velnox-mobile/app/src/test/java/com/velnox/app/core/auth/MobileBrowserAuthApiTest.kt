@@ -73,4 +73,49 @@ class MobileBrowserAuthApiTest {
         }.build())
         assertTrue(api.verifiedLogin("test@example.invalid", "password", "challenge") is ApiResult.Error)
     }
+
+    @Test fun directLoginAndRegistrationRequireExplicitServerFlagsAndSendEmptyChallenge() = runBlocking {
+        val seen = mutableListOf<String>()
+        val api = MobileBrowserAuthApi(OkHttpClient.Builder().addInterceptor { chain ->
+            val request = chain.request()
+            assertEquals("velshop.pages.dev", request.url.host)
+            assertNull(request.header("Cookie")); assertNull(request.header("Origin"))
+            seen += request.url.encodedPath
+            val data = if (request.url.encodedPath.endsWith("status")) {
+                assertEquals("GET", request.method)
+                """{"passwordLogin":true,"loginTurnstileRequired":false,"registerTurnstileRequired":false}"""
+            } else {
+                assertEquals("POST", request.method)
+                val payload = JSONObject(Buffer().also { request.body!!.writeTo(it) }.readUtf8())
+                assertEquals("", payload.getString("turnstileToken"))
+                if (request.url.encodedPath.endsWith("register")) "{}" else """{"user":$account,"tokens":$tokens}"""
+            }
+            Response.Builder().request(request).protocol(Protocol.HTTP_1_1).code(if (request.url.encodedPath.endsWith("register")) 201 else 200).message("OK")
+                .body("""{"success":true,"data":$data}""".toResponseBody("application/json".toMediaType())).build()
+        }.build())
+        assertFalse(api.turnstileRequired(register = false))
+        assertTrue(api.verifiedLogin("test@example.invalid","password","") is ApiResult.Ok)
+        assertFalse(api.turnstileRequired(register = true))
+        assertTrue(api.verifiedRegister("Test","test@example.invalid","password","") is ApiResult.Ok)
+        assertEquals(listOf("/api/mobile-auth/status","/api/mobile-auth/login","/api/mobile-auth/status","/api/mobile-auth/register"), seen)
+    }
+
+    @Test fun malformedOrUnavailableStatusAlwaysRequiresChallenge() = runBlocking {
+        val variants = listOf(
+            200 to """{"passwordLogin":true,"registerTurnstileRequired":true}""",
+            200 to """{"passwordLogin":true,"loginTurnstileRequired":"false","registerTurnstileRequired":true}""",
+            200 to """{"passwordLogin":false,"loginTurnstileRequired":false,"registerTurnstileRequired":true}""",
+            200 to """{"passwordLogin":true,"loginTurnstileRequired":false,"registerTurnstileRequired":"false"}""",
+            200 to """{"passwordLogin":true,"loginTurnstileRequired":true,"registerTurnstileRequired":true}""",
+            503 to "{}"
+        )
+        for ((status, data) in variants) {
+            val api = MobileBrowserAuthApi(OkHttpClient.Builder().addInterceptor { chain ->
+                Response.Builder().request(chain.request()).protocol(Protocol.HTTP_1_1).code(status).message("status")
+                    .body("""{"success":true,"data":$data}""".toResponseBody("application/json".toMediaType())).build()
+            }.build())
+            assertTrue("Expected login protection for $data", api.turnstileRequired(register = false))
+            assertTrue("Expected registration protection for $data", api.turnstileRequired(register = true))
+        }
+    }
 }

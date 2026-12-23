@@ -54,6 +54,12 @@ export function createBuyerMobileAuthRoutes(deps:{db?:(env:Bindings)=>IDatabaseC
   try{
    const secret=identitySecret(env),db=dbOf(env),marker=env.AUTH_QA_DB_MARKER!;
    await requireQaDatabase(env,db);
+   const turnstileRequired=env.BUYER_QA_MOBILE_TURNSTILE_REQUIRED!=="0";
+   if(path==="status"&&c.req.method==="GET"){
+    if(c.req.header("Authorization"))return failure(403,"FORBIDDEN");
+    requirePasswordKdf(env);
+    return ok({passwordLogin:true,loginTurnstileRequired:turnstileRequired,registerTurnstileRequired:turnstileRequired});
+   }
    const guard=async(subject:string,action:AuthAction="refresh")=>{
     const ip=c.req.header("CF-Connecting-IP");
     if(!ip||!env.AUTH_RATE_LIMIT_KEY||env.AUTH_RATE_LIMIT_KEY.length<32||env.AUTH_RATE_LIMIT_KEY===secret)return false;
@@ -89,14 +95,15 @@ export function createBuyerMobileAuthRoutes(deps:{db?:(env:Bindings)=>IDatabaseC
     if(!b)return failure(400,"VALIDATION_ERROR");
     const address=b.email!.trim().toLowerCase(),password=b.password!,human=b.turnstileToken!;
     if(!emailSchema.safeParse(address).success||address.length>254||!password||password.length>128||
-       !human||human.length>2048|| (register&&(!passwordSchema.min(15).max(128).safeParse(password).success||!b.name?.trim()||b.name.trim().length>100)))
+       (turnstileRequired&&!human)||human.length>2048|| (register&&(!passwordSchema.min(15).max(128).safeParse(password).success||!b.name?.trim()||b.name.trim().length>100)))
        return failure(400,"VALIDATION_ERROR");
     requirePasswordKdf(env);
     if(!await guard(address,register?"email_start":"login"))return failure(429,"RATE_LIMITED");
     // Fixed canonical hostname and distinct mobile action, not a caller-controlled Origin.
-    // The backend, never the app, verifies the one-use genuine Turnstile token.
+    // Only the explicitly allowlisted private QA pilot may omit this challenge.
+    if(!turnstileRequired&&address!==email)return failure(401,"UNAUTHORIZED");
     const action:AuthTurnstileAction=register?"mobile_password_register":"mobile_password_login";
-    if(!await (deps.turnstile??verifyTurnstileToken)(human,env.TURNSTILE_SECRET_KEY,c.req.header("CF-Connecting-IP"),origin,action))
+    if(turnstileRequired&&!await (deps.turnstile??verifyTurnstileToken)(human,env.TURNSTILE_SECRET_KEY,c.req.header("CF-Connecting-IP"),origin,action))
        return failure(400,"VALIDATION_ERROR");
     const passwords=(deps.passwords??passwordHasher)(env);
     if(register){
@@ -141,7 +148,7 @@ export function createBuyerMobileAuthRoutes(deps:{db?:(env:Bindings)=>IDatabaseC
    return failure(404,"NOT_FOUND");
   }catch{return failure(503,"UNAVAILABLE");}
  };
- routes.post("/login",handle);routes.post("/register",handle);routes.post("/authorize",handle);routes.post("/exchange",handle);routes.get("/me",handle);routes.post("/refresh",handle);routes.post("/logout",handle);
+ routes.get("/status",handle);routes.post("/login",handle);routes.post("/register",handle);routes.post("/authorize",handle);routes.post("/exchange",handle);routes.get("/me",handle);routes.post("/refresh",handle);routes.post("/logout",handle);
  return routes;
 }
 export const buyerMobileAuthRoutes=createBuyerMobileAuthRoutes();

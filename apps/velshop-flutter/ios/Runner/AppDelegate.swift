@@ -1,6 +1,7 @@
 import Flutter
 import UIKit
 import WebKit
+import CoreFoundation
 
 @main
 @objc class AppDelegate: FlutterAppDelegate {
@@ -90,7 +91,7 @@ private final class QAMobileAuth: NSObject {
     var top = presenter
     while let next = top.presentedViewController { top = next }
     busy = true
-    let controller = ChallengeController(action: route == "login" ? "mobile_password_login" : "mobile_password_register") { [weak self] token in
+    let submit: (String?) -> Void = { [weak self] token in
       guard let self = self else { result(FlutterError(code: "UNAVAILABLE", message: nil, details: nil)); return }
       self.challenge = nil
       guard let token = token else { self.busy = false; result(nil); return }
@@ -108,9 +109,32 @@ private final class QAMobileAuth: NSObject {
         result(user)
       }
     }
-    challenge = controller
-    controller.modalPresentationStyle = .fullScreen
-    top.present(controller, animated: true)
+    let presentChallenge = { [weak self] in
+      guard let self = self else { result(FlutterError(code: "UNAVAILABLE", message: nil, details: nil)); return }
+      let controller = ChallengeController(action: route == "login" ? "mobile_password_login" : "mobile_password_register", completion: submit)
+      self.challenge = controller
+      controller.modalPresentationStyle = .fullScreen
+      top.present(controller, animated: true)
+    }
+    // Each native auth attempt reads current canonical server policy. Missing or
+    // malformed status always falls back to the genuine challenge.
+    request("status", body: nil, bearer: nil) { status, data in
+      let exactBool: (Any?, Bool) -> Bool = { value, expected in
+        guard let n = value as? NSNumber, CFGetTypeID(n) == CFBooleanGetTypeID() else { return false }
+        return n.boolValue == expected
+      }
+      let login = data?["loginTurnstileRequired"]
+      let register = data?["registerTurnstileRequired"]
+      let loginValid = exactBool(login, true) || exactBool(login, false)
+      let registerValid = exactBool(register, true) || exactBool(register, false)
+      let selected = route == "register" ? register : login
+      if status == 200 && exactBool(data?["passwordLogin"], true) &&
+        loginValid && registerValid && exactBool(selected, false) {
+        submit("")
+      } else {
+        presentChallenge()
+      }
+    }
   }
 
   private func parseUser(_ data: [String: Any]?) -> [String: String]? {

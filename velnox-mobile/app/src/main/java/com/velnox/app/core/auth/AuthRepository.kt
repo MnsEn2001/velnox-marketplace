@@ -18,6 +18,8 @@ class AuthRepository(
     private val tokenRefresher: TokenRefresher? = null,
 ) {
 
+    suspend fun turnstileRequired(register: Boolean): Boolean = api.turnstileRequired(register)
+
     suspend fun signInVerified(email: String, password: String, turnstileToken: String): SignInResult =
         when (val result = api.verifiedLogin(email.trim().lowercase(), password, turnstileToken)) {
             is ApiResult.Error -> SignInResult.Failure(result.error)
