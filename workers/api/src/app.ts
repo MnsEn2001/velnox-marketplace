@@ -7,6 +7,9 @@ import {createNeonClient} from "./core/database/db-client.js";
 import { isLocalIdentity, isTrustedAuthOrigin } from "./core/security/identity-policy.js";
 import { errorHandler, notFoundHandler } from "./middleware/error.js";
 import { healthRoutes } from "./routes/health.js";
+import {buyerMobileAuthRoutes} from "./routes/buyer-mobile-auth.js";
+import {buyerQaCartAddressRoutes} from "./routes/buyer-qa-cart-address.js";
+import {buyerQaDeliveryRoutes} from "./routes/buyer-qa-delivery.js";
 import {buyerQaCheckoutRoutes} from "./routes/buyer-qa-checkout.js";
 import { buyerQaProfileRoutes } from "./routes/buyer-qa-profile.js";
 import { authRoutes } from "./routes/auth.js";
@@ -46,8 +49,11 @@ export function createApplication() {
       const google=!!qaGoogleConfig(c.env)&&/^\/api\/auth\/google\/(?:start|callback)$/.test(path);
       const auth=google||/^\/(?:api\/(?:v1\/)?)?auth\/(?:register|password-register|login|password-login|email\/start|email\/complete|refresh|logout|me|status)$/.test(path);
       const buyerProfile=c.env?.AUTH_QA_PROFILE_ENABLED==="1"&&/^\/api\/buyer-qa\/(?:profile|upload\/(?:avatar|cover)|media\/[a-f0-9-]{36})$/.test(path);
-      const buyerCheckout=c.env?.BUYER_QA_CHECKOUT_ENABLED==="1"&&/^\/api\/buyer-qa\/(?:status|cart|cart\/(?:add|remove)|addresses|addresses\/create|shipping\/quote|checkout(?:\/[a-f0-9-]{36})?|stripe\/webhook)$/.test(path);
-      if(!health&&!auth&&!buyerProfile&&!buyerCheckout)return c.json({success:false,error:{code:"UNAVAILABLE",message:"This route is not enabled."}},503);
+      const buyerCheckout=c.env?.BUYER_QA_CHECKOUT_ENABLED==="1"&&/^\/api\/buyer-qa\/(?:status|checkout(?:\/[a-f0-9-]{36})?|stripe\/webhook)$/.test(path);
+      const buyerDelivery=c.env?.BUYER_QA_DELIVERY_ENABLED==="1"&&path==="/api/buyer-qa/shipping/quote"&&c.req.method==="POST";
+      const buyerCartAddress=c.env?.BUYER_QA_CART_ADDRESS_ENABLED==="1"&&/^\/api\/buyer-qa\/(?:cart|cart\/(?:add|remove|item\/[a-f0-9-]{36})|addresses(?:\/(?:create|[a-f0-9-]{36}))?)$/.test(path);
+      const buyerMobile=c.env?.BUYER_QA_MOBILE_AUTH_ENABLED==="1"&&/^\/api\/mobile-auth\/(?:authorize|exchange|me|refresh|logout)$/.test(path);
+      if(!health&&!auth&&!buyerMobile&&!buyerProfile&&!buyerCheckout&&!buyerDelivery&&!buyerCartAddress)return c.json({success:false,error:{code:"UNAVAILABLE",message:"This route is not enabled."}},503);
       if(auth&&!["GET","OPTIONS"].includes(c.req.method)&&!origin)
         return c.json({success:false,error:{code:"FORBIDDEN",message:"Trusted origin is required."}},403);
       if(auth&&c.req.method!=="OPTIONS")c.header("Cache-Control","no-store");
@@ -114,7 +120,10 @@ export function createApplication() {
   // Mount Unversioned /api Aliases for Full Frontend & Legacy Client Compatibility
   app.route("/api/health", healthRoutes);
   app.route("/api/auth", authRoutes);
+  app.route("/api/mobile-auth",buyerMobileAuthRoutes);
   app.route("/api/buyer-qa",buyerQaProfileRoutes);
+  app.route("/api/buyer-qa",buyerQaCartAddressRoutes);
+  app.route("/api/buyer-qa",buyerQaDeliveryRoutes);
   app.route("/api/buyer-qa",buyerQaCheckoutRoutes);
   app.route("/auth", authRoutes);
   app.route("/api/catalog", catalogRoutes);

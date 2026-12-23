@@ -8,7 +8,7 @@ import { publicOnly, loadPublicProducts, loadPublicCategoryTree } from "./public
  * New code should use api-client.ts directly with REST paths.
  */
 import { useEffect, useRef, useState } from "react";
-import { apiBaseUrl as API_BASE, authBaseUrl as AUTH_BASE, firstPartyAuth } from "./sites";
+import { apiBaseUrl as API_BASE, authBaseUrl as AUTH_BASE, firstPartyAuth, buyerQaCommerce } from "./sites";
 import { getStoredAccessToken, tryRefreshToken } from "./api-client";
 
 // ─── Simple in-memory GET cache (60s TTL) ──────────────────────────────────
@@ -226,17 +226,17 @@ const ACTION_MAP: Record<string, (args?: any) => Promise<any>> = {
   "api.customer.getProfileImageUploadIntent": (a) => apiPost("/api/customer/profile-image/upload-intent", a),
   "api.customer.saveProfileImage": (a) => apiPost("/api/customer/profile-image/save", a),
   "api.customer.directProfileImage": (a) => apiPost("/api/customer/profile-image/direct", a),
-  "api.customer.myAddresses": () => apiGet("/api/customer/addresses"),
-  "api.customer.saveAddress": (a) => apiPost("/api/customer/addresses", a),
-  "api.customer.deleteAddressAction": (a) => apiDelete(`/api/customer/addresses/${a.addressId}`),
-  "api.customer.myCart": () => apiGet("/api/customer/cart"),
-  "api.customer.addToCartAction": (a) => apiPost("/api/customer/cart/add", a),
-  "api.customer.updateCartItemAction": (a) => apiPut(`/api/customer/cart/item/${a.cartItemId}`, a),
-  "api.customer.removeCartItemAction": (a) => apiDelete(`/api/customer/cart/item/${a.cartItemId}`),
-  "api.customer.checkoutAction": (a) => apiPost("/api/customer/checkout", a),
+  "api.customer.myAddresses": () => buyerQaCommerce ? apiGetFresh("/api/buyer-qa/addresses").then(data=>{if(!Array.isArray(data?.items))throw new Error("Address list unavailable");return data.items;}) : apiGet("/api/customer/addresses"),
+  "api.customer.saveAddress": (a) => apiPost(buyerQaCommerce ? "/api/buyer-qa/addresses/create" : "/api/customer/addresses", a),
+  "api.customer.deleteAddressAction": (a) => apiDelete(`/api/${buyerQaCommerce?"buyer-qa":"customer"}/addresses/${a.addressId}`),
+  "api.customer.myCart": () => buyerQaCommerce ? apiGetFresh("/api/buyer-qa/cart") : apiGet("/api/customer/cart"),
+  "api.customer.addToCartAction": (a) => apiPost(buyerQaCommerce ? "/api/buyer-qa/cart/add" : "/api/customer/cart/add", a),
+  "api.customer.updateCartItemAction": (a) => apiPut(`/api/${buyerQaCommerce?"buyer-qa":"customer"}/cart/item/${a.cartItemId}`, a),
+  "api.customer.removeCartItemAction": (a) => apiDelete(`/api/${buyerQaCommerce?"buyer-qa":"customer"}/cart/item/${a.cartItemId}`),
+  "api.customer.checkoutAction": (a) => buyerQaCommerce ? Promise.reject(new Error("ระบบชำระเงินยังไม่เปิดใช้งาน")) : apiPost("/api/customer/checkout", a),
   // Server-authoritative delivery price. Always POST + fresh: a cached quote is
   // an expired quote, and an expired quote is refused at checkout.
-  "api.customer.shippingQuoteAction": (a) => apiPost("/api/customer/shipping/quote", a),
+  "api.customer.shippingQuoteAction": (a) => apiPost(buyerQaCommerce ? "/api/buyer-qa/shipping/quote" : "/api/customer/shipping/quote", a),
   "api.customer.myOrders": (a) => apiGet(`/api/customer/orders?limit=${a?.limit ?? 50}`),
   "api.customer.orderDetail": (a) => apiGet(`/api/customer/orders/${a.orderId}`),
   // Multi-carrier tracking (customer)
@@ -501,7 +501,7 @@ const ACTION_MAP: Record<string, (args?: any) => Promise<any>> = {
 
   // Stripe
   "api.stripe.stripeConfiguredAction": () => apiGet("/api/stripe/configured"),
-  "api.payments.methods": () => apiGet("/api/payments/methods"),
+  "api.payments.methods": () => buyerQaCommerce ? Promise.resolve({methods:[],stripe:{mode:"test"}}) : apiGet("/api/payments/methods"),
   "api.stripe.createStripeCheckoutAction": (a) => apiPost("/api/stripe/checkout", a),
   "api.stripe.stripePaymentStatusAction": (a) => apiGet(`/api/stripe/payment-status/${a.sessionId}`),
   "api.payments.refund": (a) => apiPost(`/api/admin/orders/${a.orderId}/refund`, a),

@@ -9,7 +9,7 @@ import {
   RouteSyncer,
   SiteSuspense,
 } from "@velnox/shared/lib/app-shell";
-import { siteBasename } from "@velnox/shared/lib/sites";
+import { siteBasename, buyerQaCommerce } from "@velnox/shared/lib/sites";
 import { initMonitoring } from "@velnox/shared/lib/monitoring";
 
 if (!publicOnly) initMonitoring();
@@ -87,11 +87,11 @@ createRoot(document.getElementById("root")!).render(
       {/* PARKED (2026-10-14): Customer Memory is off, so the guest → account
           identity merge is not mounted. The component stays in the bundle-ready
           source and the flag restores it. */}
-      {!publicOnly && CUSTOMER_MEMORY_ENABLED && <IdentityMerge />}
+      {!publicOnly && !buyerQaCommerce && CUSTOMER_MEMORY_ENABLED && <IdentityMerge />}
       <BrowserRouter basename={publicOnly ? "/" : siteBasename("velshop")}>
       <ScrollToTop />
       {!publicOnly && <RouteSyncer />}
-      {!publicOnly && <RealtimeProvider />}
+      {!publicOnly && !buyerQaCommerce && <RealtimeProvider />}
       <CartProvider>
       <CookieConsentProvider>
       <div className="site-app">

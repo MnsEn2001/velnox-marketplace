@@ -6,6 +6,7 @@ import { Badge } from "@velnox/shared/components/ui/badge";
 import { Button } from "@velnox/shared/components/ui/button";
 import { Sheet, SheetContent, SheetHeader, SheetTitle } from "@velnox/shared/components/ui/sheet";
 import { Skeleton } from "@velnox/shared/components/ui/skeleton";
+import { buyerQaCommerce } from "@velnox/shared/lib/sites";
 import { api } from "@velnox/shared/lib/api-routes";
 import { useAuth } from "@velnox/shared/hooks/use-auth";
 import { useCart } from "@/lib/cart";
@@ -697,7 +698,7 @@ export default function ShopCheckout() {
     // No quote, no order. The server requires it (428) and the customer must
     // have SEEN the delivery charge before being asked to pay it.
     if (!quoteReady || !quote) { toast.error(t("checkout.shippingQuoteRequired")); return; }
-    if(options?.testOnly){toast.error(t("checkout.shippingTestOnly"));return;}
+    if(buyerQaCommerce||options?.testOnly){toast.error(t("checkout.shippingTestOnly"));return;}
 
     submitRef.current = true;
     setSubmitting(true);
@@ -1268,7 +1269,7 @@ export default function ShopCheckout() {
                   size="lg"
                 />
               </div>
-              <Button className="mt-5 w-full gap-1.5 bg-slate-900 text-white hover:bg-slate-800" onClick={handleSubmit} disabled={submitting || checkoutCount === 0 || addresses === null || !quoteReady || Boolean(options?.testOnly) || (methodOptions !== null && enabledMethods.length === 0)} aria-busy={submitting}>
+              <Button className="mt-5 w-full gap-1.5 bg-slate-900 text-white hover:bg-slate-800" onClick={handleSubmit} disabled={submitting || checkoutCount === 0 || addresses === null || !quoteReady || (buyerQaCommerce||Boolean(options?.testOnly)) || (methodOptions !== null && enabledMethods.length === 0)} aria-busy={submitting}>
                 {submitting ? (<><Loader2 className="size-4 animate-spin" />{isStripeMethod ? t("checkout.preparingPayment") : t("checkout.submitting")}</>) : (<><ShieldCheck className="size-4" />{t("checkout.submit", { total: payableQuote ? formatBaht(Number(payableQuote.total)) : "—" })}</>)}
               </Button>
               <p className="mt-3 text-center text-2xs leading-5 text-slate-400">{t("checkout.priceNote")}</p>
@@ -1285,7 +1286,7 @@ export default function ShopCheckout() {
               <p className="text-2xs text-slate-400">{t("checkout.total")}</p>
               <p className="text-lg font-bold tabular-nums tracking-tight text-slate-900">{payableQuote ? formatBaht(Number(payableQuote.total)) : "—"}</p>
             </div>
-            <Button className="h-11 flex-1 gap-1.5 rounded-xl bg-slate-900 text-white hover:bg-slate-800" style={{ minWidth: 0, flexShrink: 1 }} onClick={handleSubmit} disabled={submitting || checkoutCount === 0 || addresses === null || !quoteReady || Boolean(options?.testOnly) || (methodOptions !== null && enabledMethods.length === 0)} aria-busy={submitting}>
+            <Button className="h-11 flex-1 gap-1.5 rounded-xl bg-slate-900 text-white hover:bg-slate-800" style={{ minWidth: 0, flexShrink: 1 }} onClick={handleSubmit} disabled={submitting || checkoutCount === 0 || addresses === null || !quoteReady || (buyerQaCommerce||Boolean(options?.testOnly)) || (methodOptions !== null && enabledMethods.length === 0)} aria-busy={submitting}>
               {submitting ? (<><Loader2 className="size-4 shrink-0 animate-spin" /><span className="min-w-0 truncate">{isStripeMethod ? t("checkout.preparingPayment") : t("checkout.submitting")}</span></>) : (<><ShieldCheck className="size-4 shrink-0" /><span className="min-w-0 truncate">{t("checkout.submit", { total: payableQuote ? formatBaht(Number(payableQuote.total)) : "—" })}</span></>)}
             </Button>
           </div>

@@ -40,6 +40,9 @@ export interface Bindings {
   STRIPE_PUBLISHABLE_KEY?: string;
   STRIPE_MODE?: string;
   BUYER_QA_CHECKOUT_ENABLED?: string;
+  BUYER_QA_DELIVERY_ENABLED?: string;
+  BUYER_QA_CART_ADDRESS_ENABLED?: string;
+  BUYER_QA_MOBILE_AUTH_ENABLED?: string;
   BUYER_QA_STRIPE_READY?: string;
   STRIPE_QA_PAYMENT_METHOD_CONFIG?: string;
   R2_BUCKET?: R2Bucket;

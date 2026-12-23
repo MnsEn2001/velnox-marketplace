@@ -136,7 +136,7 @@ test("actual Pages auth gateway/Hono/isolated PostgreSQL; authenticated buyer-ow
     assert(!params.has("customer_email")&&!params.has("shipping_address_collection"));
     return Response.json({object:"checkout.session",livemode:false,id:sessionId,amount_total:42500,currency:"thb",client_reference_id:batchId,metadata:{checkout_batch_id:batchId},mode:"payment",status:"open",payment_status:"unpaid",url:"https://checkout.stripe.com/c/pay/"+sessionId,expires_at:Number(params.get("expires_at"))});
   });
-  const commerce=new Hono();commerce.route("/api/buyer-qa",createBuyerQaCheckoutRoutes({database:e=>{assert.equal(e.DATABASE_URL,dbUrl);return db;},stripe:stripeFactory}));
+  const commerce=new Hono();commerce.route("/api/buyer-qa",createBuyerQaCheckoutRoutes({includeLegacyCartAddress:true,database:e=>{assert.equal(e.DATABASE_URL,dbUrl);return db;},stripe:stripeFactory}));
   commerce.get("/api/buyer-qa/profile",c=>c.json({sibling:true}));
   const sibling=await commerce.fetch(new Request("https://worker.fixture.invalid/api/buyer-qa/profile"),{...qaEnv,BUYER_QA_CHECKOUT_ENABLED:"0"});
   assert.equal(sibling.status,200);assert.deepEqual(await sibling.json(),{sibling:true});

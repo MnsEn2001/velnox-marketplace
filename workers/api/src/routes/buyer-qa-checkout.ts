@@ -15,6 +15,7 @@ import {SandboxCheckoutError,StripeSandboxClient,verifySandboxWebhook} from "../
 import type {Bindings,Variables} from "../types.js";
 const SITE="https://velshop.pages.dev";
 const PREFIX="/api/buyer-qa";
+const legacyPaths=["/cart","/cart/add","/cart/remove","/addresses","/addresses/create"];
 const paths=["/status","/cart","/cart/add","/cart/remove","/addresses","/addresses/create","/shipping/quote","/checkout","/checkout/:id","/stripe/webhook"];
 const uuid=z.string().uuid().transform(s=>s.toLowerCase());
 const addInput=z.object({productId:uuid,variantId:uuid.nullable().optional(),quantity:z.number().int().min(1).max(99)}).strict();
@@ -27,8 +28,8 @@ const failure=(c:any,status:number,code:string,message:string)=>c.json({success:
 const disabled=(c:any)=>failure(c,503,"BUYER_QA_NOT_READY","Buyer QA is not enabled.");
 const success=(c:any,data:unknown,status=200)=>c.json({success:true,data},status);
 const valid=(input:any)=>input.success===true;
-type Dependencies={database?:(env:Bindings)=>IDatabaseClient;stripe?:(env:Bindings)=>StripeSandboxClient};
-export function createBuyerQaCheckoutRoutes({database=(env)=>createNeonClient(env.DATABASE_URL!,env.ENVIRONMENT),stripe=(env)=>new StripeSandboxClient(env.STRIPE_SECRET_KEY!,env.STRIPE_QA_PAYMENT_METHOD_CONFIG!)}:Dependencies={}){
+type Dependencies={includeLegacyCartAddress?:boolean;database?:(env:Bindings)=>IDatabaseClient;stripe?:(env:Bindings)=>StripeSandboxClient};
+export function createBuyerQaCheckoutRoutes({includeLegacyCartAddress=false,database=(env)=>createNeonClient(env.DATABASE_URL!,env.ENVIRONMENT),stripe=(env)=>new StripeSandboxClient(env.STRIPE_SECRET_KEY!,env.STRIPE_QA_PAYMENT_METHOD_CONFIG!)}:Dependencies={}){
  const app=new Hono<{Bindings:Bindings;Variables:Variables&{buyerDb:IDatabaseClient}}>();
  app.onError((err,c)=>{
   if(err instanceof BuyerShippingError||err instanceof SandboxCheckoutError)return failure(c,err.status,err.code,"Buyer QA request could not be completed.");
@@ -37,7 +38,8 @@ export function createBuyerQaCheckoutRoutes({database=(env)=>createNeonClient(en
  });
  // Scope middleware to these exact paths so profile/media sibling routers
  // at the same namespace are not unexpectedly gated by checkout flags.
- for(const path of paths)app.use(path,async(c,next)=>{
+ const enabledPaths=paths.filter(p=>includeLegacyCartAddress||!legacyPaths.includes(p));
+ for(const path of enabledPaths)app.use(path,async(c,next)=>{
   c.header("Cache-Control","no-store");
   if(!config(c.env))return disabled(c);
   // A forged caller-controlled Origin is not authentication; real user scope
@@ -61,11 +63,12 @@ export function createBuyerQaCheckoutRoutes({database=(env)=>createNeonClient(en
  const auth=createAuthMiddleware((env,sid,user)=>new SqlIdentityRepository(database(env),qaPasswordEmail(env)).findActiveSession(sid,user));
  // All remaining operations should originate only from the exact authenticated
  // buyer session and require explicit customer role from the current DB record.
- for(const path of paths.filter(p=>p!=="/stripe/webhook")){
+ for(const path of enabledPaths.filter(p=>p!=="/stripe/webhook")){
   app.use(path,auth,requireRole("customer"));
   app.use(path,bodyLimit({maxSize:16384,onError:c=>failure(c,413,"PAYLOAD_TOO_LARGE","Request too large.")}));
  }
- app.get("/status",c=>success(c,{testOnly:true,cart:true,shipping:true,checkout:stripeReady(c.env)}));
+ app.get("/status",c=>success(c,{testOnly:true,cart:includeLegacyCartAddress||c.env.BUYER_QA_CART_ADDRESS_ENABLED==="1",shipping:true,checkout:stripeReady(c.env)}));
+ if(includeLegacyCartAddress){
  app.get("/addresses",async c=>{
   const data=await c.get("buyerDb").query(`SELECT id,label,recipient_name AS name,phone,line1,city,postal_code AS "postalCode",country,is_default AS "isDefault" FROM addresses WHERE user_id=$1 ORDER BY created_at DESC,id LIMIT 100`,[c.get("user").sub]);
   return success(c,{items:data.rows,testOnly:true});
@@ -123,6 +126,7 @@ export function createBuyerQaCheckoutRoutes({database=(env)=>createNeonClient(en
   const r=await c.get("buyerDb").query("DELETE FROM cart_items ci USING carts c WHERE ci.cart_id=c.id AND c.user_id=$1 AND ci.id=$2 RETURNING ci.id",[c.get("user").sub,checked.data!.itemId]);
   return r.rows.length===1?success(c,{removed:true,testOnly:true}):failure(c,404,"NOT_FOUND","Cart item not found.");
  });
+ }
  app.post("/shipping/quote",async c=>{
   const checked=parseQuoteRequest(await c.req.json().catch(()=>null));
   if(!checked.success)return failure(c,400,"VALIDATION_ERROR","Invalid shipping request.");

@@ -5,8 +5,9 @@ const SITE="https://velshop.pages.dev";
 const UPSTREAM="https://velnox-api.ma0979354966-js91934.workers.dev";
 const PREFIX="/api/buyer-qa/";
 const METHODS=new Map([["status","GET"],["cart","GET"],["cart/add","POST"],["cart/remove","POST"],["addresses","GET"],["addresses/create","POST"],["shipping/quote","POST"],["checkout","POST"]]);
+const CART_ADDRESS_ID=/^(?:cart\/item|addresses)\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const CHECKOUT_ID=/^checkout\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-function methodFor(path){if(!path.startsWith(PREFIX))return;const route=path.slice(PREFIX.length);return METHODS.get(route)||(CHECKOUT_ID.test(route)?"GET":undefined);}
+function methodFor(path,requestMethod){if(!path.startsWith(PREFIX))return;const route=path.slice(PREFIX.length);if(CART_ADDRESS_ID.test(route)){const allowed=route.startsWith("cart/item/")?["PUT","DELETE"]:["DELETE"];return requestMethod===undefined?allowed[0]:allowed.includes(requestMethod)?requestMethod:allowed[0];}return METHODS.get(route)||(CHECKOUT_ID.test(route)?"GET":undefined);}
 export function isBuyerQaCheckoutRoute(path){return !!methodFor(path);}
 const headers={"Content-Type":"application/json; charset=utf-8","Cache-Control":"no-store","X-Content-Type-Options":"nosniff","Referrer-Policy":"no-referrer"};
 const error=(status,code)=>Response.json({success:false,error:{code,message:"Buyer QA request could not be completed."}},{status,headers});
@@ -20,11 +21,11 @@ async function boundedBody(request){
 /** The caller passes the one approved service binding explicitly (same identity
  * worker/QA database). No generic external HTTP or browser-supplied upstream. */
 export async function buyerQaCheckoutGateway({request,binding}){
- const url=new URL(request.url),method=methodFor(url.pathname);
+ const url=new URL(request.url),method=methodFor(url.pathname,request.method);
  if(url.origin!==SITE||url.search||!method)return error(404,"NOT_FOUND");
  if(request.method!==method)return error(405,"METHOD_NOT_ALLOWED");
  const origin=request.headers.get("Origin");
- if((origin&&origin!==SITE)||(method==="POST"&&origin!==SITE)||request.headers.get("Sec-Fetch-Site")==="cross-site")return error(403,"FORBIDDEN");
+ if((origin&&origin!==SITE)||(["POST","PUT","DELETE"].includes(method)&&origin!==SITE)||request.headers.get("Sec-Fetch-Site")==="cross-site")return error(403,"FORBIDDEN");
  if(!binding?.fetch)return error(503,"BUYER_QA_NOT_READY");
  const forward=new Headers({Accept:"application/json",Origin:SITE});
  // Only HttpOnly session token. Refresh is a separate first-party auth route.
@@ -32,7 +33,7 @@ export async function buyerQaCheckoutGateway({request,binding}){
  if(cookies.length!==1)return error(401,"UNAUTHORIZED");
  forward.set("Cookie",cookies[0]);
  let body;
- if(method==="POST"){
+ if(method==="POST"||method==="PUT"){
   if(!/^application\/json(?:\s*;|$)/i.test(request.headers.get("Content-Type")||""))return error(415,"VALIDATION_ERROR");
   try{const parsed=JSON.parse(await boundedBody(request));if(!parsed||typeof parsed!=="object"||Array.isArray(parsed))throw Error("invalid");body=JSON.stringify(parsed);}catch{return error(400,"VALIDATION_ERROR");}
   forward.set("Content-Type","application/json");

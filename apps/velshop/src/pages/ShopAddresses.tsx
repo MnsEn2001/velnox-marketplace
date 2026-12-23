@@ -159,6 +159,7 @@ export default function ShopAddresses() {
   const deleteAddress = useAction(api.customer.deleteAddressAction);
 
   const [addresses, setAddresses] = useState<AddressRow[] | null>(null);
+  const [loadError,setLoadError]=useState(false);
   const [dialogOpen, setDialogOpen] = useState(false);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [form, setForm] = useState<FormState>({
@@ -183,11 +184,13 @@ export default function ShopAddresses() {
   const formRef = useRef<HTMLDivElement>(null);
 
   const load = useCallback(async () => {
+    setLoadError(false);
     try {
-      setAddresses((await myAddresses()) as unknown as AddressRow[]);
-    } catch (err) {
-      console.error("Load addresses error:", err);
-      setAddresses([]);
+      const data=await myAddresses();
+      if(!Array.isArray(data))throw new Error("address data invalid");
+      setAddresses(data as AddressRow[]);
+    } catch {
+      setLoadError(true);
     }
   }, [myAddresses]);
 
@@ -195,11 +198,11 @@ export default function ShopAddresses() {
     let alive = true;
     myAddresses()
       .then((res) => {
-        if (alive) setAddresses(res as unknown as AddressRow[]);
+        if (!Array.isArray(res)) throw new Error("address data invalid");
+        if (alive) {setAddresses(res as AddressRow[]);setLoadError(false);}
       })
-      .catch((err) => {
-        console.error("Load addresses error:", err);
-        if (alive) setAddresses([]);
+      .catch(() => {
+        if (alive) setLoadError(true);
       });
     return () => {
       alive = false;
@@ -462,7 +465,7 @@ export default function ShopAddresses() {
           </Button>
         </div>
 
-        {addresses === null ? (
+        {loadError ? (<div role="alert" className="mt-8 flex items-center justify-between gap-2 rounded-xl border border-amber-200 bg-amber-50 p-4 text-sm text-amber-900"><span>ไม่สามารถโหลดที่อยู่ได้ กรุณาลองใหม่</span><Button variant="outline" onClick={()=>void load()}>{t("common.retry")}</Button></div>) : addresses === null ? (
           <div className="mt-8 space-y-4">
             <Skeleton className="h-32 rounded-2xl" />
             <Skeleton className="h-32 rounded-2xl" />
