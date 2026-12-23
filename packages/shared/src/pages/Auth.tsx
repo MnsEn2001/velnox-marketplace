@@ -137,6 +137,7 @@ const TURNSTILE_MESSAGE_KEYS: Record<string, string> = {
   TURNSTILE_EXPIRED: "auth.turnstile.expired",
   TURNSTILE_REPLAYED: "auth.turnstile.expired",
   TURNSTILE_HOSTNAME_MISMATCH: "auth.turnstile.wrongSite",
+  BOT_VERIFICATION_FAILED: "auth.turnstile.error",
   TURNSTILE_ACTION_MISMATCH: "auth.turnstile.wrongSite",
   TURNSTILE_TIMEOUT: "auth.turnstile.networkError",
   TURNSTILE_UNAVAILABLE: "auth.turnstile.networkError",

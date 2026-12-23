@@ -21,7 +21,7 @@
         sitekey: "0x4AAAAAAGNbdQsm_1lsMK06",
         action, size:"compact",
         callback: token => {
-          window.__velnoxTurnstileToken = typeof token==="string" && token.length<=2048 ? token : null;
+          window.__velnoxTurnstileToken = typeof token==="string" && token.length>0 && token.length<=2048 ? token : null;
           status.textContent = window.__velnoxTurnstileToken ? "ยืนยันแล้ว" : "กรุณาลองใหม่";
           retry.hidden = !!window.__velnoxTurnstileToken;
         },

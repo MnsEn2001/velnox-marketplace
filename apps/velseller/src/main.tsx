@@ -1,3 +1,4 @@
+import { canonicalSeller } from "@/lib/primary-seller-products";
 import { CenterFlashHost } from "@velnox/shared/lib/flash-toast";
 import { RequireRole } from "@velnox/shared/components/RequireRole";
 import {
@@ -57,6 +58,7 @@ function SellerTabBar() {
 initMonitoring();
 
 const SellerGoals = lazy(() => import("@/pages/SellerGoals"));
+const PrimarySellerProducts=lazy(()=>import("@/pages/PrimarySellerProducts"));
 const MyShop = lazy(() => import("@/pages/MyShop"));
 const SellerOrders = lazy(() => import("@/pages/SellerOrders"));
 const SellerOrderDetail = lazy(() => import("@/pages/SellerOrderDetail"));
@@ -73,14 +75,14 @@ const NotFound = lazy(() => import("@velnox/shared/pages/NotFound"));
 createRoot(document.getElementById("root")!).render(
   <RootErrorBoundary>
     <LanguageProvider>
-    <IdentityMerge />
+    {!canonicalSeller()&&<IdentityMerge />}
     <BrowserRouter basename={siteBasename("velseller")}>
-      <RouteSyncer />
-      <RealtimeProvider />
+      {!canonicalSeller()&&<RouteSyncer />}
+      {!canonicalSeller()&&<RealtimeProvider />}
       <div className="site-app site-app--tabbar-lg">
       <SiteSuspense>
         <Routes>
-          <Route path="/" element={<Navigate to="/seller/goals" replace />} />
+          <Route path="/" element={<Navigate to={canonicalSeller()?"/seller/shop":"/seller/goals"} replace />} />
           <Route
             path="/seller/goals"
             element={
@@ -92,7 +94,7 @@ createRoot(document.getElementById("root")!).render(
           <Route
             path="/seller/shop"
             element={
-              <RequireRole role="seller">
+              canonicalSeller()?<PrimarySellerProducts/>:<RequireRole role="seller">
                 <MyShop />
               </RequireRole>
             }
@@ -178,7 +180,7 @@ createRoot(document.getElementById("root")!).render(
           <Route path="*" element={<NotFound />} />
         </Routes>
       </SiteSuspense>
-      <SellerTabBar />
+      {!canonicalSeller()&&<SellerTabBar />}
       </div>
     </BrowserRouter>
     {/* ONE notification surface: every toast renders as the centred flash. */}
