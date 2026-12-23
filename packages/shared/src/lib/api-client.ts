@@ -1,4 +1,5 @@
 import { publicOnly } from "./public-catalog";
+import {provisionalUser} from "./provisional-auth";
 /**
  * Velnox API Client
  *
@@ -17,6 +18,8 @@ import { apiBaseUrl as API_BASE, authBaseUrl as AUTH_BASE, firstPartyAuth, qaAut
 
 export interface ApiUser {
   id: string;
+  accountType?: "marketplace";
+  emailVerified?: boolean;
   _id?: string; // backward compat alias for id
   name: string | null;
   email: string | null;
@@ -107,7 +110,7 @@ function notifyAuthListeners() {
 
 let refreshInFlight: Promise<boolean> | null = null;
 export async function tryRefreshToken(): Promise<boolean> {
-  if (!firstPartyAuth || publicOnly || (qaAuthOnly && !buyerQaCommerce)) return false;
+  if (authState.user?.accountType==="marketplace" || !firstPartyAuth || publicOnly || (qaAuthOnly && !buyerQaCommerce)) return false;
   if (!refreshInFlight) {
     refreshInFlight = (async () => {
       try {
@@ -123,6 +126,17 @@ export async function tryRefreshToken(): Promise<boolean> {
 }
 
 async function fetchCurrentUser(): Promise<ApiUser | null> {
+  if(typeof window!=="undefined"&&window.location.origin==="https://velshop.pages.dev"&&new URLSearchParams(window.location.search).get("qa")!=="1"){
+    try{
+      const response=await fetch("/api/auth/provisional/me",{credentials:"same-origin",cache:"no-store",redirect:"error",signal:AbortSignal.timeout(10000)});
+      const u=response.ok?provisionalUser(await response.json()):null;
+      if(u?.accountType==="marketplace")return {id:u.accountId,_id:u.accountId,name:u.name,email:u.email,role:"customer",phone:null,department:null,avatarUrl:null,coverUrl:null,createdAt:0,accountType:"marketplace",emailVerified:u.emailVerified};
+      // An active primary system never falls through to a different account.
+      const r=await fetch("/api/auth/provisional/status",{cache:"no-store",credentials:"same-origin",redirect:"error",signal:AbortSignal.timeout(10000)});
+      const status=r.ok?await r.json():null;
+      if(status?.success===true&&status.data?.accountType==="marketplace")return null;
+    }catch{return null;}
+  }
   if (!firstPartyAuth || publicOnly || (qaAuthOnly && !buyerQaCommerce)) return null;
   try {
     const token = getStoredAccessToken();
@@ -274,7 +288,8 @@ export async function signInWithGoogle(_code?: string): Promise<ApiUser> {
 export async function signOut(): Promise<void> {
   clearAuthTokens();
   if (firstPartyAuth) {
-    const res = await fetch(`${AUTH_BASE}/auth/logout`, {
+    const url=authState.user?.accountType==="marketplace"?"/api/auth/provisional/logout":`${AUTH_BASE}/auth/logout`;
+    const res = await fetch(url, {
       method: "POST", credentials: "include", redirect:"error",
       headers: {"Content-Type":"application/json"}, body:"{}",
     });
@@ -297,7 +312,7 @@ export function useAuth() {
 
   useEffect(() => {
     // If auth hasn't been initialized yet, or token exists but not authenticated, fetch now
-    if (publicOnly || (qaAuthOnly && !buyerQaCommerce)) return;
+    if ((publicOnly || (qaAuthOnly && !buyerQaCommerce)) && !(typeof window!=="undefined"&&window.location.origin==="https://velshop.pages.dev")) return;
     const hasToken = getStoredAccessToken() !== null;
     if (authState.isLoading || (!authState.isAuthenticated && hasToken)) {
       initAuth().then(() => setState({ ...authState }));

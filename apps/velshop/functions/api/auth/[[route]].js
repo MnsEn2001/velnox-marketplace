@@ -1,0 +1,9 @@
+import {primaryBuyerGateway} from "../../../../../packages/shared/cloudflare/primary-buyer-gateway.mjs";
+import {provisionalSandboxGateway} from "../../../../../packages/shared/cloudflare/provisional-sandbox-gateway.mjs";
+import {provisionalAuthGateway} from "../../../../../packages/shared/cloudflare/provisional-auth-gateway.mjs";
+import { identityGateway } from "../../../../../packages/shared/cloudflare/identity-gateway.mjs";
+export const onRequest = context => new URL(context.request.url).pathname.startsWith("/api/auth/provisional/commerce/")
+  ? primaryBuyerGateway(context) : new URL(context.request.url).pathname.startsWith("/api/auth/provisional/sandbox/")
+  ? provisionalSandboxGateway(context)
+  : new URL(context.request.url).pathname.startsWith("/api/auth/provisional/")
+  ? provisionalAuthGateway(context) : identityGateway(context);

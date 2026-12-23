@@ -9,7 +9,7 @@ import { publicOnly, loadPublicProducts, loadPublicCategoryTree } from "./public
  */
 import { useEffect, useRef, useState } from "react";
 import { apiBaseUrl as API_BASE, authBaseUrl as AUTH_BASE, firstPartyAuth, buyerQaCommerce } from "./sites";
-import { getStoredAccessToken, tryRefreshToken } from "./api-client";
+import { getStoredAccessToken, tryRefreshToken, getAuthState } from "./api-client";
 
 // ─── Simple in-memory GET cache (60s TTL) ──────────────────────────────────
 const _getCache = new Map<string, { data: any; expires: number }>();
@@ -226,13 +226,13 @@ const ACTION_MAP: Record<string, (args?: any) => Promise<any>> = {
   "api.customer.getProfileImageUploadIntent": (a) => apiPost("/api/customer/profile-image/upload-intent", a),
   "api.customer.saveProfileImage": (a) => apiPost("/api/customer/profile-image/save", a),
   "api.customer.directProfileImage": (a) => apiPost("/api/customer/profile-image/direct", a),
-  "api.customer.myAddresses": () => buyerQaCommerce ? apiGetFresh("/api/buyer-qa/addresses").then(data=>{if(!Array.isArray(data?.items))throw new Error("Address list unavailable");return data.items;}) : apiGet("/api/customer/addresses"),
-  "api.customer.saveAddress": (a) => apiPost(buyerQaCommerce ? "/api/buyer-qa/addresses/create" : "/api/customer/addresses", a),
-  "api.customer.deleteAddressAction": (a) => apiDelete(`/api/${buyerQaCommerce?"buyer-qa":"customer"}/addresses/${a.addressId}`),
-  "api.customer.myCart": () => buyerQaCommerce ? apiGetFresh("/api/buyer-qa/cart") : apiGet("/api/customer/cart"),
-  "api.customer.addToCartAction": (a) => apiPost(buyerQaCommerce ? "/api/buyer-qa/cart/add" : "/api/customer/cart/add", a),
-  "api.customer.updateCartItemAction": (a) => apiPut(`/api/${buyerQaCommerce?"buyer-qa":"customer"}/cart/item/${a.cartItemId}`, a),
-  "api.customer.removeCartItemAction": (a) => apiDelete(`/api/${buyerQaCommerce?"buyer-qa":"customer"}/cart/item/${a.cartItemId}`),
+  "api.customer.myAddresses": () => getAuthState().user?.accountType==="marketplace"||buyerQaCommerce ? apiGetFresh(getAuthState().user?.accountType==="marketplace"?"/api/auth/provisional/commerce/addresses":"/api/buyer-qa/addresses").then(data=>{if(!Array.isArray(data?.items))throw new Error("Address list unavailable");return data.items;}) : apiGet("/api/customer/addresses"),
+  "api.customer.saveAddress": (a) => apiPost(getAuthState().user?.accountType==="marketplace"?"/api/auth/provisional/commerce/addresses/create":buyerQaCommerce ? "/api/buyer-qa/addresses/create" : "/api/customer/addresses", a),
+  "api.customer.deleteAddressAction": (a) => apiDelete(`/api/${getAuthState().user?.accountType==="marketplace"?"auth/provisional/commerce":buyerQaCommerce?"buyer-qa":"customer"}/addresses/${a.addressId}`),
+  "api.customer.myCart": () => getAuthState().user?.accountType==="marketplace"?apiGetFresh("/api/auth/provisional/commerce/cart"):buyerQaCommerce ? apiGetFresh("/api/buyer-qa/cart") : apiGet("/api/customer/cart"),
+  "api.customer.addToCartAction": (a) => apiPost(getAuthState().user?.accountType==="marketplace"?"/api/auth/provisional/commerce/cart/add":buyerQaCommerce ? "/api/buyer-qa/cart/add" : "/api/customer/cart/add", a),
+  "api.customer.updateCartItemAction": (a) => apiPut(`/api/${getAuthState().user?.accountType==="marketplace"?"auth/provisional/commerce":buyerQaCommerce?"buyer-qa":"customer"}/cart/item/${a.cartItemId}`, getAuthState().user?.accountType==="marketplace"?{quantity:a.quantity}:a),
+  "api.customer.removeCartItemAction": (a) => apiDelete(`/api/${getAuthState().user?.accountType==="marketplace"?"auth/provisional/commerce":buyerQaCommerce?"buyer-qa":"customer"}/cart/item/${a.cartItemId}`),
   "api.customer.checkoutAction": (a) => buyerQaCommerce ? Promise.reject(new Error("ระบบชำระเงินยังไม่เปิดใช้งาน")) : apiPost("/api/customer/checkout", a),
   // Server-authoritative delivery price. Always POST + fresh: a cached quote is
   // an expired quote, and an expired quote is refused at checkout.

@@ -183,7 +183,7 @@ function Auth() {
       if(!r.ok)throw Error("logout");
       const check=await fetch(provisionalPrefix+"/me",{credentials:"same-origin",cache:"no-store",redirect:"error"});
       if(check.status!==401)throw Error("logout");
-      setProvisionalSession(null);setPassword("");setEmail("");
+      setProvisionalSession(null);setPassword("");setEmail("");await refetchCurrentUser();
     }catch{setError(t("auth.serviceUnavailable"));}
     finally{setSubmitting(false);}
   }
@@ -527,7 +527,7 @@ function Auth() {
         if(!returned)throw new Error(t("auth.sessionUnavailable"));
         const confirmed=await readProvisionalSession();
         if(!confirmed||confirmed.accountId!==returned.accountId)throw new Error(t("auth.sessionUnavailable"));
-        setProvisionalSession(confirmed);setPassword("");turnstile.consume();return;
+        setProvisionalSession(confirmed);setPassword("");turnstile.consume();if(confirmed.accountType==="marketplace")await refetchCurrentUser();return;
       }
       if(qaPilot&&!buyerQaCommerce){
         const testUser=await readQaSession();

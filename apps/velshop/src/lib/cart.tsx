@@ -179,7 +179,7 @@ function unwrapJson(raw: any): any {
   return raw;
 }
 
-const cartBase = buyerQaCommerce ? `${AUTH_BASE}/buyer-qa/cart` : `${API_BASE}/customer/cart`;
+const cartBase = () => getAuthState().user?.accountType==="marketplace" ? "/api/auth/provisional/commerce/cart" : buyerQaCommerce ? `${AUTH_BASE}/buyer-qa/cart` : `${API_BASE}/customer/cart`;
 async function cartFetch(path:string,init:RequestInit={}){
   const owner=buyerQaCommerce?getAuthState().user?.id:null;
   const send=()=>{
@@ -191,14 +191,14 @@ async function cartFetch(path:string,init:RequestInit={}){
   return response;
 }
 async function apiCartGet(): Promise<{ items: unknown[] }> {
-  const res = await cartFetch(cartBase);
+  const res = await cartFetch(cartBase());
   if (!res.ok) throw new Error("ไม่สามารถโหลดตะกร้าจริงได้");
   const raw = await res.json();
   const d=unwrapJson(raw);if(!Array.isArray(d?.items))throw new Error("ข้อมูลตะกร้าไม่ถูกต้อง");
   return d;
 }
 async function apiCartAdd(productId: string, quantity: number, variantId?: string | null): Promise<any> {
-  const res = await cartFetch(`${cartBase}/add`, {
+  const res = await cartFetch(`${cartBase()}/add`, {
     method: "POST",
     credentials: "include",
     headers: { "Content-Type": "application/json" },
@@ -213,7 +213,7 @@ async function apiCartAdd(productId: string, quantity: number, variantId?: strin
   return unwrapJson(raw);
 }
 async function apiCartItemUpdate(cartItemId: string, quantity: number): Promise<any> {
-  const res = await cartFetch(`${cartBase}/item/${cartItemId}`, {
+  const res = await cartFetch(`${cartBase()}/item/${cartItemId}`, {
     method: "PUT",
     credentials: "include",
     headers: { "Content-Type": "application/json" },
@@ -230,7 +230,7 @@ async function apiCartItemUpdate(cartItemId: string, quantity: number): Promise<
   return unwrapJson(raw);
 }
 async function apiCartItemRemove(cartItemId: string): Promise<any> {
-  const res = await cartFetch(`${cartBase}/item/${cartItemId}`, {
+  const res = await cartFetch(`${cartBase()}/item/${cartItemId}`, {
     method: "DELETE",
     credentials: "include",
   });
