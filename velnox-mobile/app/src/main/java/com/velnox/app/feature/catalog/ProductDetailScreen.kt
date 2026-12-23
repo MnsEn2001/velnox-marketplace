@@ -1256,10 +1256,9 @@ fun ProductDetailScreen(
                             showOptionsSheet = false
                             if (canPurchase) {
                                 onAddToCart?.invoke(product, variant, newQuantity, variantImageUrl)
-                                addedFeedbackMessage = product.name
-                                scope.launch {
-                                    delay(2800)
-                                    addedFeedbackMessage = null
+                                if (!com.velnox.app.BuildConfig.QA_CATALOG_ONLY) {
+                                    addedFeedbackMessage = product.name
+                                    scope.launch { delay(2800); addedFeedbackMessage = null }
                                 }
                             }
                         },
@@ -1294,10 +1293,9 @@ fun ProductDetailScreen(
                                 showOptionsSheet = true
                             } else {
                                 onAddToCart?.invoke(product, selectedVariant, quantity, resolvedDirectVariantImage)
-                                addedFeedbackMessage = product.name
-                                scope.launch {
-                                    delay(2800)
-                                    addedFeedbackMessage = null
+                                if (!com.velnox.app.BuildConfig.QA_CATALOG_ONLY) {
+                                    addedFeedbackMessage = product.name
+                                    scope.launch { delay(2800); addedFeedbackMessage = null }
                                 }
                             }
                         }

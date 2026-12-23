@@ -101,6 +101,7 @@ void main() {
               'name': 'Buyer',
               'role': 'customer',
               'scope': 'provisional-browse',
+              'accountType': 'marketplace',
               'emailVerified': 'false',
               'accessToken': 'secret'
             });

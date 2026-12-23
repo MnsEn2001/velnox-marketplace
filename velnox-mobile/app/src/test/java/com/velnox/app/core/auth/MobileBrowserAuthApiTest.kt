@@ -122,7 +122,7 @@ class MobileBrowserAuthApiTest {
     @Test fun provisionalScopeStaysIsolatedThroughRegistrationLoginRestoreLogout() = runBlocking {
         val seen = mutableListOf<String>()
         val provisionalToken = "a".repeat(64)
-        val provisional = """{"accountId":"account-a","email":"buyer@example.invalid","name":"Buyer","emailVerified":false,"scope":"provisional-browse"}"""
+        val provisional = """{"accountId":"11111111-1111-4111-8111-111111111111","email":"buyer@example.invalid","name":"Buyer","emailVerified":false,"scope":"provisional-browse","accountType":"marketplace"}"""
         val api = MobileBrowserAuthApi(OkHttpClient.Builder().addInterceptor { chain ->
             val request = chain.request()
             val path = request.url.encodedPath
@@ -131,7 +131,7 @@ class MobileBrowserAuthApiTest {
             assertNull(request.header("Origin"))
             assertEquals("velshop.pages.dev", request.url.host)
             val data = when (path) {
-                "/api/mobile-auth/provisional/status" -> """{"enabled":true,"turnstileRequired":true}"""
+                "/api/mobile-auth/provisional/status" -> """{"enabled":true,"turnstileRequired":true,"accountType":"marketplace"}"""
                 "/api/mobile-auth/provisional/register" -> {
                     assertEquals("genuine", JSONObject(Buffer().also { request.body!!.writeTo(it) }.readUtf8()).getString("turnstileToken"))
                     """{"accepted":true,"emailVerified":false}"""

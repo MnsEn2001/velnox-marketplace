@@ -23,6 +23,7 @@ class AuthRepository(
     suspend fun mobilePlan(register: Boolean) = api.mobilePlan(register)
 
     suspend fun signInMobile(email: String, password: String, token: String, plan: MobileAuthPlan): SignInResult {
+        if (!plan.available) return SignInResult.Failure(AuthError.ProviderUnavailable)
         if (plan.turnstileRequired && token.isBlank()) return SignInResult.Failure(AuthError.Validation)
         val result = if (plan.provisional) api.provisionalLogin(email.trim().lowercase(), password, token)
                      else api.verifiedLogin(email.trim().lowercase(), password, token)
@@ -33,6 +34,7 @@ class AuthRepository(
     }
 
     suspend fun registerMobile(name: String, email: String, password: String, token: String, plan: MobileAuthPlan): ApiResult<Unit> {
+        if (!plan.available) return ApiResult.Error(AuthError.ProviderUnavailable)
         if (plan.turnstileRequired && token.isBlank()) return ApiResult.Error(AuthError.Validation)
         return if (plan.provisional) api.provisionalRegister(name.trim(), email.trim().lowercase(), password, token)
                else api.verifiedRegister(name.trim(), email.trim().lowercase(), password, token)

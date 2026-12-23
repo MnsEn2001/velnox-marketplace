@@ -57,20 +57,21 @@ class MobileBrowserAuthApi(client: OkHttpClient) : AuthApi {
 
     override suspend fun mobilePlan(register: Boolean): MobileAuthPlan {
         val result = request("provisional/status", null) { data ->
-            data.opt("enabled") == true && data.opt("turnstileRequired") is Boolean
+            data.opt("enabled") == true && data.opt("turnstileRequired") == true && data.opt("accountType") == "marketplace"
         }
         // Public flow always uses a genuine challenge. Never inherit the pilot exception.
         if (result is ApiResult.Ok && result.value) return MobileAuthPlan(true, true)
-        return MobileAuthPlan(false, turnstileRequired(register))
+        return MobileAuthPlan(false, true, available = false)
     }
 
     private fun provisionalUser(data: JSONObject): AuthUser {
         val id = data.getString("accountId")
         val email = data.getString("email")
-        require(id.isNotBlank() && email.isNotBlank() && data.opt("emailVerified") == false &&
-            data.getString("scope") == "provisional-browse")
+        require(id.matches(Regex("^[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}$")) &&
+            email.isNotBlank() && data.opt("emailVerified") is Boolean &&
+            data.getString("scope") == "provisional-browse" && data.opt("accountType") == "marketplace")
         return AuthUser(id, email, data.getString("name"), "customer",
-            emailVerified = false, scope = "provisional-browse")
+            emailVerified = data.getBoolean("emailVerified"), scope = "provisional-browse", accountType = "marketplace")
     }
 
     override suspend fun provisionalLogin(email: String, password: String, turnstileToken: String): ApiResult<AuthSession> {

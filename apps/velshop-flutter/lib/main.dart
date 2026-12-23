@@ -2,6 +2,7 @@ import 'dart:io';
 import 'package:flutter/material.dart';
 import 'mobile_auth.dart';
 import 'catalog.dart';
+import 'primary_commerce.dart';
 
 typedef SearchProducts = Future<List<Product>> Function(String);
 
@@ -110,7 +111,34 @@ class _MarketState extends State<Market> {
                             if (products[i].available == null)
                               'ยังไม่ทราบจำนวนสต็อก',
                           ].join(' · ')),
-                          trailing: Text(products[i].price)),
+                          trailing:
+                              Row(mainAxisSize: MainAxisSize.min, children: [
+                            Text(products[i].price),
+                            if (Platform.isIOS && products[i].available == true)
+                              IconButton(
+                                  tooltip: 'เพิ่มลงรถเข็น',
+                                  icon: const Icon(Icons.add_shopping_cart),
+                                  onPressed: () async {
+                                    try {
+                                      await const PrimaryCommerce().call(
+                                          'add', {
+                                        'productId': products[i].id,
+                                        'quantity': 1
+                                      });
+                                      if (context.mounted)
+                                        ScaffoldMessenger.of(context)
+                                            .showSnackBar(const SnackBar(
+                                                content:
+                                                    Text('เพิ่มลงรถเข็นแล้ว')));
+                                    } catch (_) {
+                                      if (context.mounted)
+                                        ScaffoldMessenger.of(context)
+                                            .showSnackBar(const SnackBar(
+                                                content: Text(
+                                                    'เพิ่มไม่ได้ กรุณาเข้าสู่ระบบหรือลองใหม่')));
+                                    }
+                                  })
+                          ])),
                     );
                   })),
         ])),
@@ -155,12 +183,28 @@ class _MobileAccountButtonState extends State<MobileAccountButton> {
       final logout = await showDialog<bool>(
         context: context,
         builder: (dialog) => AlertDialog(
-          title: Text(signedUser["scope"] == "provisional-browse"
-              ? "บัญชีสำหรับเรียกดูสินค้า"
-              : "บัญชี VelShop"),
+          title: const Text("บัญชี VelShop"),
           content: Text(
-              '${signedUser['name'] ?? ''}\n${signedUser['email']}\n${signedUser["scope"] == "provisional-browse" ? "ยังไม่ได้ยืนยันอีเมล ใช้งานได้เฉพาะเรียกดูสินค้า\n" : ""}\nรุ่นทดสอบนี้ยังไม่เปิดซื้อขาย'),
+              '${signedUser['name'] ?? ''}\n${signedUser['email']}\n${signedUser["emailVerified"] == "false" ? "ยังไม่ได้ยืนยันอีเมล\n" : ""}\nยังไม่เปิดชำระเงินในแอป'),
           actions: [
+            if (signedUser['accountType'] == 'marketplace') ...[
+              TextButton(
+                  onPressed: () {
+                    Navigator.pop(dialog, false);
+                    Navigator.of(context).push(MaterialPageRoute(
+                        builder: (_) =>
+                            const PrimaryCommerceScreen(addresses: false)));
+                  },
+                  child: const Text('รถเข็น')),
+              TextButton(
+                  onPressed: () {
+                    Navigator.pop(dialog, false);
+                    Navigator.of(context).push(MaterialPageRoute(
+                        builder: (_) =>
+                            const PrimaryCommerceScreen(addresses: true)));
+                  },
+                  child: const Text('ที่อยู่จัดส่ง')),
+            ],
             TextButton(
                 onPressed: () => Navigator.pop(dialog, false),
                 child: const Text('ปิด')),

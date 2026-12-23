@@ -7,6 +7,8 @@ import { hashPassword, verifyPassword } from "../../workers/api/src/core/securit
 import {Hono} from "hono";
 import {createProvisionalSellerPortal} from "../../workers/api/src/routes/provisional-seller-portal.ts";
 import {provisionalSellerGateway} from "../../packages/shared/cloudflare/provisional-seller-gateway.mjs";
+import {createPrimaryBuyerCartAddressRoutes} from "../../workers/api/src/routes/primary-buyer-cart-address.ts";
+import {primaryBuyerGateway} from "../../packages/shared/cloudflare/primary-buyer-gateway.mjs";
 import {createProvisionalAuthRoutes} from "../../workers/api/src/routes/provisional-auth.ts";
 import {verifyTurnstileToken} from "../../workers/api/src/core/security/turnstile.ts";
 import {provisionalAuthGateway} from "../../packages/shared/cloudflare/provisional-auth-gateway.mjs";
@@ -259,7 +261,7 @@ try{
     await assert.rejects(client.query("SELECT velnox_provisional_kdf.bcrypt12($1,$2)",["aa".repeat(32),"$2a$04$"+".".repeat(53)]),{code:"22023"});
   }finally{await client.query("RESET ROLE");}
   console.log("PASS bcrypt12 transport: real pgcrypto, unknown dummy, prehash-only parameters, four-slot capacity and EXECUTE-only KDF role");
-  for(const migration of ["0003_commerce_core.sql","0011_buyer_shipping.sql","0016_sandbox_checkout.sql","0025_sandbox_seller_credits.sql","0033_primary_marketplace_accounts.sql","0035_primary_seller_test_balance.sql"])await client.query(readFileSync("database/clean-migrations/"+migration,"utf8"));
+  for(const migration of ["0003_commerce_core.sql","0011_buyer_shipping.sql","0016_sandbox_checkout.sql","0025_sandbox_seller_credits.sql","0033_primary_marketplace_accounts.sql","0035_primary_seller_test_balance.sql","0036_primary_buyer_cart_address.sql"])await client.query(readFileSync("database/clean-migrations/"+migration,"utf8"));
   webEnv.AUTH_PRIMARY_MARKETPLACE_ENABLED="1";
   webEnv.AUTH_PROVISIONAL_PASSWORD_PEPPER="ab".repeat(32);
   const primaryEmail="primary-marketplace@example.invalid",primaryPass="PrimaryPass8";
@@ -320,6 +322,39 @@ try{
     await assert.rejects(client.query("SELECT * FROM velnox_marketplace_auth.credentials"),{code:"42501"});
     assert.equal((await client.query("SELECT * FROM velnox_marketplace_auth.password_lookup($1)",["existing-admin@example.invalid"])).rows.length,0);
   }finally{await client.query("RESET ROLE");}
+  const primaryCommerceApp=new Hono();
+  primaryCommerceApp.route("/api/primary-buyer",createPrimaryBuyerCartAddressRoutes({database:()=>db}));
+  webEnv.PRIMARY_BUYER_CART_ADDRESS_ENABLED="1";
+  const commerce=(surface:string,path:string,method:string,body?:unknown,h:Record<string,string>={})=>primaryBuyerGateway({
+    request:new Request(canon+"/api/"+surface+"/provisional/commerce/"+path,{method,headers:{...(surface==="auth"?{Origin:canon}:{}),...(body?{"Content-Type":"application/json"}:{}),...h},body:body?JSON.stringify(body):undefined}),
+    env:{VELNOX_API:{fetch:request=>primaryCommerceApp.fetch(request,webEnv)}}
+  });
+  assert.equal((await commerce("auth","addresses","GET")).status,401);
+  const addrResponse=await commerce("auth","addresses/create","POST",{label:"Home",recipientName:"Local synthetic",phone:"0800000000",line1:"Local only",province:"Bangkok",postalCode:"10110"},primaryHeaders);
+  assert.equal(addrResponse.status,201);
+  const addr=(await addrResponse.json()).data.item;
+  assert.equal((await client.query("SELECT user_id FROM public.addresses WHERE id=$1",[addr.id])).rows[0].user_id,primaryRecord.id);
+  const mobileHeaders={Authorization:"Bearer "+nativePrimary.accessToken};
+  const nativeAddr=await commerce("mobile-auth","addresses","GET",undefined,mobileHeaders);
+  assert.equal((await nativeAddr.json()).data.items[0].id,addr.id);
+  assert.equal((await commerce("auth","addresses","GET",undefined,{Cookie:sellerPrimaryCookie})).status,401);
+  const itemResponse=await commerce("mobile-auth","cart/add","POST",{productId:product,quantity:2},mobileHeaders);
+  assert.equal(itemResponse.status,200);
+  const item=(await itemResponse.json()).data;
+  assert.equal(item.testOnly,false);
+  const cartRead=await commerce("auth","cart","GET",undefined,primaryHeaders);
+  assert.equal((await cartRead.json()).data.items[0].quantity,2);
+  assert.equal((await client.query("SELECT c.user_id FROM public.cart_items ci JOIN public.carts c ON c.id=ci.cart_id WHERE ci.id=$1",[item.id])).rows[0].user_id,primaryRecord.id);
+  assert.equal((await commerce("auth","cart/item/"+item.id,"PUT",{quantity:3},primaryHeaders)).status,200);
+  assert.equal((await commerce("mobile-auth","cart/item/"+item.id,"DELETE",undefined,mobileHeaders)).status,200);
+  assert.equal((await commerce("auth","addresses/"+addr.id,"DELETE",undefined,primaryHeaders)).status,200);
+  assert.equal((await commerce("auth","addresses","GET",undefined,{Cookie:primaryCookie,Origin:"https://evil.invalid"})).status,403);
+  const otherToken="7".repeat(64),otherHash=await (await import("../../workers/api/src/core/security/password.ts")).hashToken(otherToken);
+  const otherUser=(await client.query("SELECT velnox_marketplace_auth.register_buyer($1,$2,$3) AS id",["other-marketplace@example.invalid","Other",fake])).rows[0].id;
+  await client.query("SELECT velnox_marketplace_auth.issue_session($1,$2,$3,'web')",[otherUser,fake,otherHash]);
+  const digest=await (await import("../../workers/api/src/core/security/password.ts")).hashToken(primaryCookie.split("=")[1]!);
+  assert.equal((await client.query("SELECT velnox_marketplace_auth.buyer_cart($1,$2,'web','marketplace') AS data",[digest,otherUser])).rows[0].data,null);
+  console.log("PASS primary cart/addresses: normal records, shared mobile/web ownership, seller token/cross-origin and actor substitution denied");
   console.log("PASS primary marketplace: canonical users and shops, same web/mobile ID, separate seller session, no duplicate claim/privilege escalation");
   console.log("PASS canonical Pages -> Hono -> PostgreSQL auth: flag, same-origin cookie, native-only token, challenge actions, durable shared limits");
   console.log("PASS provisional PBKDF2 + real PostgreSQL: password floor, duplicate isolation, web/mobile sessions, logout, reclaim, no verified identity writes");

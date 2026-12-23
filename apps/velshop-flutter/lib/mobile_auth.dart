@@ -24,7 +24,8 @@ class MobileAuth {
         data['email']?.isNotEmpty != true ||
         (data.containsKey('scope') &&
             (data['scope'] != 'provisional-browse' ||
-                data['emailVerified'] != 'false'))) {
+                (data['accountType'] != 'marketplace' ||
+                    !['true', 'false'].contains(data['emailVerified']))))) {
       throw const FormatException('Invalid buyer response');
     }
     return {
@@ -33,7 +34,9 @@ class MobileAuth {
       "name": data["name"] ?? "",
       "role": "customer",
       if (data["scope"] == "provisional-browse") "scope": "provisional-browse",
-      if (data["scope"] == "provisional-browse") "emailVerified": "false",
+      if (data["scope"] == "provisional-browse")
+        "emailVerified": data["emailVerified"]!,
+      if (data["scope"] == "provisional-browse") "accountType": "marketplace",
     };
   }
 }

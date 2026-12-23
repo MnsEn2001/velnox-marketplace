@@ -711,7 +711,7 @@
     <string name="login_error_qa_catalog_only">This test build supports browsing and search only. Mobile accounts and payments are not ready. Do not enter a real password.</string>
     <string name="login_browser_submit">Continue on VelShop website</string>
     <string name="login_browser_explanation">Open the browser to sign in or register on VelShop and approve the app. Your password is not entered in this app.</string>
-    <string name="qa_private_commerce_unavailable">Private features and checkout are not enabled in this test app. Please use the website.</string>
+    <string name="qa_private_commerce_unavailable">Payment and other private services are not available in this app yet.</string>
     <string name="qa_account_title">VelShop account</string>
     <string name="qa_mobile_sign_out">Sign out</string>
     <string name="qa_browser_confirm_title">Check device code</string>
@@ -723,6 +723,6 @@
     <string name="qa_register_password_placeholder">At least 8 characters, including an English letter and a number</string>
     <string name="register_error_consent_required">Please accept the Terms of Service and Privacy Policy</string>
     <string name="qa_provisional_account_title">Browsing account</string>
-    <string name="qa_email_unverified">Email unverified. Browsing only.</string>
+    <string name="qa_email_unverified">Email not verified</string>
     <string name="qa_provisional_registration_received">Registration request received. Please try signing in.</string>
 </resources>

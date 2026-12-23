@@ -67,6 +67,9 @@ private final class QAMobileAuth: NSObject {
     case "login", "register":
       guard let args = call.arguments as? [String: String] else { unavailable(result); return }
       authenticate(call.method, args: args, result: result)
+    case "commerce":
+      guard let args = call.arguments as? [String: Any] else { unavailable(result); return }
+      commerce(args, result: result)
     case "account":
       guard !busy, let t = tokens else { result(nil); return }
       if t.provisional && t.expiresAt <= Date() { tokens = nil; result(nil); return }
@@ -134,24 +137,73 @@ private final class QAMobileAuth: NSObject {
     // Each native auth attempt reads current canonical server policy. Missing or
     // malformed status always falls back to the genuine challenge.
     request("provisional/status", body: nil, bearer: nil) { status, data in
-      if status == 200 && self.exactBool(data?["enabled"], true) &&
-         (self.exactBool(data?["turnstileRequired"], true) || self.exactBool(data?["turnstileRequired"], false)) {
-        provisional = true
-        presentChallenge()
-        return
+      guard status == 200, self.exactBool(data?["enabled"], true),
+        self.exactBool(data?["turnstileRequired"], true),
+        data?["accountType"] as? String == "marketplace" else {
+        self.busy = false; self.unavailable(result); return
       }
-      self.request("status", body: nil, bearer: nil) { status, data in
-        let login = data?["loginTurnstileRequired"]
-        let register = data?["registerTurnstileRequired"]
-        let loginValid = self.exactBool(login, true) || self.exactBool(login, false)
-        let registerValid = self.exactBool(register, true) || self.exactBool(register, false)
-        let selected = route == "register" ? register : login
-        if status == 200 && self.exactBool(data?["passwordLogin"], true) &&
-          loginValid && registerValid && self.exactBool(selected, false) {
-          submit("")
-        } else {
-          presentChallenge()
+      provisional = true
+      presentChallenge()
+    }
+  }
+
+  private func commerce(_ args: [String: Any], result: @escaping FlutterResult) {
+    guard !busy, let t = tokens, t.provisional, t.expiresAt > Date(),
+      let operation = args["operation"] as? String else { unavailable(result); return }
+    func id(_ value: Any?) -> String? {
+      guard let raw = value as? String, UUID(uuidString: raw) != nil,
+        raw.range(of: "^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$", options: .regularExpression) != nil else { return nil }
+      return raw
+    }
+    var path = "", method = "GET"
+    var body: [String: Any]?
+    switch operation {
+      case "cart": path = "cart"
+      case "addresses": path = "addresses"
+      case "add":
+        guard let product = id(args["productId"]), let qty = args["quantity"] as? Int, (1...99).contains(qty) else { unavailable(result); return }
+        path = "cart/add"; method = "POST"; body = ["productId":product, "quantity":qty]
+      case "quantity":
+        guard let item = id(args["id"]), let qty = args["quantity"] as? Int, (1...99).contains(qty) else { unavailable(result); return }
+        path = "cart/item/" + item; method = "PUT"; body = ["quantity":qty]
+      case "remove":
+        guard let item = id(args["id"]) else { unavailable(result); return }
+        path = "cart/item/" + item; method = "DELETE"
+      case "saveAddress":
+        guard let input = args["input"] as? [String:Any] else { unavailable(result); return }
+        let allowed = Set(["addressId","label","recipientName","phone","line1","line2","subdistrict","district","province","postalCode","country","isDefault","latitude","longitude"])
+        guard Set(input.keys).isSubset(of: allowed), input["country"] as? String == "TH" else { unavailable(result); return }
+        if input["addressId"] != nil && id(input["addressId"]) == nil { unavailable(result); return }
+        path = "addresses/create"; method = "POST"; body = input
+      case "deleteAddress":
+        guard let address = id(args["id"]) else { unavailable(result); return }
+        path = "addresses/" + address; method = "DELETE"
+      default: unavailable(result); return
+    }
+    busy = true
+    // Verify this exact canonical account before any private action, never pass
+    // a bearer token to Dart or to a legacy route.
+    request("provisional/me", body: nil, bearer: t.access) { status, data in
+      guard status == 200, self.parseProvisionalUser(data?["user"] as? [String:Any]) != nil else {
+        if status == 401 || status == 403 { self.tokens = nil }
+        self.busy = false; self.unavailable(result); return
+      }
+      self.request("provisional/commerce/" + path, body: body, bearer: t.access, method: method) { status, data in
+        self.busy = false
+        if status == 401 { self.tokens = nil }
+        guard (status == 200 || status == 201), let data = data,
+          self.exactBool(data["testOnly"], false) else { self.unavailable(result); return }
+        // Only documented commerce fields, no session credential or arbitrary envelope.
+        var safe: [String:Any] = ["testOnly":false]
+        let cartFields = Set(["id","productId","variantId","quantity","variantName","variantSku","productName","unit","priceSnapshot","availableStock","shopId","shopName","productImageUrl","eligible"])
+        let addressFields = Set(["id","label","recipientName","phone","line1","line2","subdistrict","district","province","postalCode","country","latitude","longitude","isDefault","createdAt"])
+        let fields = path.hasPrefix("addresses") ? addressFields : cartFields
+        if let items = data["items"] as? [[String:Any]], items.count <= 100 {
+          safe["items"] = items.map { $0.filter { fields.contains($0.key) } }
         }
+        if let item = data["item"] as? [String:Any] { safe["item"] = item.filter { fields.contains($0.key) } }
+        if let deleted = data["deleted"] as? Bool { safe["deleted"] = deleted }
+        result(safe)
       }
     }
   }
@@ -161,13 +213,14 @@ private final class QAMobileAuth: NSObject {
     return n.boolValue == expected
   }
   private func parseProvisionalUser(_ data: [String: Any]?) -> [String: String]? {
-    guard let data = data, exactBool(data["emailVerified"], false),
-      data["scope"] as? String == "provisional-browse",
-      let id = data["accountId"] as? String, !id.isEmpty,
+    guard let data = data, (exactBool(data["emailVerified"], false) || exactBool(data["emailVerified"], true)),
+      data["accountType"] as? String == "marketplace", data["scope"] as? String == "provisional-browse",
+      let id = data["accountId"] as? String, UUID(uuidString: id) != nil,
       let email = data["email"] as? String, !email.isEmpty,
       let name = data["name"] as? String else { return nil }
     return ["id": id, "email": email, "name": name, "role": "customer",
-            "scope": "provisional-browse", "emailVerified": "false"]
+            "scope": "provisional-browse", "accountType": "marketplace",
+            "emailVerified": exactBool(data["emailVerified"], true) ? "true" : "false"]
   }
   private func parseProvisionalTokens(_ data: [String: Any]) -> Tokens? {
     guard data["tokenType"] as? String == "Bearer",
@@ -192,14 +245,13 @@ private final class QAMobileAuth: NSObject {
     return Tokens(access: access, refresh: refresh, provisional: false, expiresAt: Date().addingTimeInterval(Double(expires)))
   }
 
-  private func request(_ route: String, body: [String: Any]?, bearer: String?, completion: @escaping (Int, [String: Any]?) -> Void) {
+  private func request(_ route: String, body: [String: Any]?, bearer: String?, method: String? = nil, completion: @escaping (Int, [String: Any]?) -> Void) {
     var request = URLRequest(url: URL(string: "https://velshop.pages.dev/api/mobile-auth/" + route)!)
     request.setValue("application/json", forHTTPHeaderField: "Accept")
     request.setValue("no-store", forHTTPHeaderField: "Cache-Control")
     if let bearer = bearer { request.setValue("Bearer " + bearer, forHTTPHeaderField: "Authorization") }
-    if route == "provisional/logout" { request.httpMethod = "POST" }
+    request.httpMethod = method ?? (route == "provisional/logout" ? "POST" : body == nil ? "GET" : "POST")
     if let body = body {
-      request.httpMethod = "POST"
       request.setValue("application/json", forHTTPHeaderField: "Content-Type")
       guard let encoded = try? JSONSerialization.data(withJSONObject: body) else { completion(400, nil); return }
       request.httpBody = encoded

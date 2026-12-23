@@ -123,6 +123,7 @@ class CartState {
     suspend fun increaseRemote(repository: CustomerRepository, lineId: String): CustomerResult<Unit> {
         val item = items.firstOrNull { it.id == lineId } ?: return CustomerResult.Ok(Unit)
         val limit = item.maxStock ?: MAX_QTY
+        if (limit <= item.quantity) return CustomerResult.Failed(com.velnox.app.core.customer.CustomerError.Rejected)
         val targetQty = (item.quantity + 1).coerceAtMost(limit)
         if (targetQty == item.quantity) return CustomerResult.Ok(Unit)
         return updateQuantityRemote(repository, item, targetQty)

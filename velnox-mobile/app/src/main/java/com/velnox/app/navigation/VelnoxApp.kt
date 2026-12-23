@@ -263,8 +263,13 @@ private fun VelnoxNavHost(
     // signed in, dropped the moment it is not, so one account's data is never
     // shown to the next.
     val customer = rememberCustomerRepository()
-    LaunchedEffect(sessionState.isAuthenticated) {
-        if (sessionState.isAuthenticated && !BuildConfig.QA_CATALOG_ONLY) {
+    LaunchedEffect(sessionState.user?.id) {
+        if (BuildConfig.QA_CATALOG_ONLY && sessionState.user?.accountType == "marketplace") {
+            AddressBookState.clear()
+            cart.clear()
+            AddressBookState.load(customer)
+            cart.load(customer)
+        } else if (sessionState.isAuthenticated && !BuildConfig.QA_CATALOG_ONLY) {
             AddressBookState.load(customer)
             cart.syncLocalAndLoad(customer)
             OrdersState.load(customer)
@@ -339,7 +344,8 @@ private fun VelnoxNavHost(
         Toast.makeText(activityContext, R.string.qa_private_commerce_unavailable, Toast.LENGTH_SHORT).show()
     }
     fun requestTab(next: AppTab) {
-        if (BuildConfig.QA_CATALOG_ONLY && (next == AppTab.Cart || next == AppTab.Orders)) {
+        if (BuildConfig.QA_CATALOG_ONLY && (next == AppTab.Orders ||
+            (next == AppTab.Cart && sessionState.isAuthenticated && sessionState.user?.accountType != "marketplace"))) {
             privateUnavailable()
             return
         }
@@ -354,7 +360,8 @@ private fun VelnoxNavHost(
     /** The only way an overlay (including checkout) may open. */
     fun requestOverlay(key: String) {
         val reason = AccessPolicy.reasonForOverlay(key)
-        if (BuildConfig.QA_CATALOG_ONLY && (reason != null || key == "notifications")) {
+        if (BuildConfig.QA_CATALOG_ONLY && (reason != null || key == "notifications") &&
+            !(key == SettingsPage.Addresses.key && sessionState.user?.accountType == "marketplace")) {
             privateUnavailable()
             return
         }
@@ -514,6 +521,7 @@ private fun VelnoxNavHost(
             signInErrorRes = null
             scope.launch {
                 val plan = session.mobilePlan(register = false)
+                if (!plan.available) { isSubmitting = false; signInErrorRes = R.string.customer_error_server; return@launch }
                 val finish: (String) -> Unit = { token ->
                     scope.launch {
                         val result = session.signInMobile(email, password, token, plan)
@@ -572,6 +580,7 @@ private fun VelnoxNavHost(
             signInErrorRes = null
             scope.launch {
                 val plan = session.mobilePlan(register = true)
+                if (!plan.available) { isSubmitting = false; signInErrorRes = R.string.customer_error_server; return@launch }
                 val finish: (String) -> Unit = { token ->
                     scope.launch {
                         val result = session.registerMobile(name, email, password, token, plan)
@@ -868,15 +877,21 @@ private fun VelnoxNavHost(
                                         }
                                     },
                                     onAddToCart = { product, variant, qty, imageUrl ->
-                                        if (BuildConfig.QA_CATALOG_ONLY) privateUnavailable()
-                                        else if (sessionState.isAuthenticated) {
+                                        if (BuildConfig.QA_CATALOG_ONLY) {
+                                            if (!sessionState.isAuthenticated) {
+                                                askForSignIn(LoginReason.Cart, tabDestination(AppTab.Cart))
+                                            } else if (sessionState.user?.accountType != "marketplace") privateUnavailable()
+                                            else scope.launch {
+                                                val result = cart.addRemote(customer, product.id, variant?.id, qty)
+                                                val message = when (result) {
+                                                    is CustomerResult.Ok -> activityContext.getString(R.string.product_added_to_cart, product.name)
+                                                    is CustomerResult.Failed -> activityContext.getString(R.string.customer_error_rejected)
+                                                }
+                                                Toast.makeText(activityContext, message, Toast.LENGTH_SHORT).show()
+                                            }
+                                        } else if (sessionState.isAuthenticated) {
                                             scope.launch {
-                                                cart.addRemote(
-                                                    repository = customer,
-                                                    productId = product.id,
-                                                    variantId = variant?.id,
-                                                    quantity = qty,
-                                                )
+                                                cart.addRemote(repository = customer, productId = product.id, variantId = variant?.id, quantity = qty)
                                             }
                                         } else {
                                             cart.add(
@@ -1308,10 +1323,14 @@ private fun TabContent(
             if (user != null) {
                 if (BuildConfig.QA_CATALOG_ONLY) {
                     Column(modifier = Modifier.fillMaxSize().padding(24.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                        Text(stringResource(if (user.scope == "provisional-browse") R.string.qa_provisional_account_title else R.string.qa_account_title), style = MaterialTheme.typography.headlineSmall)
+                        Text(stringResource(if (user.accountType == "marketplace") R.string.qa_account_title else R.string.qa_provisional_account_title), style = MaterialTheme.typography.headlineSmall)
                         Text(user.name, style = MaterialTheme.typography.titleLarge)
                         Text(user.email, style = MaterialTheme.typography.bodyMedium)
-                        if (user.scope == "provisional-browse") Text(stringResource(R.string.qa_email_unverified), style = MaterialTheme.typography.bodyMedium)
+                        if (user.emailVerified == false) Text(stringResource(R.string.qa_email_unverified), style = MaterialTheme.typography.bodyMedium)
+                        if (user.accountType == "marketplace") {
+                            Button(onClick = { onOpenTab(AppTab.Cart) }) { Text(stringResource(R.string.cart_title)) }
+                            Button(onClick = { onOpenOverlay(SettingsPage.Addresses.key) }) { Text(stringResource(R.string.settings_addresses)) }
+                        }
                         Text(stringResource(R.string.qa_private_commerce_unavailable), style = MaterialTheme.typography.bodySmall)
                         Button(onClick = onSignOut) { Text(stringResource(R.string.qa_mobile_sign_out)) }
                     }
