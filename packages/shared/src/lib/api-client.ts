@@ -11,7 +11,7 @@ import { useCallback, useEffect, useState } from "react";
 
 // ─── API Base URL ───────────────────────────────────────────────────────────
 
-import { apiBaseUrl as API_BASE, authBaseUrl as AUTH_BASE, firstPartyAuth, qaAuthOnly } from "./sites";
+import { apiBaseUrl as API_BASE, authBaseUrl as AUTH_BASE, firstPartyAuth, qaAuthOnly, buyerQaCommerce } from "./sites";
 
 // ─── Types ──────────────────────────────────────────────────────────────────
 
@@ -107,7 +107,7 @@ function notifyAuthListeners() {
 
 let refreshInFlight: Promise<boolean> | null = null;
 export async function tryRefreshToken(): Promise<boolean> {
-  if (!firstPartyAuth || publicOnly || qaAuthOnly) return false;
+  if (!firstPartyAuth || publicOnly || (qaAuthOnly && !buyerQaCommerce)) return false;
   if (!refreshInFlight) {
     refreshInFlight = (async () => {
       try {
@@ -123,7 +123,7 @@ export async function tryRefreshToken(): Promise<boolean> {
 }
 
 async function fetchCurrentUser(): Promise<ApiUser | null> {
-  if (!firstPartyAuth || publicOnly || qaAuthOnly) return null;
+  if (!firstPartyAuth || publicOnly || (qaAuthOnly && !buyerQaCommerce)) return null;
   try {
     const token = getStoredAccessToken();
     const headers: Record<string, string> = {};
@@ -147,7 +147,7 @@ async function fetchCurrentUser(): Promise<ApiUser | null> {
           if (retryRes.ok) {
             const json = await retryRes.json();
             const raw = json?.data?.user ?? json?.data ?? json?.user ?? json;
-            if (raw?.id || raw?._id) {
+            if ((raw?.id || raw?._id) && (!buyerQaCommerce || (json?.success===true && raw.role==="customer"))) {
               return {
                 id: raw.id ?? raw._id,
                 _id: raw.id ?? raw._id,
@@ -175,7 +175,7 @@ async function fetchCurrentUser(): Promise<ApiUser | null> {
     const json = await res.json();
     // Backend returns { success: true, data: user } or { success: true, data: { user } }
     const raw = json?.data?.user ?? json?.data ?? json?.user ?? json;
-    if (!raw?.id && !raw?._id) return null;
+    if ((!raw?.id && !raw?._id) || (buyerQaCommerce && (json?.success!==true || raw.role!=="customer"))) return null;
     return {
       id: raw.id ?? raw._id,
       _id: raw.id ?? raw._id,
@@ -297,7 +297,7 @@ export function useAuth() {
 
   useEffect(() => {
     // If auth hasn't been initialized yet, or token exists but not authenticated, fetch now
-    if (publicOnly || qaAuthOnly) return;
+    if (publicOnly || (qaAuthOnly && !buyerQaCommerce)) return;
     const hasToken = getStoredAccessToken() !== null;
     if (authState.isLoading || (!authState.isAuthenticated && hasToken)) {
       initAuth().then(() => setState({ ...authState }));
@@ -306,9 +306,9 @@ export function useAuth() {
   }, []);
 
   return {
-    isLoading: publicOnly || qaAuthOnly ? false : state.isLoading,
-    isAuthenticated: !publicOnly && !qaAuthOnly && state.isAuthenticated,
-    user: publicOnly || qaAuthOnly ? null : state.user,
+    isLoading: publicOnly || (qaAuthOnly && !buyerQaCommerce) ? false : state.isLoading,
+    isAuthenticated: !publicOnly && (!qaAuthOnly || buyerQaCommerce) && state.isAuthenticated,
+    user: publicOnly || (qaAuthOnly && !buyerQaCommerce) ? null : state.user,
     signIn: async () => { throw new Error("Use redirect-based sign-in"); },
     signOut,
   };

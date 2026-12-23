@@ -12,7 +12,7 @@ import { Label } from "@velnox/shared/components/ui/label";
 import { Separator } from "@velnox/shared/components/ui/separator";
 
 import { Logo } from "@velnox/shared/components/Logo";
-import { SITE_URLS, authBaseUrl as apiBaseUrl, apiUrl, firstPartyAuth, qaAuthOnly } from "@velnox/shared/lib/sites";
+import { SITE_URLS, authBaseUrl as apiBaseUrl, apiUrl, firstPartyAuth, qaAuthOnly, buyerQaCommerce } from "@velnox/shared/lib/sites";
 import {
   SUPPORTED_LANGUAGES,
   languageLabel,
@@ -153,9 +153,17 @@ function Auth() {
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
   const returnTo = searchParams.get("returnTo");
-  const qaPilot=qaAuthOnly&&searchParams.get("qa")==="1";
+  const mobileChallenge=searchParams.get("mobile_challenge");
+  const mobileState=searchParams.get("mobile_state");
+  const mobileIntent=window.location.origin==="https://velshop.pages.dev"&&searchParams.get("qa")==="1"&&
+    searchParams.getAll("mobile_challenge").length===1&&searchParams.getAll("mobile_state").length===1&&
+    /^[A-Za-z0-9_-]{43}$/.test(mobileChallenge??"")&&/^[A-Za-z0-9_-]{43}$/.test(mobileState??"");
+
+  const qaPilot=qaAuthOnly&&(searchParams.get("qa")==="1"||buyerQaCommerce);
   const [qaSession,setQaSession]=useState<{name?:string;email?:string;role?:string}|null>(null);
   const [qaSessionBusy,setQaSessionBusy]=useState(false);
+  const [mobileApprovedHref,setMobileApprovedHref]=useState<string|null>(null);
+  useEffect(()=>setMobileApprovedHref(null),[mobileChallenge,mobileState]);
   async function readQaSession(){
     const get=()=>fetch(`${apiBaseUrl}/auth/me`,{credentials:"include",cache:"no-store",redirect:"error"});
     let r=await get();
@@ -167,7 +175,21 @@ function Auth() {
     if(!r.ok||data?.success!==true||!data?.data?.user?.id)return null;
     return data.data.user;
   }
-  useEffect(()=>{if(qaPilot)readQaSession().then(setQaSession).catch(()=>{});},[qaPilot]);
+  useEffect(()=>{if(qaPilot&&(!buyerQaCommerce||mobileIntent))readQaSession().then(setQaSession).catch(()=>{});},[qaPilot,mobileIntent]);
+  async function approveMobileLogin(){
+    if(!mobileIntent||qaSessionBusy||qaSession?.role!=="customer")return;
+    setQaSessionBusy(true);setError(null);
+    try{
+      const r=await fetch("/api/mobile-auth/authorize",{method:"POST",credentials:"include",headers:{"Content-Type":"application/json"},body:JSON.stringify({challenge:mobileChallenge}),cache:"no-store",redirect:"error"});
+      const payload=await r.json().catch(()=>null);
+      const code=payload?.data?.code;
+      if(!r.ok||payload?.success!==true||typeof code!=="string"||!/^[a-f0-9]{64}$/.test(code))throw Error("mobile authorization");
+      // Fixed QA application callback. Only a short-lived PKCE code and state, never a session token.
+      setMobileApprovedHref("com.velnox.app.qa:/oauth/callback?code="+encodeURIComponent(code)+"&state="+encodeURIComponent(mobileState!));
+    }catch{setError("ยังไม่สามารถอนุญาตการเข้าสู่ระบบบนมือถือได้ กรุณาลองใหม่");}
+    finally{setQaSessionBusy(false);}
+  }
+
   async function logoutQa(){
     setQaSessionBusy(true);
     try{const r=await fetch(`${apiBaseUrl}/auth/logout`,{method:"POST",credentials:"include",headers:{"Content-Type":"application/json"},body:"{}",redirect:"error"});
@@ -186,6 +208,7 @@ function Auth() {
   };
 
   const [mode, setMode] = useState<"login" | "register">("login");
+  const [googleIntent,setGoogleIntent]=useState(false);
   const [error, setError] = useState<string | null>(null);
   const [readiness, setReadiness] = useState(unavailableAuth);
   const [readinessLoading, setReadinessLoading] = useState(true);
@@ -232,8 +255,9 @@ function Auth() {
   const isCenter = currentSite() === "velcenter";
   const qaPasswordSignup=qaPilot&&readiness.qaPasswordSignup===true;
   const modeAvailable = !isCenter && (mode === "login" ? readiness.passwordLogin : readiness.verifiedSignup || qaPasswordSignup);
-  const challengeAction = mode === "login" ? "password_login" : qaPasswordSignup ? "password_register" : verificationSent ? "email_signup_complete" : "email_signup_start";
-  const turnstile = useTurnstile({ action: challengeAction, enabled: modeAvailable });
+  const googleReady=!mobileIntent&&qaPilot&&currentSite()==="velshop"&&firstPartyAuth&&readiness.qaGoogleLogin===true;
+  const challengeAction = googleReady&&googleIntent ? "google_start" : mode === "login" ? "password_login" : qaPasswordSignup ? "password_register" : verificationSent ? "email_signup_complete" : "email_signup_start";
+  const turnstile = useTurnstile({ action: challengeAction, enabled: modeAvailable||(googleReady&&googleIntent) });
   const turnstileRef = turnstile.containerRef;
   const turnstileReady = turnstile.ready;
 
@@ -267,7 +291,7 @@ function Auth() {
 
   // ---- Redirect after auth session is created -------------
   useEffect(() => {
-    if (authLoading || !isAuthenticated) return;
+    if (authLoading || !isAuthenticated || mobileIntent) return;
     const target =
       returnTo?.startsWith("/") && !returnTo.startsWith("//") && !returnTo.includes("\\") && !returnTo.startsWith("/auth")
         ? returnTo
@@ -280,16 +304,22 @@ function Auth() {
     } else {
       navigate(target);
     }
-  }, [authLoading, isAuthenticated, navigate, returnTo, user?.role]);
+  }, [authLoading, isAuthenticated, navigate, returnTo, user?.role, mobileIntent]);
 
   // A blocked Google start comes back as `?error=preauth_required` — the
   // challenge was not solved (or the proof expired), so say so plainly instead
   // of leaving the customer on a silent page.
   useEffect(() => {
+    if (qaPilot) {
+      const callbackError=searchParams.get("error");
+      const key=callbackError==="google_cancelled"?"auth.googleCancelled":callbackError==="google_conflict"?"auth.googleConflict":callbackError==="google_failed"?"auth.googleError":null;
+      if(key)setError(t(key));
+      return;
+    }
     if (searchParams.get("error") === "preauth_required") {
       setError(t("auth.turnstile.required"));
     }
-  }, [searchParams, t]);
+  }, [searchParams, t, qaPilot]);
 
   // Close the language menu on an outside click or Escape.
   useEffect(() => {
@@ -317,7 +347,7 @@ function Auth() {
   // Google's Account Chooser. The marker survives the navigation
   // (sessionStorage) and is removed once the state settles.
   useEffect(() => {
-    if (authLoading) return;
+    if (authLoading || qaPilot) return;
     const raw = sessionStorage.getItem(GOOGLE_AUTH_START_KEY);
     if (raw === null) return;
     const hasToken = getStoredAccessToken() !== null;
@@ -338,7 +368,7 @@ function Auth() {
       setError(t("auth.googleCancelled"));
     }, 4000);
     return () => window.clearTimeout(timer);
-  }, [authLoading, isAuthenticated, searchParams, t]);
+  }, [authLoading, isAuthenticated, searchParams, t, qaPilot]);
 
   /**
    * Start the Google OAuth flow.
@@ -368,59 +398,39 @@ function Auth() {
   );
 
   const handleGoogleSignIn = async () => {
-    if (!firstPartyAuth) return;
-    if (signingInRef.current) return;
-    const googleToken = resolveTurnstileToken();
-    if (!googleToken) {
-      requireTurnstile(setError);
+    if (!googleReady||signingInRef.current||submitting) return;
+    setError(null);
+    if (!googleIntent) {
+      // A password or registration token cannot authorize Google OAuth.
+      // The first click switches the existing widget to google_start.
+      setGoogleIntent(true);
+      setTurnstileBlockedMessage(false);
       return;
     }
-    signingInRef.current = true;
-    setSigningIn(true);
-    setError(null);
+    const googleToken=resolveTurnstileToken();
+    if(!googleToken){requireTurnstile(setError);return;}
+    signingInRef.current=true;setSigningIn(true);
     try {
-      // ── PRE-AUTH PROOF ────────────────────────────────────────────────
-      // GET /auth/google is a full-page navigation and cannot carry a body,
-      // so the challenge is exchanged for a short-lived one-time proof cookie
-      // first. The backend refuses to start OAuth without it, which is what
-      // stops anyone from driving the redirect directly.
-      const proofRes = await fetch(`${apiBaseUrl}/auth/preauth`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        credentials: "include",
-        body: JSON.stringify({ turnstileToken: googleToken }),
+      const res=await fetch(`${apiBaseUrl}/auth/google/start`,{
+        method:"POST",credentials:"include",headers:{"Content-Type":"application/json"},redirect:"error",
+        body:JSON.stringify({turnstileToken:googleToken}),
       });
-      if (!proofRes.ok) {
-        const payload = await proofRes.json().catch(() => null);
-        const code = payload?.error?.code as string | undefined;
-        turnstile.consume();
-        // Say what actually happened. Previously every rejection — including a
-        // missing server secret or a hostname mismatch — was reported as
-        // "please complete the bot verification first", which sent the
-        // customer round the loop even though the challenge was solved.
-        const messageKey = turnstileMessageKey(code);
-        throw new Error(messageKey ? t(messageKey) : t("auth.turnstile.notConfigured"));
+      const data=await res.json().catch(()=>null);
+      if(!res.ok||data?.success!==true){
+        const key=turnstileMessageKey(data?.error?.code);
+        throw new Error(t(key??(res.status===429?"auth.rateLimited":res.status>=500?"auth.serviceUnavailable":"auth.googleError")));
       }
-
-      sessionStorage.setItem(GOOGLE_AUTH_START_KEY, String(Date.now()));
-      const apiBase = apiBaseUrl;
-      const backendReturnTo = returnTo || "/";
-      const origin = window.location.origin;
-      window.location.href = `${apiBase}/auth/google?returnTo=${encodeURIComponent(backendReturnTo)}&origin=${encodeURIComponent(origin)}`;
-    } catch (error) {
-      const kind = classifyGoogleError(error);
-      console.error(`[auth] Google sign-in failed (${kind})`);
-      sessionStorage.removeItem(GOOGLE_AUTH_START_KEY);
-      // A custom message (turnstile failure) is more useful than the generic
-      // Google copy, so prefer it when present.
-      setError(
-        error instanceof Error && error.message && !/^Network|Failed to fetch/i.test(error.message)
-          ? error.message
-          : t(ERROR_MESSAGE_KEYS[kind]),
-      );
-    } finally {
-      signingInRef.current = false;
-      setSigningIn(false);
+      const target=new URL(data?.data?.authorizationUrl);
+      if(target.origin!=="https://accounts.google.com"||target.pathname!=="/o/oauth2/v2/auth"||
+         target.searchParams.get("redirect_uri")!=="https://velshop.pages.dev/api/auth/google/callback"||
+         target.username||target.password||target.hash)throw new Error(t("auth.googleError"));
+      window.location.assign(target.toString());
+    }catch(error){
+      const kind=classifyGoogleError(error);
+      setError(error instanceof Error&&!(error instanceof TypeError)?error.message:t(ERROR_MESSAGE_KEYS[kind]));
+      turnstile.consume();
+    }finally{
+      signingInRef.current=false;setSigningIn(false);
     }
   };
 
@@ -467,6 +477,7 @@ function Auth() {
 
   const handleEmailPasswordLogin = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (googleIntent) return;
     if (!firstPartyAuth || !readiness.passwordLogin) { setError(t("auth.serviceUnavailable")); return; }
     // Double-submit guard (a second Enter press while in flight).
     if (submitting || signingIn || memberLoading) return;
@@ -495,7 +506,7 @@ function Auth() {
         const code = data?.error?.code as string | undefined;
         throw new Error(t(turnstileMessageKey(code) ?? credentialErrorKey(res.status, code, "login")));
       }
-      if(qaPilot){
+      if(qaPilot&&(!buyerQaCommerce||mobileIntent)){
         const testUser=await readQaSession();
         if(!testUser)throw new Error(t("auth.sessionUnavailable"));
         setQaSession(testUser);setPassword("");turnstile.consume();return;
@@ -505,7 +516,7 @@ function Auth() {
       const target =
         returnTo?.startsWith("/") && !returnTo.startsWith("//") && !returnTo.includes("\\")
           ? returnTo
-          : roleHome(data?.data?.user?.role);
+          : roleHome(confirmedUser.role);
       if (target.startsWith("/vel") || !target.startsWith("/")) {
         window.location.assign(target);
       } else {
@@ -523,7 +534,7 @@ function Auth() {
 
   const handleEmailPasswordRegister = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (submitting || signingIn || memberLoading) return;
+    if (submitting || signingIn || memberLoading || googleIntent) return;
     if (!firstPartyAuth || (!readiness.verifiedSignup&&!qaPasswordSignup)) { setError(t("auth.serviceUnavailable")); return; }
     const token = resolveTurnstileToken();
     if (!token) { requireTurnstile(setError); return; }
@@ -571,15 +582,18 @@ function Auth() {
   /** VelCenter is staff-only: no Google, no self-registration. */
   const passwordsMatch = password.length > 0 && password === confirmPassword;
   const registerMismatch = mode === "register" && (verificationSent||qaPasswordSignup) && !passwordsMatch;
-  const submitDisabled = busy || !modeAvailable || readinessLoading || !challengePassed || registerMismatch;
+  const submitDisabled = busy || googleIntent || !modeAvailable || readinessLoading || !challengePassed || registerMismatch;
 
   // No login-form flash (spec §92–§97, §99–§100): while the session is still
   // loading — or right after authentication resolved but before the redirect
   // effect navigates — show a quiet loading state instead of the login form.
   // The auth state is the source of truth; the form only ever renders for a
   // confirmed UNAUTHENTICATED session.
-  if(qaPilot&&qaSession){
-    return <div className="min-h-screen flex flex-col items-center justify-center bg-background px-4"><Card className="w-full max-w-md"><CardHeader><Logo/><CardTitle>เข้าสู่ระบบทดสอบสำเร็จ</CardTitle><CardDescription>บัญชีทดสอบแยกจากข้อมูลจริง ไม่สามารถซื้อขายหรือเข้าถึงหลังบ้านได้</CardDescription></CardHeader><CardContent className="grid gap-3"><p>{qaSession.name}</p><p className="text-sm break-all">{qaSession.email}</p><p className="text-sm">บทบาท: {qaSession.role}</p>{error&&<p role="alert">{error}</p>}<Button disabled={qaSessionBusy} onClick={logoutQa}>ออกจากระบบทดสอบ</Button></CardContent></Card></div>;
+  if(mobileIntent&&qaSession?.role==="customer"){
+    return <div className="min-h-screen flex flex-col items-center justify-center bg-background px-4"><Card className="w-full max-w-md"><CardHeader><Logo/><CardTitle>ยืนยันเข้าสู่ระบบบน Velnox QA</CardTitle><CardDescription>อนุญาตเฉพาะเมื่อคุณเป็นผู้เริ่มเข้าสู่ระบบจากแอปมือถือของคุณเอง ระบบจะสร้างเซสชันใหม่แยกจากเว็บ โดยไม่ส่งรหัสผ่านกลับไปยังแอป</CardDescription></CardHeader><CardContent className="grid gap-3"><p className="font-medium">{qaSession.name}</p><p className="text-sm break-all">{qaSession.email}</p><div className="rounded-squircle-sm bg-muted p-3 text-sm">รหัสตรวจสอบบนอุปกรณ์: <strong>{mobileState!.slice(0,6).toUpperCase()}</strong><p className="text-xs mt-1">ตรวจให้ตรงกับแอปก่อนอนุญาต</p></div>{error&&<p role="alert">{error}</p>}{mobileApprovedHref?<a href={mobileApprovedHref} rel="noreferrer" className="rounded-squircle-sm bg-primary text-primary-foreground p-3 text-center font-medium">เปิด Velnox QA</a>:<Button disabled={qaSessionBusy} onClick={approveMobileLogin}>อนุญาตการเข้าสู่ระบบ</Button>}<Button variant="outline" onClick={()=>navigate("/auth?qa=1")}>ยกเลิก</Button></CardContent></Card></div>;
+  }
+  if(qaPilot&&!buyerQaCommerce&&qaSession){
+    return <div className="min-h-screen flex flex-col items-center justify-center bg-background px-4"><Card className="w-full max-w-md"><CardHeader><Logo/><CardTitle>เข้าสู่ระบบทดสอบสำเร็จ</CardTitle><CardDescription>บัญชีทดสอบบนฐานข้อมูลหลัก ยังไม่สามารถซื้อขายหรือเข้าถึงหลังบ้านได้</CardDescription></CardHeader><CardContent className="grid gap-3"><p>{qaSession.name}</p><p className="text-sm break-all">{qaSession.email}</p><p className="text-sm">บทบาท: {qaSession.role}</p>{error&&<p role="alert">{error}</p>}<Button disabled={qaSessionBusy} onClick={logoutQa}>ออกจากระบบทดสอบ</Button></CardContent></Card></div>;
   }
   if (authLoading || isAuthenticated) {
     return (
@@ -742,7 +756,7 @@ function Auth() {
           </CardHeader>
 
           <CardContent className="grid gap-2.5 px-4 pb-3 pt-2.5">
-            {qaPilot&&<div role="status" className="rounded-squircle-sm bg-amber-50 px-3 py-2 text-xs text-amber-900">สำหรับทดสอบเท่านั้น: ใช้บัญชีที่ได้รับอนุญาต ข้อมูลบัญชีแยกจากระบบจริง ห้ามใช้รหัสผ่านที่ใช้กับบริการอื่น{qaPasswordSignup&&" · สมัครโดยไม่ยืนยันว่าเป็นเจ้าของอีเมล"}</div>}
+            {qaPilot&&<div role="status" className="rounded-squircle-sm bg-amber-50 px-3 py-2 text-xs text-amber-900">สำหรับทดสอบเท่านั้น: ใช้บัญชีที่ได้รับอนุญาตบนฐานข้อมูลหลัก ยังไม่รับชำระเงินจริง ห้ามใช้รหัสผ่านที่ใช้กับบริการอื่น{qaPasswordSignup&&" · สมัครโดยไม่ยืนยันว่าเป็นเจ้าของอีเมล"}</div>}
             {!readinessLoading && !modeAvailable && <div role="status" className="rounded-squircle-sm bg-slate-100 px-3 py-2 text-xs text-slate-600">{t(isCenter ? "auth.staffUnavailable" : "auth.serviceUnavailable")}</div>}
             {registrationNotice && <p role="status" className="text-xs text-brand-strong">{t(registrationNotice)}</p>}
             {!isCenter && (
@@ -754,7 +768,7 @@ function Auth() {
                 <button
                   role="tab"
                   aria-selected={mode === "login"}
-                  onClick={() => { setMode("login"); setError(null); setRegistrationNotice(null); setVerificationSent(false); setVerificationCode(""); }}
+                  onClick={() => { setGoogleIntent(false); setMode("login"); setError(null); setRegistrationNotice(null); setVerificationSent(false); setVerificationCode(""); }}
                   className={`flex-1 rounded-squircle-sm py-1.5 text-xs font-medium transition-colors ${
                     mode === "login" ? "bg-white text-slate-900 shadow-sm" : "text-slate-500 hover:text-slate-700"
                   }`}
@@ -764,7 +778,7 @@ function Auth() {
                 <button
                   role="tab"
                   aria-selected={mode === "register"}
-                  onClick={() => { setMode("register"); setError(null); setRegistrationNotice(null); }}
+                  onClick={() => { setGoogleIntent(false); setMode("register"); setError(null); setRegistrationNotice(null); }}
                   className={`flex-1 rounded-squircle-sm py-1.5 text-xs font-medium transition-colors ${
                     mode === "register" ? "bg-white text-slate-900 shadow-sm" : "text-slate-500 hover:text-slate-700"
                   }`}
@@ -780,7 +794,7 @@ function Auth() {
                 variant="outline"
                 className="h-11 w-full gap-2.5 rounded-squircle border-slate-300 bg-white text-sm font-medium text-slate-700 shadow-sm transition-colors hover:bg-slate-50"
                 onClick={handleGoogleSignIn}
-                disabled
+                disabled={!googleReady||busy||(googleIntent&&!challengePassed)}
               >
                 {signingIn ? (
                   <>
@@ -805,6 +819,10 @@ function Auth() {
                 LINE Login
               </Button>
             </div>
+            {googleIntent&&googleReady&&<div role="status" className="text-xs text-muted-foreground">
+              {t("auth.googleVerifyFirst")}
+              <button type="button" className="ml-2 text-brand underline" disabled={busy} onClick={()=>{setGoogleIntent(false);setError(null);setTurnstileBlockedMessage(false);}}>{t("auth.usePasswordInstead")}</button>
+            </div>}
 
             <div className="relative">
               <div className="absolute inset-0 flex items-center">
@@ -846,7 +864,7 @@ function Auth() {
                   {passwordToggle(showPassword, () => setShowPassword(!showPassword), showPassword ? t("auth.hidePassword") : t("auth.showPassword"))}
                 </div>
 
-                {modeAvailable && turnstileBlock}
+                {(modeAvailable||(googleReady&&googleIntent)) && turnstileBlock}
 
                 {memberError && errorBox(memberError)}
 
@@ -937,7 +955,7 @@ function Auth() {
                   </div>
                 )}
 
-                {modeAvailable && turnstileBlock}
+                {(modeAvailable||(googleReady&&googleIntent)) && turnstileBlock}
 
                 {error && errorBox(error)}
 

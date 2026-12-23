@@ -62,6 +62,8 @@ export const apiBaseUrl: string = `${apiUrl.replace(/\/+$/, "")}/api`;
 export const firstPartyAuth = import.meta.env.VITE_AUTH_SAME_ORIGIN === "1" &&
   typeof window !== "undefined" && window.location.protocol === "https:";
 export const qaAuthOnly = firstPartyAuth && import.meta.env.VITE_AUTH_QA_ONLY === "1";
+// Only the approved canonical buyer QA site may use the restricted original app session.
+export const buyerQaCommerce = qaAuthOnly && typeof window !== "undefined" && window.location.origin === "https://velshop.pages.dev";
 export const authBaseUrl = firstPartyAuth ? `${window.location.origin}/api` : apiBaseUrl;
 
 
