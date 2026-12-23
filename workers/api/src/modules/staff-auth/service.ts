@@ -1,6 +1,7 @@
 import type { IDatabaseClient } from "../../core/database/db-client.js";
 import { identityError, identityUnavailable } from "../../core/security/identity-policy.js";
 import { generateSecureToken, hashToken, verifyPassword } from "../../core/security/password.js";
+import { MACHINE_HASH_SQL_PREFIX, verifyCenterMachineCredential } from "./machine-credential.js";
 import { decryptStaffTotpSeed,matchStaffTotpCounter,validStaffKey } from "./totp.js";
 
 export const CENTER_ORIGIN="https://velcenter.pages.dev";
@@ -19,6 +20,8 @@ export interface StaffAuthConfig{
  rateLimitKey?:string;
  /** Optional service-level allowlist; mandatory for the HTTP prelaunch entry. */
  allowedEmails?:readonly string[];
+ machineCredentials?:string;
+ machinePasswordKey?:string;
 }
 interface StaffRow{
  user_id:string;
@@ -57,12 +60,18 @@ export class StaffAuthService{
    const c=this.config;
    if(origin!==CENTER_ORIGIN||c.environment!=="qa"||c.enabled!=="1"||!SID.test(c.databaseMarker??"")||
       !validStaffKey(c.encryptionKey)||!validStaffKey(c.rateLimitKey)||c.encryptionKey===c.rateLimitKey||c.databaseMarker===c.encryptionKey||c.databaseMarker===c.rateLimitKey)throw identityUnavailable();
+   if(c.machineCredentials!==undefined&&c.machineCredentials!=="0"&&c.machineCredentials!=="1")throw identityUnavailable();
+   if(c.machineCredentials==="1"&&(!validStaffKey(c.machinePasswordKey)||
+      [c.databaseMarker,c.encryptionKey,c.rateLimitKey].includes(c.machinePasswordKey)||
+      !c.allowedEmails?.length||c.allowedEmails.some(email=>email!==email.toLowerCase()||
+      !/^[a-z0-9._%+-]{1,64}@(example\.invalid|[a-z0-9.-]+\.example\.invalid)$/.test(email))))throw identityUnavailable();
    // Marker must be explicitly present in the target database; no ordinary production activation.
    try{
      const marker=await this.db.query<{ok:boolean}>("SELECT EXISTS(SELECT 1 FROM public.velnox_qa_environment WHERE marker=$1) AS ok",[c.databaseMarker]);
      if(marker.rows[0]?.ok!==true)throw identityUnavailable();
    }catch{throw identityUnavailable();}
  }
+ private hashPrefix(){return this.config.machineCredentials==="1"?MACHINE_HASH_SQL_PREFIX:"$pbkdf2-sha256$%";}
  async ready(origin:string):Promise<boolean>{
    try {
      await this.assertEnabled(origin);
@@ -70,7 +79,7 @@ export class StaffAuthService{
      const result=await this.db.query<{ok:boolean}>(`SELECT EXISTS(SELECT 1
        FROM public.center_staff_credentials a JOIN public.users u ON u.id=a.user_id
        WHERE a.enabled AND u.status='active' AND u.role=a.assigned_role
-       AND ($1::text[] IS NULL OR lower(u.email)=ANY($1::text[]))) AS ok`,[this.config.allowedEmails??null]);
+       AND ($1::text[] IS NULL OR lower(u.email)=ANY($1::text[])) AND a.password_hash LIKE $2) AS ok`,[this.config.allowedEmails??null,this.hashPrefix()]);
      return result.rows[0]?.ok===true;
    } catch { return false; }
  }
@@ -95,8 +104,11 @@ export class StaffAuthService{
      const row=this.emailAllowed(email)?(await tx.query<StaffRow>(`SELECT a.user_id,u.email,u.name,a.assigned_role,a.password_hash,a.totp_secret_box,a.credential_version,a.last_totp_counter
        FROM public.center_staff_login_user($1) u JOIN public.center_staff_credentials a ON a.user_id=u.id
        WHERE u.role=a.assigned_role AND a.enabled FOR UPDATE OF a`,[email])).rows[0]:undefined;
-     // Always run PBKDF2, even when there is no explicitly provisioned account.
-     const valid=await verifyPassword(input.password,row?.password_hash??DUMMY);
+     // In explicit machine-only QA mode, never call PBKDF2 or fallback to it.
+     // Existing human password PBKDF2 is unchanged outside this mode.
+     const valid=this.config.machineCredentials==="1"
+       ? await verifyCenterMachineCredential(row?.user_id,input.password,row?.password_hash,this.config.machinePasswordKey!)
+       : await verifyPassword(input.password,row?.password_hash?.startsWith("$pbkdf2-sha256$")?row.password_hash:DUMMY);
      if(!row||!valid||!STAFF_ROLES.has(row.assigned_role))throw INVALID();
      let counter:number|null;
      try{
@@ -123,7 +135,7 @@ export class StaffAuthService{
      JOIN public.users u ON u.id=a.user_id
      WHERE s.token_hash=$1 AND s.audience='velcenter' AND s.revoked_at IS NULL AND s.expires_at>now()
        AND a.enabled AND a.credential_version=s.credential_version AND a.assigned_role=s.assigned_role
-       AND u.status='active' AND u.role=a.assigned_role`,[await hashToken(token)])).rows[0];
+       AND u.status='active' AND u.role=a.assigned_role AND a.password_hash LIKE $2`,[await hashToken(token),this.hashPrefix()])).rows[0];
    if(!row||!STAFF_ROLES.has(row.assigned_role)||!this.emailAllowed(row.email))throw INVALID();
    return principal(row);
  }

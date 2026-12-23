@@ -4,6 +4,7 @@ import assert from "node:assert/strict";
 import { readdirSync,readFileSync } from "node:fs";
 import {createRequire} from "node:module";
 import {makeSellerQaWorker} from "../src/seller-qa-worker.js";
+import {generateSellerMachineCredential,verifySellerMachineCredential} from "../src/modules/sellers/seller-qa-machine-credential.js";
 import {hashPassword} from "../src/core/security/password.js";
 import {type IDatabaseClient} from "../src/core/database/db-client.js";
 import {sellerQaGateway} from "../../../packages/shared/cloudflare/seller-qa-gateway.mjs";
@@ -41,7 +42,8 @@ try{
     limited=new Pool({host:"127.0.0.1",port,user:role,database:"postgres",ssl:false});
     const db:IDatabaseClient={async query<T>(sql:string,params?:unknown[]){const r=await limited.query(sql,params);return {rows:r.rows as T[],rowCount:r.rowCount??r.rows.length};},async transaction<T>(){throw Error("RPC only");}};
     const service=makeSellerQaWorker(()=>db,challenge);
-    const binding={VELNOX_SELLER_QA:{fetch:(r:Request)=>service.fetch(r,env)}};
+    let activeEnv:Parameters<typeof service.fetch>[1]=env;
+    const binding={VELNOX_SELLER_QA:{fetch:(r:Request)=>service.fetch(r,activeEnv)}};
     const request=async(path:string,method="GET",payload?:unknown,cookie?:string,actual=origin,requestOrigin=origin,bindings=binding)=>{
      const headers:Record<string,string>={"CF-Connecting-IP":"192.0.2.17",Origin:requestOrigin};
      if(cookie)headers.Cookie=cookie;if(payload!==undefined)headers["Content-Type"]="application/json";
@@ -91,6 +93,42 @@ try{
     assert.equal((await request("me","GET",undefined,cookieB)).status,401);
     for(let i=0;i<5;i++)assert.equal((await request("login","POST",{email:emailA,password:passA,turnstileToken:"bad"})).status,403);
     assert.equal((await request("login","POST",{email:emailA,password:passA,turnstileToken:"approved-fixture-only"})).status,429);
+    await owner.query(readFileSync("database/qa-only/0003_seller_machine_credentials.sql","utf8"));
+    await owner.query("GRANT EXECUTE ON FUNCTION velnox_seller_qa.ready_machine(text),velnox_seller_qa.login_candidate_machine(text,text) TO "+role);
+    activeEnv={...env,SELLER_QA_MACHINE_CREDENTIALS:"1",SELLER_QA_PASSWORD_KEY:"c".repeat(64)};
+    assert.equal((await (await request("status")).json() as any).data.sellerLogin,false);
+    const pepper=activeEnv.SELLER_QA_PASSWORD_KEY!;
+    const a=await generateSellerMachineCredential(fA.uid,pepper),b=await generateSellerMachineCredential(fB.uid,pepper);
+    assert(/^vqa1_[a-f0-9]{64}$/.test(a.password));assert.notEqual(a.password,b.password);
+    assert(await verifySellerMachineCredential(fA.uid,a.password,a.hash,pepper));
+    assert(!await verifySellerMachineCredential(fB.uid,a.password,a.hash,pepper));
+    assert(!await verifySellerMachineCredential(fA.uid,a.password,a.hash,"d".repeat(64)));
+    assert(!await verifySellerMachineCredential(fA.uid,passA,a.hash,pepper));
+    assert(!await verifySellerMachineCredential(fA.uid,a.password,"invalid",pepper));
+    for(const [f,credentials] of [[fA,a],[fB,b]] as const){
+      await owner.query("UPDATE velnox_seller_qa.accounts SET machine_credential_hash=$2,credential_version=credential_version+1 WHERE user_id=$1",[f.uid,credentials.hash]);
+    }
+    await owner.query("DELETE FROM velnox_seller_qa.rate_windows");
+    assert.equal((await (await request("status")).json() as any).data.sellerLogin,true);
+    activeEnv={...activeEnv,SELLER_QA_PASSWORD_KEY:marker};
+    assert.equal((await (await request("status")).json() as any).data.sellerLogin,false);
+    activeEnv={...env,SELLER_QA_MACHINE_CREDENTIALS:"1",SELLER_QA_PASSWORD_KEY:pepper};
+    for(const password of [b.password,passA,"vqa1_"+"0".repeat(64)]){
+      assert.equal((await request("login","POST",{email:emailA,password,turnstileToken:"approved-fixture-only"})).status,401);
+    }
+    assert.equal((await request("login","POST",{email:emailA,password:a.password,turnstileToken:"bad"})).status,403);
+    const mcA=await login(emailA,a.password),mcB=await login(emailB,b.password);
+    assert.notEqual(mcA,mcB);
+    assert.equal((await (await request("shop","GET",undefined,mcA)).json() as any).data.shops[0].id,fA.shop);
+    assert.equal((await (await request("shop","GET",undefined,mcB)).json() as any).data.shops[0].id,fB.shop);
+    assert.equal((await request("shops/"+fB.shop+"/drafts","POST",draft,mcA)).status,403);
+    assert.equal((await request("products","GET",undefined,mcA)).status,200);
+    assert.equal((await request("products","GET",undefined,mcB)).status,200);
+    await owner.query("UPDATE velnox_seller_qa.accounts SET credential_version=credential_version+1 WHERE user_id=$1",[fA.uid]);
+    assert.equal((await request("me","GET",undefined,mcA)).status,401);
+    assert.equal((await request("logout","POST",{},mcB)).status,200);
+    assert.equal((await request("me","GET",undefined,mcB)).status,401);
+    console.log("PASS "+dir+": machine credential rotation, malformed/wrong credential and challenge denial, scoped two-account sessions, revocation.");
     await owner.query("DELETE FROM public.velnox_qa_environment");
     assert.equal((await (await request("status")).json() as any).data.sellerLogin,false);
     await limited.end();limited=null;

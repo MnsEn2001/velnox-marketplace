@@ -15,6 +15,8 @@ export interface CenterQaEnv {
   CENTER_QA_ENCRYPTION_KEY?: string;
   CENTER_QA_RATE_LIMIT_KEY?: string;
   CENTER_QA_ALLOWED_EMAILS?: string;
+  CENTER_QA_MACHINE_CREDENTIALS?: string;
+  CENTER_QA_PASSWORD_KEY?: string;
 }
 const METHOD = new Map([["status","GET"],["login","POST"],["me","GET"],["logout","POST"]]);
 const COOKIE=/^[0-9a-f]{64}$/;
@@ -63,6 +65,12 @@ function safeError(err:unknown){
   const status=typeof err==="object"&&err&&"status" in err?err.status:undefined;
   if(status===401||status===403)return denied();
   if(status===429)return failure(429,"RATE_LIMITED","Try again later.");
+  // Distinguish service dependencies without exposing raw errors, SQL or credentials.
+  if(err instanceof Error && (err.name==="NotSupportedError" || err.name==="OperationError" || /PBKDF2|iterations/i.test(err.message)))
+    return failure(503,"AUTH_CRYPTO_UNAVAILABLE","Center identity cryptography is unavailable.");
+  const dbCode=typeof err==="object"&&err&&"code" in err?err.code:undefined;
+  if(typeof dbCode==="string"&&/^[A-Z0-9]{5}$/.test(dbCode))
+    return failure(503,"AUTH_DATABASE_UNAVAILABLE","Center identity database operation is unavailable.");
   return unavailable(); // no raw DB error / SQL / credential detail
 }
 export function createCenterQaWorker(dbFactory:(databaseUrl:string,environment:string)=>IDatabaseClient=createNeonClient){
@@ -84,6 +92,7 @@ export function createCenterQaWorker(dbFactory:(databaseUrl:string,environment:s
       const service=new StaffAuthService(db,{
         environment:env.ENVIRONMENT,enabled:env.CENTER_QA_ENABLED,databaseMarker:env.CENTER_QA_DATABASE_MARKER,
         encryptionKey:env.CENTER_QA_ENCRYPTION_KEY,rateLimitKey:env.CENTER_QA_RATE_LIMIT_KEY,allowedEmails:allow,
+        machineCredentials:env.CENTER_QA_MACHINE_CREDENTIALS,machinePasswordKey:env.CENTER_QA_PASSWORD_KEY,
       });
       if(route==="status"){
         const ready=await service.ready(CENTER_ORIGIN);

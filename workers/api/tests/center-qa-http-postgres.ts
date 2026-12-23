@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import {readdirSync,readFileSync} from "node:fs";
 import {createRequire} from "node:module";
 import {hashPassword,hashToken} from "../src/core/security/password.js";
+import {generateCenterMachineCredential,verifyCenterMachineCredential} from "../src/modules/staff-auth/machine-credential.js";
 import {encryptStaffTotpSeed,staffTotpCode} from "../src/modules/staff-auth/totp.js";
 import {CENTER_SESSION_COOKIE} from "../src/modules/staff-auth/service.js";
 import {createCenterQaWorker,type CenterQaEnv} from "../src/center-qa.js";
@@ -24,12 +25,15 @@ function adapter(conn:any):IDatabaseClient{
 }
 const key="1".repeat(64),rate="2".repeat(64),marker="3".repeat(64);
 const password="fixture-password-not-live-23";
+const machine=process.env.VELNOX_QA_MACHINE_CREDENTIALS==="1",machineKey="4".repeat(64);
+const generated=new Map<string,string>();
 const seed=new TextEncoder().encode("12345678901234567890123456789012");
 const adminEmail="qa-center-admin@example.invalid",ownerEmail="qa-center-owner@example.invalid",staffEmail="qa-center-staff@example.invalid";
 const excludedEmail="qa-center-excluded@example.invalid";
 const origin="https://velcenter.pages.dev",internal="https://velnox-center-qa.internal",path="/api/center-qa/";
 const env:CenterQaEnv={ENVIRONMENT:"qa",CENTER_QA_ENABLED:"1",DATABASE_URL:"fixture:loopback-only",CENTER_QA_DATABASE_MARKER:marker,
-  CENTER_QA_ENCRYPTION_KEY:key,CENTER_QA_RATE_LIMIT_KEY:rate,CENTER_QA_ALLOWED_EMAILS:[adminEmail,ownerEmail,staffEmail].join(",")};
+  CENTER_QA_ENCRYPTION_KEY:key,CENTER_QA_RATE_LIMIT_KEY:rate,CENTER_QA_ALLOWED_EMAILS:[adminEmail,ownerEmail,staffEmail].join(","),
+  ...(machine?{CENTER_QA_MACHINE_CREDENTIALS:"1",CENTER_QA_PASSWORD_KEY:machineKey}:{})};
 const migrations=process.env.VELNOX_QA_MIGRATION_LINEAGE??"database/clean-migrations";
 assert(["database/clean-migrations","workers/api/migrations"].includes(migrations));
 try{
@@ -58,7 +62,17 @@ try{
  const pHash=await hashPassword(password);
  async function add(email:string,role:string,provision=true,enabled=true){
   const row=(await ownerPool.query("INSERT INTO users(email,name,role) VALUES($1,'QA test fixture',$2) RETURNING id",[email,role])).rows[0];
-  if(provision)await ownerPool.query("INSERT INTO center_staff_credentials(user_id,assigned_role,password_hash,totp_secret_box,enabled) VALUES($1,$2,$3,$4,$5)",[row.id,role,pHash,await encryptStaffTotpSeed(seed,row.id,key),enabled]);
+  if(provision){
+   const newCredential=machine?await generateCenterMachineCredential(row.id,machineKey):{credential:password,storedHash:pHash};
+   generated.set(email,newCredential.credential);
+   if(machine){
+    assert(newCredential.credential.startsWith("vqa1_"));
+    assert(await verifyCenterMachineCredential(row.id,newCredential.credential,newCredential.storedHash,machineKey));
+    assert(!await verifyCenterMachineCredential(crypto.randomUUID(),newCredential.credential,newCredential.storedHash,machineKey));
+    assert(!await verifyCenterMachineCredential(row.id,newCredential.credential,newCredential.storedHash,key));
+   }
+   await ownerPool.query("INSERT INTO center_staff_credentials(user_id,assigned_role,password_hash,totp_secret_box,enabled) VALUES($1,$2,$3,$4,$5)",[row.id,role,newCredential.storedHash,await encryptStaffTotpSeed(seed,row.id,key),enabled]);
+  }
   return row.id;
  }
  const admin=await add(adminEmail,"center_admin"),owner=await add(ownerEmail,"owner"),staff=await add(staffEmail,"center_staff");
@@ -66,7 +80,7 @@ try{
  await add("qa-customer@example.invalid","customer",false);
  await add("qa-seller@example.invalid","seller",false);
  const code=await staffTotpCode(seed,Math.floor(Date.now()/30000));
- const login=(email:string=adminEmail)=>({email,password,totp:code});
+ const login=(email:string=adminEmail)=>({email,password:generated.get(email)??password,totp:code});
  r=await req("status");assert.equal(r.status,200);assert.deepEqual((await json(r)).data,{serviceConfigured:true,staffLogin:true});
  assert.equal((await req("status","GET",undefined,{},"https://velseller.pages.dev")).status,404);
  assert.equal((await req("login","POST",login(),{Origin:"https://velshop.pages.dev"})).status,403);
@@ -81,10 +95,19 @@ try{
  assert.equal((await hitWorker("status","GET",undefined,{},{ENVIRONMENT:"production"})).status,200);
  assert.deepEqual((await json(await hitWorker("status","GET",undefined,{},{CENTER_QA_DATABASE_MARKER:"4".repeat(64)}))).data,{serviceConfigured:false,staffLogin:false});
  assert.equal((await hitWorker("login","POST",login(),{},{CENTER_QA_ENABLED:"0"})).status,503);
+ if(machine){
+  assert.equal((await hitWorker("login","POST",login(),{},{CENTER_QA_PASSWORD_KEY:undefined})).status,503);
+  assert.equal((await hitWorker("login","POST",login(),{},{CENTER_QA_PASSWORD_KEY:marker})).status,503);
+  assert.equal((await hitWorker("login","POST",login(),{},{CENTER_QA_ALLOWED_EMAILS:"actual-person@business.invalid"})).status,503);
+  assert.deepEqual((await json(await hitWorker("status","GET",undefined,{},{CENTER_QA_MACHINE_CREDENTIALS:"0"}))).data,{serviceConfigured:false,staffLogin:false});
+ }
  assert.equal((await req("login","POST",login(excludedEmail))).status,401);
  assert.equal((await req("login","POST",login("qa-customer@example.invalid"))).status,401);
  assert.equal((await req("login","POST",login("qa-seller@example.invalid"))).status,401);
  assert.equal((await req("login","POST",{...login(),password:"invalid-password-12345"})).status,401);
+ // Machine mode must NOT touch PBKDF2 even for invalid / dummy credentials.
+ const subtle=crypto.subtle,originalDerive=subtle.deriveBits;
+ if(machine)Object.defineProperty(subtle,"deriveBits",{configurable:true,value:()=>{throw new Error("Simulated production PBKDF2 cap");}});
  const race=await Promise.all([req("login","POST",login()),req("login","POST",login())]);
  assert.deepEqual(race.map(x=>x.status).sort(),[200,401]);
  const success=race.find(x=>x.status===200)!;
@@ -115,5 +138,6 @@ try{
  const stPair=st.headers.get("Set-Cookie")!.split(";")[0]!;
  await ownerPool.query("UPDATE center_staff_credentials SET enabled=false WHERE user_id=$1",[staff]);
  assert.equal((await req("me","GET",undefined,{Cookie:stPair})).status,401);
- console.log("PASS Center Pages gateway → private Worker → real PostgreSQL ("+migrations+"): marker/readiness, admin/owner/staff, excluded/buyer/seller denials, exact host+origin+method/body, cookie-only response, TOTP replay race, session logout/revocation, runtime no self-grant.");
+ if(machine)Object.defineProperty(subtle,"deriveBits",{configurable:true,value:originalDerive});
+ console.log("PASS Center Pages gateway → private Worker → real PostgreSQL ("+migrations+", "+(machine?"generated machine credential":"PBKDF2")+"): marker/readiness, admin/owner/staff, excluded/buyer/seller denials, exact host+origin+method/body, cookie-only response, TOTP replay race, session logout/revocation, runtime no self-grant.");
 }finally{if(runtimePool)await runtimePool.end();await ownerPool.end();}

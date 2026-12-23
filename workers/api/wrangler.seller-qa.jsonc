@@ -5,5 +5,5 @@
   "compatibility_flags":["nodejs_compat"],
   "workers_dev":false,
   "preview_urls":false,
-  "vars":{"ENVIRONMENT":"qa","SELLER_QA_ENABLED":"0"}
+  "vars":{"ENVIRONMENT":"qa","SELLER_QA_ENABLED":"0","SELLER_QA_MACHINE_CREDENTIALS":"0"}
 }
