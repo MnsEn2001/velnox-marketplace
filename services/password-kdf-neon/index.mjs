@@ -50,7 +50,7 @@ export function createKdfHandler(secret,now=()=>Date.now()){
     inflight++;
     try{
       if(op==="hash"){
-        if(input.password.length<15)return invalid();
+        if(input.password.length<8)return invalid();
         const salt=randomBytes(16),hash=await derive(input.password,salt,ITER,32,"sha256");
         return json({ok:true,hash:`$pbkdf2-sha256$i=${ITER}$${salt.toString("hex")}$${hash.toString("hex")}`});
       }

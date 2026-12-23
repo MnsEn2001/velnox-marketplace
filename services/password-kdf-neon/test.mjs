@@ -36,3 +36,11 @@ test("missing/forged/stale/replayed HMAC and non-allowlisted input fail",async()
  assert.equal((await handler.fetch(signed({...input,password:"short"}))).status,400);
  assert.equal((await handler.fetch(signed("x".repeat(5000)))).status,400);
 });
+
+test("buyer-minimum policy: exact eight chars hashes and verifies; seven rejects",async()=>{
+ const candidate="Test1234";
+ const r=await handler.fetch(signed({operation:"hash",password:candidate}));assert.equal(r.status,200);
+ const {hash}=await r.json();
+ assert.deepEqual(await (await handler.fetch(signed({operation:"verify",password:candidate,storedHash:hash}))).json(),{ok:true,match:true});
+ assert.equal((await handler.fetch(signed({operation:"hash",password:"Test123"}))).status,400);
+});
