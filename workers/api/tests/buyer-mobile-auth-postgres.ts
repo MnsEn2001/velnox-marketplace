@@ -124,11 +124,15 @@ try{
   assert.deepEqual((await (await call("status")).json() as any).data,{passwordLogin:true,loginTurnstileRequired:false,registerTurnstileRequired:false});
   assert.equal((await call("status",undefined,{Origin:origin})).status,403);
   assert.equal((await call("register",{email:nativeEmail,name:"Other",password,turnstileToken:""})).status,401);
-  const pilot={email:env.AUTH_QA_EMAIL,password,turnstileToken:""};
+  const pilot={email:env.AUTH_QA_EMAIL,password:"Test1234",turnstileToken:""};
+  assert.equal((await call("register",{...pilot,password:"Test123",name:"Pilot"})).status,400);
   assert.equal((await call("register",{...pilot,name:"Pilot"})).status,201);
   assert.equal((await call("login",{...pilot,password:"wrong"})).status,401);
   const pilotLogin=await call("login",pilot);assert.equal(pilotLogin.status,200,await pilotLogin.clone().text());
   const pilotGrant=(await pilotLogin.json() as any).data;
+  const pilotWeb=new IdentityService(new SqlIdentityRepository(ownerDb,pilot.email),secret,true,pilot.email,nativePasswordHasher);
+  const pilotWebLogin=await pilotWeb.login({email:pilot.email,password:pilot.password});
+  assert.equal(pilotWebLogin.user.id,pilotGrant.user.id);
   assert.equal((await call("me",undefined,{Authorization:"Bearer "+pilotGrant.tokens.accessToken})).status,200);
   assert.equal((await call("login",{...pilot,email:nativeEmail})).status,401);
   env.ENVIRONMENT="production";assert.equal((await call("status")).status,503);assert.equal((await call("login",pilot)).status,503);

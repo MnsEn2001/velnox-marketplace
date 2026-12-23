@@ -10,7 +10,7 @@ import { REFRESH_COOKIE_NAME } from "@velnox/config";
 import { createClearSessionCookies, createRefreshCookie, createSessionCookie, parseCookies } from "../core/security/cookies.js";
 import { authMiddleware } from "../middleware/auth.js";
 import { InMemoryIdentityRepository, SqlIdentityRepository } from "../modules/identity/identity-repository.js";
-import {qaPasswordEmail,requireQaDatabase} from "../modules/identity/qa-database.js";
+import {qaPasswordEmail,qaWebPasswordChallengeRequired,requireQaDatabase} from "../modules/identity/qa-database.js";
 import {configuredSignupMailer} from "../modules/identity/signup-mailer.js";
 import { EmailSignupService } from "../modules/identity/email-verification.js";
 import { SqlAuthRateLimiter, type AuthAction } from "../modules/identity/rate-limiter.js";
@@ -61,6 +61,19 @@ async function requireTurnstile(c:any,rawBody:any,action:AuthTurnstileAction) {
   if(!c.env?.TURNSTILE_SECRET_KEY||!isTrustedAuthOrigin(origin,c.env))throw identityUnavailable();
   if(!await verifyTurnstileToken(rawBody.turnstileToken,c.env.TURNSTILE_SECRET_KEY,c.req.header("CF-Connecting-IP"),origin,action))
     throw Object.assign(new Error("Bot verification failed."),{status:400,code:"VALIDATION_ERROR"});
+}
+
+async function requireBuyerPasswordChallenge(c:any,body:any,action:"password_login"|"password_register",email:string) {
+  const env=c.env as Bindings;
+  // Only the configured canonical prelaunch allowlisted buyer can omit the challenge.
+  if(!qaWebPasswordChallengeRequired(env,c.req.header("Origin"))){
+    identitySecret(env);
+    if(email!==qaPasswordEmail(env))throw Object.assign(new Error("Invalid credentials."),{status:401,code:"UNAUTHORIZED"});
+    if(!env.DATABASE_URL)throw identityUnavailable();
+    await requireQaDatabase(env,createNeonClient(env.DATABASE_URL,env.ENVIRONMENT));
+    return;
+  }
+  await requireTurnstile(c,body,action);
 }
 
 async function rateLimit(c:any,action:AuthAction,subject:string) {
@@ -127,7 +140,7 @@ async function handleRegister(c: any, isPasswordRegister = false) {
     identitySecret(c.env);
     requirePasswordKdf(c.env);
     const body=await c.req.json().catch(()=>null);
-    const schema=z.object({email:verifyEmailSchema,name:z.string().trim().min(1).max(100),password:passwordSchema.min(15).max(128),turnstileToken:z.string().min(1).max(2048)}).strict();
+    const schema=z.object({email:verifyEmailSchema,name:z.string().trim().min(1).max(100),password:passwordSchema.min(8).max(128),turnstileToken:z.string().max(2048)}).strict();
     const checked=schema.safeParse(body);
     if(!checked.success)return c.json({success:false,error:{code:"VALIDATION_ERROR",message:"Invalid registration details."}},400);
     const {email,name,password}=checked.data;
@@ -135,7 +148,7 @@ async function handleRegister(c: any, isPasswordRegister = false) {
     const db=createNeonClient(c.env.DATABASE_URL,c.env.ENVIRONMENT);
     await requireQaDatabase(c.env,db);
     await rateLimit(c,"email_start",emailAllowed); // registration shares the existing signup throttle
-    await requireTurnstile(c,body,"password_register");
+    await requireBuyerPasswordChallenge(c,body,"password_register",email);
     if(!await createQaPasswordBuyer(db,c.env,{email,name,password},passwordHasher(c.env)))return c.json({success:false,error:{code:"CONFLICT",message:"Account already exists."}},409);
     return c.json({success:true,data:{message:"Test account created; sign in to continue."}},201);
   }
@@ -176,7 +189,7 @@ async function handleLogin(c: any) {
   const checked = loginInputSchema.safeParse({...rawBody,email});
   if(!checked.success||checked.data.password.length>128)return c.json({success:false,error:{code:"VALIDATION_ERROR",message:"Invalid login details."}},400);
   await rateLimit(c,"login",checked.data.email);
-  await requireTurnstile(c,rawBody,"password_login");
+  await requireBuyerPasswordChallenge(c,rawBody,"password_login",checked.data.email);
   const validated=checked.data;
 
   const service = getIdentityService(c);

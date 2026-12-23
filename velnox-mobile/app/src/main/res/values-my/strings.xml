@@ -719,5 +719,7 @@
     <string name="qa_browser_open">Open website</string>
     <string name="qa_browser_code">Device code: %1$s</string>
     <string name="qa_registration_complete">Account created. Please sign in.</string>
-    <string name="qa_register_password_short">15 characters minimum</string>
+    <string name="qa_register_password_short">8 characters minimum</string>
+    <string name="qa_register_password_placeholder">အနည်းဆုံး ၈ လုံး၊ အင်္ဂလိပ်အက္ခရာနှင့် ဂဏန်း ပါဝင်ရမည်</string>
+    <string name="register_error_consent_required">အသုံးပြုမှု စည်းမျဉ်းနှင့် ကိုယ်ရေးအချက်အလက် မူဝါဒကို သဘောတူပေးပါ</string>
 </resources>

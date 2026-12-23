@@ -95,7 +95,7 @@ export function createBuyerMobileAuthRoutes(deps:{db?:(env:Bindings)=>IDatabaseC
     if(!b)return failure(400,"VALIDATION_ERROR");
     const address=b.email!.trim().toLowerCase(),password=b.password!,human=b.turnstileToken!;
     if(!emailSchema.safeParse(address).success||address.length>254||!password||password.length>128||
-       (turnstileRequired&&!human)||human.length>2048|| (register&&(!passwordSchema.min(15).max(128).safeParse(password).success||!b.name?.trim()||b.name.trim().length>100)))
+       (turnstileRequired&&!human)||human.length>2048|| (register&&(!passwordSchema.min(8).max(128).safeParse(password).success||!b.name?.trim()||b.name.trim().length>100)))
        return failure(400,"VALIDATION_ERROR");
     requirePasswordKdf(env);
     if(!await guard(address,register?"email_start":"login"))return failure(429,"RATE_LIMITED");

@@ -1,4 +1,6 @@
 import 'package:flutter/services.dart';
+import 'package:flutter/material.dart';
+import 'package:velshop_flutter/main.dart' show MobileCredentialsDialog;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:velshop_flutter/mobile_auth.dart';
 
@@ -46,5 +48,46 @@ void main() {
     expect(await auth.account(), isNull);
     await expectLater(
         auth.login('test@example.invalid', 'password'), throwsFormatException);
+  });
+
+  test('registration accepts eight ASCII letters/digits, rejects invalid input',
+      () {
+    expect(registrationPasswordError('Test1234'), isNull);
+    expect(registrationPasswordError('Test123'), isNotNull);
+    expect(registrationPasswordError('12345678'), isNotNull);
+    expect(registrationPasswordError('abcdefgh'), isNotNull);
+    expect(registrationPasswordError('กขคง1234'), isNotNull);
+    expect(registrationPasswordError('Test๑๒๓๔'), isNotNull);
+  });
+  testWidgets(
+      'native credential dialog registers with eight characters after consent',
+      (tester) async {
+    await tester.pumpWidget(MaterialApp(
+        home: Scaffold(
+            body: Builder(
+                builder: (context) => TextButton(
+                    onPressed: () async {
+                      await showDialog<Map<String, String>>(
+                          context: context,
+                          builder: (_) => const MobileCredentialsDialog());
+                    },
+                    child: const Text('open'))))));
+    await tester.tap(find.text('open'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('สร้างบัญชี'));
+    await tester.pumpAndSettle();
+    final fields = find.byType(TextFormField);
+    await tester.enterText(fields.at(0), 'Buyer');
+    await tester.enterText(fields.at(1), 'buyer@example.invalid');
+    await tester.enterText(fields.at(2), 'Test1234');
+    await tester.enterText(fields.at(3), 'Test1234');
+    await tester.tap(find.text('ดำเนินการต่อ'));
+    await tester.pumpAndSettle();
+    expect(find.text('กรุณายอมรับข้อกำหนด'), findsOneWidget);
+    await tester.tap(find.byType(CheckboxListTile));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('ดำเนินการต่อ'));
+    await tester.pumpAndSettle();
+    expect(find.byType(MobileCredentialsDialog), findsNothing);
   });
 }

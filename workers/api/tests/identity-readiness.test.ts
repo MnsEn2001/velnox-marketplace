@@ -1,4 +1,5 @@
 import { describe, expect, it } from "bun:test";
+import {qaWebPasswordChallengeRequired} from "../src/modules/identity/qa-database.js";
 import {identityReadiness} from "../src/modules/identity/readiness.js";
 const origin="https://velshop.pages.dev";
 const env={ENVIRONMENT:"production",JWT_SECRET:"fake-jwt-key-for-local-test-only-32characters",AUTH_RATE_LIMIT_KEY:"separate-local-rate-limit-fixture-32characters",AUTH_PASSWORD_ENABLED:"1",AUTH_PASSWORD_KDF_MODE:"native" as const,AUTH_PASSWORD_KDF_RUNTIME_VERIFIED:"1",TURNSTILE_SECRET_KEY:"local-fixture-unused",DATABASE_URL:"postgresql://local-fixture.invalid/db"};
@@ -24,6 +25,12 @@ it("password-only signup is buyer QA-only, disables mail and requires an explici
  const qa={...env,ENVIRONMENT:"qa",AUTH_QA_PASSWORD_SIGNUP:"1",AUTH_QA_EMAIL:"qa@example.invalid",AUTH_QA_DB_MARKER:"a".repeat(64)};
  const probe=async()=>({login:true,signup:true});
  expect((await identityReadiness(qa,origin,probe)).qaPasswordSignup).toBe(true);
+ expect((await identityReadiness(qa,origin,probe)).qaPasswordTurnstileRequired).toBe(true);
+ const opt={...qa,BUYER_QA_WEB_TURNSTILE_REQUIRED:"0"};
+ expect((await identityReadiness(opt,origin,probe)).qaPasswordTurnstileRequired).toBe(false);
+ expect(qaWebPasswordChallengeRequired(opt,"https://velseller.pages.dev")).toBe(true);
+ expect(qaWebPasswordChallengeRequired({...opt,ENVIRONMENT:"production"},origin)).toBe(true);
+ expect(qaWebPasswordChallengeRequired({...opt,AUTH_QA_DB_MARKER:undefined},origin)).toBe(true);
  expect((await identityReadiness(qa,origin,probe)).verifiedSignup).toBe(false);
  expect((await identityReadiness({...qa,ENVIRONMENT:"production"},origin,probe)).passwordLogin).toBe(false);
  expect((await identityReadiness({...qa,AUTH_QA_DB_MARKER:undefined},origin,probe)).passwordLogin).toBe(false);

@@ -22,6 +22,21 @@ class CredentialRulesTest {
         assertNotNull(CredentialRules.confirmError("Test1234", "Test1234 "))
         assertNull(CredentialRules.confirmError("Test1234", "Test1234"))
     }
+    @Test fun qaRegistrationValidationExplainsWhyBeforeSending() {
+        val email = "buyer@example.com"
+        val password = "Test1234"
+        fun error(p: String = password, c: String = p, consent: Boolean = true) =
+            CredentialRules.registrationError("QA Buyer", email, p, c, consent, 8)?.messageRes
+        assertEquals(R.string.register_error_password_short, error("Test123"))
+        assertEquals(R.string.register_error_password_needs_letter, error("12345678"))
+        assertEquals(R.string.register_error_password_needs_digit, error("abcdefgh"))
+        assertEquals(R.string.register_error_confirm_mismatch, error(c = "wrong"))
+        assertEquals(R.string.register_error_consent_required, error(consent = false))
+        assertNull(error())
+        assertEquals(PasswordStrength.Fair, PasswordStrength.of("Test1234", 8))
+        assertEquals(R.string.register_error_password_needs_letter, error("กขคง1234"))
+        assertEquals(R.string.register_error_password_needs_digit, error("Test๑๒๓๔"))
+    }
     @Test fun strengthMeterNeverCallsInvalidPasswordStrong() {
         assertEquals(PasswordStrength.Empty, PasswordStrength.of(""))
         assertEquals(PasswordStrength.Weak, PasswordStrength.of("123456789123456"))

@@ -32,3 +32,14 @@ class MobileAuth {
     };
   }
 }
+
+/// Same enrollment constraints as the QA backend. Login remains server-authoritative.
+String? registrationPasswordError(String? value) {
+  final password = value ?? '';
+  if (password.length < 8) return 'รหัสผ่านต้องมีอย่างน้อย 8 ตัวอักษร';
+  if (password.length > 128) return 'รหัสผ่านต้องมีไม่เกิน 128 ตัวอักษร';
+  if (!RegExp(r'[A-Za-z]').hasMatch(password))
+    return 'รหัสผ่านต้องมีตัวอักษรภาษาอังกฤษ';
+  if (!RegExp(r'[0-9]').hasMatch(password)) return 'รหัสผ่านต้องมีตัวเลข';
+  return null;
+}

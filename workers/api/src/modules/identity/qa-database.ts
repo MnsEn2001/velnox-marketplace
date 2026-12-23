@@ -6,6 +6,10 @@ export function qaPasswordEmail(env?:Bindings):string|undefined {
  const email=env.AUTH_QA_EMAIL?.trim().toLowerCase();
  return email&&/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)&&email.length<=254?email:undefined;
 }
+/** Explicit private buyer pilot only; default is always challenge required. */
+export function qaWebPasswordChallengeRequired(env:Bindings|undefined,origin:string|undefined):boolean {
+ return !(env?.BUYER_QA_WEB_TURNSTILE_REQUIRED==="0"&&origin==="https://velshop.pages.dev"&&qaPasswordEmail(env));
+}
 /** The shared-sender test route must point at an explicitly marked isolated DB.
  * The marker is deliberately NOT in any production migration lineage. */
 export async function requireQaDatabase(env:Bindings,db:IDatabaseClient){

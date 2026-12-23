@@ -1,11 +1,11 @@
 import type {Bindings} from "../../types.js";
 import {createNeonClient} from "../../core/database/db-client.js";
 import {identitySecret,isTrustedAuthOrigin,isLocalIdentity} from "../../core/security/identity-policy.js";
-import {qaPasswordEmail,requireQaDatabase} from "./qa-database.js";
+import {qaPasswordEmail,qaWebPasswordChallengeRequired,requireQaDatabase} from "./qa-database.js";
 import {qaGoogleConfig,GOOGLE_ORIGIN} from "./qa-google.js";
 import {configuredSignupMailer} from "./signup-mailer.js";
 import {passwordKdfReady} from "../../core/security/password-kdf.js";
-type Ready={serviceConfigured:boolean;staffLogin:false;legacySignup:false;passwordLogin:boolean;verifiedSignup:boolean;qaPasswordSignup?:boolean;qaGoogleLogin?:boolean};
+type Ready={serviceConfigured:boolean;staffLogin:false;legacySignup:false;passwordLogin:boolean;verifiedSignup:boolean;qaPasswordSignup?:boolean;qaGoogleLogin?:boolean;qaPasswordTurnstileRequired?:boolean};
 const disabled=():Ready=>({serviceConfigured:false,staffLogin:false,legacySignup:false,passwordLogin:false,verifiedSignup:false});
 type Probe=(env:Bindings)=>Promise<{login:boolean;signup:boolean;google?:boolean}>;
 const probePermissions:Probe=async env=>{
@@ -47,6 +47,6 @@ export async function identityReadiness(env:Bindings|undefined,origin:string|und
   const qaPasswordSignup=passwordLogin&&result.signup===true&&!!qaPasswordEmail(env)&&origin==="https://velshop.pages.dev";
   const verifiedSignup=passwordLogin&&result.signup===true&&env.AUTH_QA_PASSWORD_SIGNUP!=="1"&&configuredSignupMailer(env)!==null;
   const qaGoogleLogin=sessionReady&&result.google===true&&origin===GOOGLE_ORIGIN&&!!qaGoogleConfig(env);
-  return {serviceConfigured:passwordLogin||qaGoogleLogin,staffLogin:false,legacySignup:false,passwordLogin,verifiedSignup,...(qaPasswordSignup?{qaPasswordSignup:true}: {}),...(qaGoogleLogin?{qaGoogleLogin:true}:{})};
+  return {serviceConfigured:passwordLogin||qaGoogleLogin,staffLogin:false,legacySignup:false,passwordLogin,verifiedSignup,...(qaPasswordSignup?{qaPasswordSignup:true,qaPasswordTurnstileRequired:qaWebPasswordChallengeRequired(env,origin)}: {}),...(qaGoogleLogin?{qaGoogleLogin:true}:{})};
  }catch{return disabled();}
 }

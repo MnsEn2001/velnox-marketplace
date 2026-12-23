@@ -6,7 +6,7 @@ import com.velnox.app.R
 data class CredentialError(val messageRes: Int)
 
 object CredentialRules {
-    private val emailPattern = Regex("^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$")
+    private val emailPattern = Regex("^[^\\s@]+@[^\\s@]+\\.[^\\s@]{2,}$")
 
     fun nameError(name: String): CredentialError? = when {
         name.isBlank() -> CredentialError(R.string.register_error_name_required)
@@ -26,12 +26,16 @@ object CredentialRules {
         if (password.isEmpty()) CredentialError(R.string.login_error_password_required) else null
 
     fun passwordError(password: String, minimum: Int = 8): CredentialError? = when {
-        password.length < minimum -> CredentialError(if (minimum == 15) R.string.qa_register_password_short else R.string.register_error_password_short)
+        password.length < minimum -> CredentialError(R.string.register_error_password_short)
         password.length > 128 -> CredentialError(R.string.register_error_password_long)
-        minimum == 8 && !password.any(Char::isLetter) -> CredentialError(R.string.register_error_password_needs_letter)
-        minimum == 8 && !password.any(Char::isDigit) -> CredentialError(R.string.register_error_password_needs_digit)
+        !password.any { it in 'A'..'Z' || it in 'a'..'z' } -> CredentialError(R.string.register_error_password_needs_letter)
+        !password.any { it in '0'..'9' } -> CredentialError(R.string.register_error_password_needs_digit)
         else -> null
     }
+
+    fun registrationError(name: String, email: String, password: String, confirmation: String, consent: Boolean, minimum: Int = 8): CredentialError? =
+        nameError(name) ?: emailError(email) ?: passwordError(password, minimum) ?:
+        confirmError(password, confirmation) ?: if (!consent) CredentialError(R.string.register_error_consent_required) else null
 
     fun confirmError(password: String, confirmation: String): CredentialError? = when {
         confirmation.isEmpty() -> CredentialError(R.string.register_error_confirm_required)
@@ -49,9 +53,9 @@ enum class PasswordStrength(val bars: Int, val labelRes: Int) {
     Strong(4, R.string.register_strength_strong);
 
     companion object {
-        fun of(password: String): PasswordStrength = when {
+        fun of(password: String, minimum: Int = 8): PasswordStrength = when {
             password.isEmpty() -> Empty
-            CredentialRules.passwordError(password) != null -> Weak
+            CredentialRules.passwordError(password, minimum) != null -> Weak
             password.length >= 12 && password.any(Char::isUpperCase) &&
                 password.any(Char::isLowerCase) && password.any { !it.isLetterOrDigit() && !it.isWhitespace() } -> Strong
             password.length >= 12 -> Good

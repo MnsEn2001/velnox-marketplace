@@ -86,7 +86,10 @@ private final class QAMobileAuth: NSObject {
   private func authenticate(_ route: String, args: [String: String], result: @escaping FlutterResult) {
     guard !busy, tokens == nil, let email = args["email"], !email.isEmpty,
       let password = args["password"], !password.isEmpty,
-      route != "register" || (password.count >= 15 && !(args["name"] ?? "").isEmpty),
+      route != "register" || ((8...128).contains(password.utf16.count) &&
+        password.range(of: "[A-Za-z]", options: .regularExpression) != nil &&
+        password.range(of: "[0-9]", options: .regularExpression) != nil &&
+        !(args["name"] ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty),
       let presenter = window?.rootViewController else { unavailable(result); return }
     var top = presenter
     while let next = top.presentedViewController { top = next }

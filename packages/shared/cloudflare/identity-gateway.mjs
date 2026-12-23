@@ -155,7 +155,7 @@ export async function identityGateway({request,env}) {
     }
     if(googleCallback)return unavailable();
     const safeData= route==="status"?{
-      serviceConfigured:data.serviceConfigured===true,staffLogin:false,legacySignup:false,passwordLogin:data.passwordLogin===true,verifiedSignup:data.verifiedSignup===true,...(data.qaPasswordSignup===true&&url.origin===SHOP?{qaPasswordSignup:true}:{}),...(data.qaGoogleLogin===true&&url.origin===SHOP?{qaGoogleLogin:true}:{})
+      serviceConfigured:data.serviceConfigured===true,staffLogin:false,legacySignup:false,passwordLogin:data.passwordLogin===true,verifiedSignup:data.verifiedSignup===true,...(data.qaPasswordSignup===true&&url.origin===SHOP?{qaPasswordSignup:true,qaPasswordTurnstileRequired:data.qaPasswordTurnstileRequired!==false}:{}),...(data.qaGoogleLogin===true&&url.origin===SHOP?{qaGoogleLogin:true}:{})
     }:route==="me"?{user:publicUser(data.user??data)}:route==="password-login"?{user:publicUser(data.user)}:{};
     return Response.json({success:true,data:safeData},{status:res.status,headers:outHeaders});
   } catch {return unavailable();}

@@ -136,7 +136,7 @@ class _MobileAccountButtonState extends State<MobileAccountButton> {
       if (!mounted) return;
       if (user == null) {
         final credentials = await showDialog<Map<String, String>>(
-            context: context, builder: (_) => const _MobileCredentialsDialog());
+            context: context, builder: (_) => const MobileCredentialsDialog());
         if (credentials == null) return;
         if (credentials['mode'] == 'register') {
           final registered = await auth.register(credentials['name']!,
@@ -188,16 +188,18 @@ class _MobileAccountButtonState extends State<MobileAccountButton> {
       );
 }
 
-class _MobileCredentialsDialog extends StatefulWidget {
-  const _MobileCredentialsDialog();
+class MobileCredentialsDialog extends StatefulWidget {
+  const MobileCredentialsDialog();
   @override
-  State<_MobileCredentialsDialog> createState() =>
-      _MobileCredentialsDialogState();
+  State<MobileCredentialsDialog> createState() =>
+      MobileCredentialsDialogState();
 }
 
-class _MobileCredentialsDialogState extends State<_MobileCredentialsDialog> {
+class MobileCredentialsDialogState extends State<MobileCredentialsDialog> {
   final email = TextEditingController();
   final password = TextEditingController();
+  final confirmation = TextEditingController();
+  bool attempted = false;
   final name = TextEditingController();
   bool register = false;
   bool consent = false;
@@ -206,6 +208,7 @@ class _MobileCredentialsDialogState extends State<_MobileCredentialsDialog> {
   void dispose() {
     email.dispose();
     password.dispose();
+    confirmation.dispose();
     name.dispose();
     super.dispose();
   }
@@ -227,24 +230,47 @@ class _MobileCredentialsDialogState extends State<_MobileCredentialsDialog> {
                       controller: email,
                       keyboardType: TextInputType.emailAddress,
                       decoration: const InputDecoration(labelText: 'อีเมล'),
-                      validator: (v) =>
-                          v == null || !v.contains('@') ? 'ระบุอีเมล' : null),
+                      validator: (v) => v == null ||
+                              !RegExp(r'^[^\s@]+@[^\s@]+\.[^\s@]{2,}$')
+                                  .hasMatch(v.trim())
+                          ? 'ระบุอีเมลให้ถูกต้อง'
+                          : null),
                   TextFormField(
                       controller: password,
                       obscureText: true,
-                      decoration: const InputDecoration(labelText: 'รหัสผ่าน'),
-                      validator: (v) =>
-                          v == null || v.isEmpty || (register && v.length < 15)
-                              ? 'รหัสผ่านไม่ถูกต้อง'
+                      decoration: InputDecoration(
+                          labelText: 'รหัสผ่าน',
+                          helperText: register
+                              ? '8 ตัวอักษรขึ้นไป มีตัวอักษรภาษาอังกฤษและตัวเลข'
                               : null),
+                      validator: (v) => register
+                          ? registrationPasswordError(v)
+                          : (v == null || v.isEmpty ? 'ระบุรหัสผ่าน' : null)),
+                  if (register)
+                    TextFormField(
+                        controller: confirmation,
+                        obscureText: true,
+                        decoration:
+                            const InputDecoration(labelText: 'ยืนยันรหัสผ่าน'),
+                        validator: (v) =>
+                            v != password.text || (v ?? '').isEmpty
+                                ? 'รหัสผ่านไม่ตรงกัน'
+                                : null),
                   if (register)
                     CheckboxListTile(
                         value: consent,
                         onChanged: (v) => setState(() => consent = v ?? false),
                         title: const Text(
                             'ยอมรับข้อกำหนดและนโยบายความเป็นส่วนตัว')),
+                  if (register && attempted && !consent)
+                    const Text('กรุณายอมรับข้อกำหนด',
+                        style: TextStyle(color: Colors.red)),
                   TextButton(
-                      onPressed: () => setState(() => register = !register),
+                      onPressed: () => setState(() {
+                            register = !register;
+                            attempted = false;
+                            confirmation.clear();
+                          }),
                       child:
                           Text(register ? 'กลับไปเข้าสู่ระบบ' : 'สร้างบัญชี')),
                 ]))),
@@ -253,17 +279,16 @@ class _MobileCredentialsDialogState extends State<_MobileCredentialsDialog> {
               onPressed: () => Navigator.pop(context),
               child: const Text('ยกเลิก')),
           TextButton(
-              onPressed: register && !consent
-                  ? null
-                  : () {
-                      if (form.currentState!.validate())
-                        Navigator.pop(context, {
-                          'mode': register ? 'register' : 'login',
-                          'email': email.text.trim(),
-                          'password': password.text,
-                          'name': name.text.trim()
-                        });
-                    },
+              onPressed: () {
+                setState(() => attempted = true);
+                if (form.currentState!.validate() && (!register || consent))
+                  Navigator.pop(context, {
+                    'mode': register ? 'register' : 'login',
+                    'email': email.text.trim(),
+                    'password': password.text,
+                    'name': name.text.trim()
+                  });
+              },
               child: const Text('ดำเนินการต่อ')),
         ],
       );
