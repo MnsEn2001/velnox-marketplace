@@ -1,5 +1,11 @@
+import {provisionalSellerGateway} from "../../../packages/shared/cloudflare/provisional-seller-gateway.mjs";
+import {provisionalSandboxGateway} from "../../../packages/shared/cloudflare/provisional-sandbox-gateway.mjs";
 import {provisionalAuthGateway} from "../../../packages/shared/cloudflare/provisional-auth-gateway.mjs";
 // The Git-connected Pages build uses a repository-root functions directory.
 import {identityGateway} from "../../../packages/shared/cloudflare/identity-gateway.mjs";
-export const onRequest = context => new URL(context.request.url).pathname.startsWith("/api/auth/provisional/")
+export const onRequest = context => new URL(context.request.url).pathname.startsWith("/api/auth/provisional-seller/")
+  ? provisionalSellerGateway(context)
+  : new URL(context.request.url).pathname.startsWith("/api/auth/provisional/sandbox/")
+  ? provisionalSandboxGateway(context)
+  : new URL(context.request.url).pathname.startsWith("/api/auth/provisional/")
   ? provisionalAuthGateway(context) : identityGateway(context);

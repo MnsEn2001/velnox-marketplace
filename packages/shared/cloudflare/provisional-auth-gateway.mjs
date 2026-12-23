@@ -5,9 +5,10 @@ const bearer=/^Bearer [0-9a-f]{64}$/;
 const session=/^velnox_provisional=(?:[0-9a-f]{64})?; Path=\/api\/auth\/provisional; HttpOnly; Secure; SameSite=Strict; Max-Age=(?:0|86400)$/;
 
 export async function provisionalAuthGateway({request,env}){
-  const url=new URL(request.url),match=/^\/api\/(auth|mobile-auth)\/provisional\/(status|register|login|me|logout)$/.exec(url.pathname);
+  const url=new URL(request.url),match=/^\/api\/(auth|mobile-auth)\/provisional\/(status|register|login|me|logout|seller|seller-enroll)$/.exec(url.pathname);
   if(url.origin!==origin||url.search||!match)return fail(404,"NOT_FOUND");
-  const [,namespace,operation]=match,surface=namespace==="auth"?"web":"mobile",read=["status","me"].includes(operation);
+  const [,namespace,operation]=match,surface=namespace==="auth"?"web":"mobile",read=["status","me","seller"].includes(operation);
+  if(surface==="mobile"&&(operation==="seller"||operation==="seller-enroll"))return fail(404,"NOT_FOUND");
   if(request.method!==(read?"GET":"POST"))return fail(405,"METHOD_NOT_ALLOWED");
   if(!env.VELNOX_API)return fail(503,"UNAVAILABLE");
   const send=new Headers({"X-Velnox-Provisional-Gateway":"1"});
@@ -16,7 +17,7 @@ export async function provisionalAuthGateway({request,env}){
     const source=request.headers.get("Origin");
     if(auth||(source&&source!==origin)||(!read&&source!==origin)||request.headers.get("Sec-Fetch-Site")==="cross-site")return fail(403,"FORBIDDEN");
     send.set("Origin",origin);
-    if(["me","logout"].includes(operation)){
+    if(["me","logout","seller","seller-enroll"].includes(operation)){
       const values=(rawCookie??"").split(";").map(v=>v.trim()).filter(v=>/^velnox_provisional=[a-f0-9]{64}$/.test(v));
       if(values.length>1)return fail(403,"FORBIDDEN");
       if(values[0])send.set("Cookie",values[0]);
@@ -29,7 +30,7 @@ export async function provisionalAuthGateway({request,env}){
   const ip=request.headers.get("CF-Connecting-IP");
   if(ip&&/^[0-9a-f:.]{3,45}$/i.test(ip))send.set("CF-Connecting-IP",ip);
   let body;
-  if(["register","login"].includes(operation)){
+  if(["register","login","seller-enroll"].includes(operation)){
     const content=request.headers.get("Content-Type")??"";
     if(!/^application\/json(?:;|$)/i.test(content)||!request.body||Number(request.headers.get("Content-Length"))>4096)return fail(400,"VALIDATION_ERROR");
     send.set("Content-Type",content);body=request.body;

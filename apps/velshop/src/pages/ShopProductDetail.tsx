@@ -1,4 +1,5 @@
 import { ShopHeader } from "@/components/shop/ShopHeader";
+import { SandboxCheckoutLink } from "@/components/shop/SandboxCheckoutLink";
 import { ShopFooter } from "@/components/shop/ShopFooter";
 import { ProductCard } from "@/components/shop/ProductCard";
 import { ProductBannerSlot } from "@/components/shop/ProductBannerSlot";
@@ -1228,6 +1229,7 @@ export default function ShopProductDetail() {
             </div>
 
             <ProductBannerSlot placement="product_below_price" label="ใต้ราคา" />
+            <SandboxCheckoutLink productId={product.id}/>
 
             {/* ═══════════ STICKY BOTTOM ACTION BAR ═══════════ */}
             <div className="sticky bottom-[calc(4.75rem+env(safe-area-inset-bottom))] z-40 -mx-4 mt-4 border-t border-slate-200 bg-white/95 px-4 py-3 pb-4 backdrop-blur md:static md:mx-0 md:mt-4 md:border-0 md:bg-transparent md:p-0 md:pb-0 md:backdrop-blur-none">
