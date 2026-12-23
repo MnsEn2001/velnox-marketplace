@@ -11,6 +11,7 @@
     "APP_NAME": "Velnox Marketplace API",
     "APP_VERSION": "3.0.0",
     "AUTH_PASSWORD_ENABLED": "0",
+    "AUTH_PASSWORD_KDF_RUNTIME_VERIFIED": "0",
     "AUTH_EMAIL_SIGNUP_ENABLED": "0"
   },
   "observability": {

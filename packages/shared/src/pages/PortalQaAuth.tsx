@@ -1,3 +1,5 @@
+import CenterQaOverviewPanel from "./CenterQaOverview";
+import SellerQaDraftForm from "./SellerQaDraftForm";
 import { Button } from "@velnox/shared/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@velnox/shared/components/ui/card";
 import { Input } from "@velnox/shared/components/ui/input";
@@ -53,6 +55,8 @@ export default function PortalQaAuth({ portal }: { portal: RolePortal }) {
   const [shops, setShops] = useState<ShopSnapshot | null>(null);
   const [products, setProducts] = useState<ProductSnapshot[] | null>(null);
   const [dataError, setDataError] = useState(false);
+  const [sellerRevision,setSellerRevision]=useState(0);
+  const [sellerDataOwner,setSellerDataOwner]=useState<string|null>(null);
   const inFlight = useRef(false);
   const verification = useTurnstile({ action: "password_login", enabled: seller && ready && !session });
   function errorText(status: number, code?: string) {
@@ -82,16 +86,17 @@ export default function PortalQaAuth({ portal }: { portal: RolePortal }) {
   useEffect(() => {
     if (!seller || !session) return;
     let active = true;
-    setShops(null); setProducts(null); setDataError(false);
+    setDataError(false);
     Promise.all([request(portal,"shop"),request(portal,"products")]).then(([s,p]) => {
       if (!active) return;
-      if (s.status === 401 || p.status === 401) { setSession(null); return; }
+      if (s.status === 401 || p.status === 401) { setSession(null);setSellerDataOwner(null);setShops(null);setProducts(null);return; }
       if (!s.ok || !p.ok || !Array.isArray(p.data)) {setDataError(true);return;}
       setShops(s.data as ShopSnapshot);
       setProducts(p.data as ProductSnapshot[]);
+      setSellerDataOwner(session.id);
     }).catch(()=>{if(active)setDataError(true)});
     return () => { active = false; };
-  }, [portal, seller, session]);
+  }, [portal, seller, session, sellerRevision]);
   async function login(e: FormEvent) {
     e.preventDefault();
     if (!ready || inFlight.current || session) return;
@@ -120,7 +125,7 @@ export default function PortalQaAuth({ portal }: { portal: RolePortal }) {
       if (!r.ok) {setError(errorText(r.status,r.code));return;}
       const check=await request(portal,"me");
       if (check.status !== 401) {setError(t("auth.serviceUnavailable"));return;}
-      setSession(null);setShops(null);setProducts(null);setEmail("");
+      setSession(null);setSellerDataOwner(null);setShops(null);setProducts(null);setEmail("");
     } catch {setError(t("auth.serviceUnavailable"));}
     finally {setBusy(false);inFlight.current=false;}
   }
@@ -141,7 +146,9 @@ export default function PortalQaAuth({ portal }: { portal: RolePortal }) {
           <>
             <div className="flex items-center gap-2 text-sm font-medium text-brand"><ShieldCheck className="size-5"/>{txt("ยืนยันเซสชันจริงแล้ว","Live session verified")}</div>
             <p className="break-all text-sm">{session.email}</p><p className="text-xs text-slate-600">{txt("สิทธิ์","Role")}: {session.role}</p>
-            {seller&&(dataError?<p role="alert" className="text-xs text-red-700">{txt("ข้อมูลร้านค้ายังไม่พร้อม","Shop data unavailable")}</p>:shops&&products?<div className="rounded-squircle-sm border p-3 text-sm"><p className="font-medium">{txt("ร้านค้าของบัญชีนี้","Your shops")}</p>{(shops.shops??[]).map(x=><p key={x.id}>{x.name}</p>)}<p className="mt-2">{txt("จำนวนสินค้าที่อ่านได้","Products returned")}: {products.length}</p><ul className="mt-1 max-h-40 overflow-y-auto text-xs">{products.map(p=><li key={p.id}>{p.name} · {p.status}</li>)}</ul></div>:<Loader2 className="size-4 animate-spin"/>)}
+            {seller&&(dataError?<p role="alert" className="text-xs text-red-700">{txt("ข้อมูลร้านค้ายังไม่พร้อม","Shop data unavailable")}</p>:sellerDataOwner===session.id&&shops&&products?<div className="rounded-squircle-sm border p-3 text-sm"><p className="font-medium">{txt("ร้านค้าของบัญชีนี้","Your shops")}</p>{(shops.shops??[]).map(x=><p key={x.id}>{x.name}</p>)}<p className="mt-2">{txt("จำนวนสินค้าที่อ่านได้","Products returned")}: {products.length}</p><ul className="mt-1 max-h-40 overflow-y-auto text-xs">{products.map(p=><li key={p.id}>{p.name} · {p.status}</li>)}</ul></div>:<Loader2 className="size-4 animate-spin"/>)}
+            {seller&&sellerDataOwner===session.id&&shops?.shops?.length&&products?<SellerQaDraftForm key={session.id} shops={shops.shops} th={th} onExpired={()=>{setSession(null);setSellerDataOwner(null);setShops(null);setProducts(null)}} onSaved={()=>setSellerRevision(n=>n+1)}/>:null}
+            {!seller&&<CenterQaOverviewPanel role={session.role} sessionId={session.id} thai={th} onExpired={setSession}/>}
             {!seller&&<p className="text-xs text-slate-500">{txt("ยืนยันสิทธิ์และ MFA แล้ว ส่วนเมนูจัดการจะเปิดเมื่อผ่านการทดสอบ API แต่ละส่วน","Session and MFA verified. Management features await dedicated API validation.")}</p>}
             <Button variant="outline" disabled={busy} onClick={logout}>{txt("ออกจากระบบ","Sign out")}</Button>
           </>:

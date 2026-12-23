@@ -26,10 +26,12 @@ try{
     await owner.query("CREATE TABLE public.velnox_qa_environment(marker text PRIMARY KEY)");
     await owner.query("INSERT INTO public.velnox_qa_environment VALUES($1)",[marker]);
     await owner.query(readFileSync("database/qa-only/0002_seller_portal.sql","utf8"));
+    await owner.query(readFileSync("database/qa-only/0004_seller_categories.sql","utf8"));
     // Dedicated role receives executable functions only; no public table rights.
     await owner.query(`GRANT USAGE ON SCHEMA velnox_seller_qa TO ${role};
-    GRANT EXECUTE ON FUNCTION velnox_seller_qa.ready(text),velnox_seller_qa.rate(text,text,text),velnox_seller_qa.login_candidate(text,text),velnox_seller_qa.issue(text,uuid,integer,text),velnox_seller_qa.me(text,text),velnox_seller_qa.logout(text,text),velnox_seller_qa.shop(text,text),velnox_seller_qa.products(text,text),velnox_seller_qa.draft(text,text,uuid,uuid,text,text,bigint,bigint,integer) TO ${role}`);
+    GRANT EXECUTE ON FUNCTION velnox_seller_qa.ready(text),velnox_seller_qa.rate(text,text,text),velnox_seller_qa.login_candidate(text,text),velnox_seller_qa.issue(text,uuid,integer,text),velnox_seller_qa.me(text,text),velnox_seller_qa.logout(text,text),velnox_seller_qa.shop(text,text),velnox_seller_qa.products(text,text),velnox_seller_qa.categories(text,text),velnox_seller_qa.draft(text,text,uuid,uuid,text,text,bigint,bigint,integer) TO ${role}`);
     await owner.query("INSERT INTO public.categories(id,name,slug) VALUES($1,'QA Category',$2)",["00000000-0000-4000-8000-00000000abcd","qa-category"]);
+    await owner.query("INSERT INTO public.categories(name,slug,is_active) VALUES('Inactive Fixture','inactive-fixture',false)");
     const fixtures=[];
     for(const [email,password] of [[emailA,passA],[emailB,passB]]){
       const uid=crypto.randomUUID(),sid=crypto.randomUUID(),shop=crypto.randomUUID();
@@ -53,6 +55,7 @@ try{
     assert.equal((await (await request("status")).json() as any).data.sellerLogin,true);
     assert.equal((await (await request("status","GET",undefined,undefined,origin,origin,{} as any)).json() as any).data.sellerLogin,false);
     assert.equal((await request("me")).status,401);
+    assert.equal((await request("categories")).status,401);
     assert.equal((await request("products","GET",undefined,undefined,origin,"https://velshop.pages.dev")).status,403);
     assert.equal((await request("products","GET",undefined,undefined,"https://velshop.pages.dev")).status,404);
     assert.equal((await request("orders")).status,404);
@@ -67,6 +70,12 @@ try{
     };
     const cookieA=await login(emailA,passA),cookieB=await login(emailB,passB);
     assert.notEqual(cookieA,cookieB);
+    const ca=await (await request("categories","GET",undefined,cookieA)).json() as any;
+    assert(ca.data.some((x:any)=>x.id==="00000000-0000-4000-8000-00000000abcd"));
+    assert(!ca.data.some((x:any)=>x.name==="Inactive Fixture"));
+    assert.deepEqual(Object.keys(ca.data[0]).sort(),["id","level","name","nameEn","nameTh"]);
+    assert.equal((await request("categories","GET",undefined,cookieA,origin,"https://velshop.pages.dev")).status,403);
+    await assert.rejects(limited.query("SELECT * FROM public.categories"),{code:"42501"});
     const fA=fixtures[0]!,fB=fixtures[1]!;
     assert.equal((await (await request("shop","GET",undefined,cookieA)).json() as any).data.shops[0].id,fA.shop);
     assert.equal((await (await request("shop","GET",undefined,cookieB)).json() as any).data.shops[0].id,fB.shop);
@@ -89,6 +98,7 @@ try{
     await owner.query("UPDATE public.shops SET status='active' WHERE id=$1",[fA.shop]);
     const out=await request("logout","POST",{},cookieA);assert.equal(out.status,200);assert(out.headers.get("Set-Cookie")?.endsWith("Max-Age=0"));
     assert.equal((await request("me","GET",undefined,cookieA)).status,401);
+    assert.equal((await request("categories","GET",undefined,cookieA)).status,401);
     await owner.query("UPDATE velnox_seller_qa.accounts SET credential_version=credential_version+1 WHERE user_id=$1",[fB.uid]);
     assert.equal((await request("me","GET",undefined,cookieB)).status,401);
     for(let i=0;i<5;i++)assert.equal((await request("login","POST",{email:emailA,password:passA,turnstileToken:"bad"})).status,403);

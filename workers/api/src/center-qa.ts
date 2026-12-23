@@ -4,6 +4,7 @@
  * service binding; workers.dev and preview URLs must remain disabled.
  */
 import { createNeonClient, type IDatabaseClient } from "./core/database/db-client.js";
+import { loadCenterQaOverview } from "./modules/staff-auth/overview.js";
 import { CENTER_ORIGIN, CENTER_SESSION_COOKIE, StaffAuthService, type StaffPrincipal, clearStaffCookie } from "./modules/staff-auth/service.js";
 
 export const CENTER_INTERNAL_ORIGIN = "https://velnox-center-qa.internal";
@@ -18,7 +19,7 @@ export interface CenterQaEnv {
   CENTER_QA_MACHINE_CREDENTIALS?: string;
   CENTER_QA_PASSWORD_KEY?: string;
 }
-const METHOD = new Map([["status","GET"],["login","POST"],["me","GET"],["logout","POST"]]);
+const METHOD = new Map([["status","GET"],["login","POST"],["me","GET"],["overview","GET"],["logout","POST"]]);
 const COOKIE=/^[0-9a-f]{64}$/;
 const MAX=4096;
 const EMAIL=/^[a-z0-9._%+-]{1,64}@[a-z0-9.-]*example\.invalid$/;
@@ -63,7 +64,8 @@ function user(p:StaffPrincipal){
 }
 function safeError(err:unknown){
   const status=typeof err==="object"&&err&&"status" in err?err.status:undefined;
-  if(status===401||status===403)return denied();
+  if(status===401)return denied();
+  if(status===403)return failure(403,"FORBIDDEN","Center access is not permitted.");
   if(status===429)return failure(429,"RATE_LIMITED","Try again later.");
   // Distinguish service dependencies without exposing raw errors, SQL or credentials.
   if(err instanceof Error && (err.name==="NotSupportedError" || err.name==="OperationError" || /PBKDF2|iterations/i.test(err.message)))
@@ -113,6 +115,11 @@ export function createCenterQaWorker(dbFactory:(databaseUrl:string,environment:s
         return Response.json({success:true,data:{user:user(result.principal)}},{headers:{...HEADERS,"Set-Cookie":result.cookie}});
       }
       const token=sessionCookie(req.headers.get("Cookie"));
+      if(route==="overview"){
+        if(!token)return denied();
+        const principal=await service.authenticate(token,CENTER_ORIGIN);
+        return Response.json({success:true,data:await loadCenterQaOverview(db,env.CENTER_QA_DATABASE_MARKER,token,principal)},{headers:HEADERS});
+      }
       if(route==="me"){
         if(!token)return denied();
         return Response.json({success:true,data:{user:user(await service.authenticate(token,CENTER_ORIGIN))}},{headers:HEADERS});

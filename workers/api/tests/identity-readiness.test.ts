@@ -1,7 +1,7 @@
 import { describe, expect, it } from "bun:test";
 import {identityReadiness} from "../src/modules/identity/readiness.js";
 const origin="https://velshop.pages.dev";
-const env={ENVIRONMENT:"production",JWT_SECRET:"fake-jwt-key-for-local-test-only-32characters",AUTH_RATE_LIMIT_KEY:"separate-local-rate-limit-fixture-32characters",AUTH_PASSWORD_ENABLED:"1",TURNSTILE_SECRET_KEY:"local-fixture-unused",DATABASE_URL:"postgresql://local-fixture.invalid/db"};
+const env={ENVIRONMENT:"production",JWT_SECRET:"fake-jwt-key-for-local-test-only-32characters",AUTH_RATE_LIMIT_KEY:"separate-local-rate-limit-fixture-32characters",AUTH_PASSWORD_ENABLED:"1",AUTH_PASSWORD_KDF_MODE:"native" as const,AUTH_PASSWORD_KDF_RUNTIME_VERIFIED:"1",TURNSTILE_SECRET_KEY:"local-fixture-unused",DATABASE_URL:"postgresql://local-fixture.invalid/db"};
 describe("identity release status with injected permission probe",()=>{
  it("does not call DB when disabled, missing keys, or wrong portal",async()=>{
   let calls=0;const probe=async()=>{calls++;return {login:true,signup:true};};
@@ -11,6 +11,7 @@ describe("identity release status with injected permission probe",()=>{
  it("reports only permission-tested capabilities, and requires separate approved sending flag",async()=>{
   const probe=async()=>({login:true,signup:true});
   expect((await identityReadiness(env,origin,probe)).passwordLogin).toBe(true);
+  expect((await identityReadiness({...env,AUTH_PASSWORD_KDF_RUNTIME_VERIFIED:"0"},origin,probe)).passwordLogin).toBe(false);
   expect((await identityReadiness(env,origin,probe)).verifiedSignup).toBe(false);
   const email={AUTH_EMAIL_SIGNUP_ENABLED:"1",AUTH_EMAIL_FROM:"verify@example.invalid",AUTH_EMAIL:{async send(){throw Error("no delivery in tests");}}};
   expect((await identityReadiness({...env,...email},origin,probe)).verifiedSignup).toBe(true);

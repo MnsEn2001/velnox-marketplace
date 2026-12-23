@@ -4,6 +4,7 @@ import {identitySecret,isTrustedAuthOrigin,isLocalIdentity} from "../../core/sec
 import {qaPasswordEmail,requireQaDatabase} from "./qa-database.js";
 import {qaGoogleConfig,GOOGLE_ORIGIN} from "./qa-google.js";
 import {configuredSignupMailer} from "./signup-mailer.js";
+import {passwordKdfReady} from "../../core/security/password-kdf.js";
 type Ready={serviceConfigured:boolean;staffLogin:false;legacySignup:false;passwordLogin:boolean;verifiedSignup:boolean;qaPasswordSignup?:boolean;qaGoogleLogin?:boolean};
 const disabled=():Ready=>({serviceConfigured:false,staffLogin:false,legacySignup:false,passwordLogin:false,verifiedSignup:false});
 type Probe=(env:Bindings)=>Promise<{login:boolean;signup:boolean;google?:boolean}>;
@@ -41,10 +42,11 @@ export async function identityReadiness(env:Bindings|undefined,origin:string|und
   const key=env.AUTH_RATE_LIMIT_KEY;
   if(!key||key.length<32||key===env.JWT_SECRET||!env.TURNSTILE_SECRET_KEY||/^[123]x0000/.test(env.TURNSTILE_SECRET_KEY))return disabled();
   const result=await probe(env);
-  const passwordLogin=result.login===true;
+  const sessionReady=result.login===true;
+  const passwordLogin=sessionReady&&passwordKdfReady(env);
   const qaPasswordSignup=passwordLogin&&result.signup===true&&!!qaPasswordEmail(env)&&origin==="https://velshop.pages.dev";
   const verifiedSignup=passwordLogin&&result.signup===true&&env.AUTH_QA_PASSWORD_SIGNUP!=="1"&&configuredSignupMailer(env)!==null;
-  const qaGoogleLogin=passwordLogin&&result.google===true&&origin===GOOGLE_ORIGIN&&!!qaGoogleConfig(env);
-  return {serviceConfigured:passwordLogin,staffLogin:false,legacySignup:false,passwordLogin,verifiedSignup,...(qaPasswordSignup?{qaPasswordSignup:true}: {}),...(qaGoogleLogin?{qaGoogleLogin:true}:{})};
+  const qaGoogleLogin=sessionReady&&result.google===true&&origin===GOOGLE_ORIGIN&&!!qaGoogleConfig(env);
+  return {serviceConfigured:passwordLogin||qaGoogleLogin,staffLogin:false,legacySignup:false,passwordLogin,verifiedSignup,...(qaPasswordSignup?{qaPasswordSignup:true}: {}),...(qaGoogleLogin?{qaGoogleLogin:true}:{})};
  }catch{return disabled();}
 }

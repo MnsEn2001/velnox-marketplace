@@ -12,6 +12,11 @@ export interface Bindings {
   DATABASE_URL?: string;
   JWT_SECRET?: string;
   AUTH_PASSWORD_ENABLED?: string;
+  AUTH_PASSWORD_KDF_MODE?: "native"|"neon-node";
+  AUTH_PASSWORD_KDF_RUNTIME_VERIFIED?: string;
+  AUTH_PASSWORD_KDF_URL?: string;
+  AUTH_PASSWORD_KDF_BRANCH?: string;
+  AUTH_PASSWORD_KDF_SECRET?: string;
   AUTH_RATE_LIMIT_KEY?: string;
   AUTH_EMAIL_FROM?: string;
   AUTH_EMAIL_SIGNUP_ENABLED?: string;

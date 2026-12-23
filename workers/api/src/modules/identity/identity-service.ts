@@ -1,6 +1,7 @@
 import type { AuthSessionData, AuthTokens, AuthUser, LoginInput, RegisterInput } from "@velnox/api-contract";
 import { signJwt } from "../../core/security/jwt.js";
-import { generateSecureToken, hashPassword, hashToken, verifyPassword } from "../../core/security/password.js";
+import { generateSecureToken, hashToken } from "../../core/security/password.js";
+import {nativePasswordHasher,type PasswordHasher} from "../../core/security/password-kdf.js";
 import type { IIdentityRepository } from "./identity-repository.js";
 import { assertMarketplaceRole } from "../../core/security/identity-policy.js";
 import type { UserRecord } from "./types.js";
@@ -11,6 +12,7 @@ export class IdentityService {
     private readonly jwtSecret: string,
     private readonly strictMarketplace = false,
     private readonly qaBuyerEmail?:string,
+    private readonly passwords:PasswordHasher=nativePasswordHasher,
   ) {}
 
   private emailEligible(user:UserRecord):boolean {
@@ -60,7 +62,7 @@ export class IdentityService {
       throw err;
     }
 
-    const passwordHash = await hashPassword(input.password);
+    const passwordHash = await this.passwords.hashPassword(input.password);
     const user = await this.repo.createUser({
       email: input.email,
       name: input.name,
@@ -90,7 +92,7 @@ export class IdentityService {
     // Use comparable password work even if the email does not exist; never reveal account state.
     const dummy="$pbkdf2-sha256$i=600000$"+"00".repeat(16)+"$"+"00".repeat(32);
     const stored=user?.password_hash||dummy;
-    const isValid=await verifyPassword(input.password,stored);
+    const isValid=await this.passwords.verifyPassword(input.password,stored);
     if(!user||!user.password_hash||!isValid||user.status!=="active"||(this.strictMarketplace&&!this.emailEligible(user))){
       throw Object.assign(new Error("Invalid email or password."),{status:401,code:"UNAUTHORIZED"});
     }

@@ -44,6 +44,7 @@ try{
  await ownerPool.query("GRANT USAGE ON SCHEMA public TO velnox_center_http_runtime");
  await ownerPool.query("GRANT SELECT(id,email,name,status,role) ON users TO velnox_center_http_runtime");
  await ownerPool.query("GRANT EXECUTE ON FUNCTION center_staff_login_user(text) TO velnox_center_http_runtime");
+ await ownerPool.query("GRANT EXECUTE ON FUNCTION center_qa_overview(text,text) TO velnox_center_http_runtime");
  await ownerPool.query("GRANT SELECT, UPDATE(last_totp_counter) ON center_staff_credentials TO velnox_center_http_runtime");
  await ownerPool.query("GRANT SELECT, INSERT, UPDATE(revoked_at) ON center_staff_sessions TO velnox_center_http_runtime");
  await ownerPool.query("GRANT SELECT, INSERT, UPDATE ON center_staff_login_windows TO velnox_center_http_runtime");
@@ -77,8 +78,27 @@ try{
  }
  const admin=await add(adminEmail,"center_admin"),owner=await add(ownerEmail,"owner"),staff=await add(staffEmail,"center_staff");
  await add(excludedEmail,"center_admin");
- await add("qa-customer@example.invalid","customer",false);
- await add("qa-seller@example.invalid","seller",false);
+ const customer=await add("qa-customer@example.invalid","customer",false);
+ const seller=await add("qa-seller@example.invalid","seller",false);
+ const pendingSeller=await add("qa-pending-seller@example.invalid","seller",false);
+ const outsideCustomer=await add("outside-customer@example.test","customer",false);
+ const outsideSeller=await add("outside-seller@example.test","seller",false);
+ const insertShop=async(id:string,scope:string,verification:string,status:string)=>{
+  const s=(await ownerPool.query("INSERT INTO sellers(user_id,business_name,business_type,verification_status) VALUES($1,'Fixture','individual',$2) RETURNING id",[id,verification])).rows[0].id;
+  return (await ownerPool.query("INSERT INTO shops(seller_id,name,slug,status) VALUES($1,'Fixture',$2,$3) RETURNING id",[s,scope,status])).rows[0].id;
+ };
+ const sh1=await insertShop(seller,"qa-overview-active","verified","active");
+ const sh2=await insertShop(pendingSeller,"qa-overview-inactive","pending","inactive");
+ const shOutside=await insertShop(outsideSeller,"outside-overview","verified","active");
+ const insertProduct=(shop:string,status:string)=>ownerPool.query(
+  "INSERT INTO products(shop_id,category_id,name,slug,price,status) VALUES($1,'00000000-0000-0000-0000-000000000001','Fixture',$2,12900,$3)",[shop,crypto.randomUUID(),status]);
+ await insertProduct(sh1,"published");await insertProduct(sh1,"pending_review");await insertProduct(sh2,"draft");await insertProduct(shOutside,"published");
+ const insertOrder=(shop:string,buyer:string,status:string,paymentStatus:string)=>ownerPool.query(
+  "INSERT INTO orders(order_number,user_id,shop_id,status,total_amount,shipping_address,payment_method,payment_status) VALUES($1,$2,$3,$4,12000,'{}'::jsonb,'sandbox',$5)",
+  [crypto.randomUUID(),buyer,shop,status,paymentStatus]);
+ await insertOrder(sh1,customer,"paid","paid");await insertOrder(sh2,customer,"pending_payment","unpaid");
+ await insertOrder(sh1,outsideCustomer,"paid","paid");await insertOrder(shOutside,customer,"paid","paid");
+ const overview={scope:"synthetic_prelaunch",buyerCount:1,sellerCount:2,verifiedSellerCount:1,pendingSellerCount:1,shopCount:2,activeShopCount:1,productCount:3,draftProductCount:1,pendingProductCount:1,publishedProductCount:1,orderCount:2,paidOrderCount:1};
  const code=await staffTotpCode(seed,Math.floor(Date.now()/30000));
  const login=(email:string=adminEmail)=>({email,password:generated.get(email)??password,totp:code});
  r=await req("status");assert.equal(r.status,200);assert.deepEqual((await json(r)).data,{serviceConfigured:true,staffLogin:true});
@@ -90,6 +110,14 @@ try{
  assert.equal((await req("login","POST",{...login(),password:"X".repeat(5000)})).status,400);
  assert.equal((await req("users","GET")).status,404);
  assert.equal((await req("role-grant","POST",{})).status,404);
+ assert.equal((await req("overview")).status,401);
+ assert.equal((await req("overview","GET",undefined,{Origin:"https://velseller.pages.dev"})).status,403);
+ assert.equal((await req("overview","POST",{})).status,405);
+ assert.equal((await req("overview?scope=all")).status,404);
+ assert.equal((await req("overview","GET",undefined,{Cookie:"velnox_session=buyer; __Host-velseller_staff=seller"})).status,401);
+ assert.equal((await runtimePool.query("SELECT * FROM center_qa_overview($1,$2)",[marker,"0".repeat(64)])).rowCount,0);
+ await assert.rejects(runtimePool.query("SELECT * FROM products"),{code:"42501"});
+ await assert.rejects(runtimePool.query("SELECT * FROM orders"),{code:"42501"});
  assert.equal((await req("me","GET",undefined,{Cookie:"velnox_session=buyer; __Host-velseller_staff=seller"})).status,401);
  assert.equal((await hitWorker("login","POST",login(),{Origin:"https://velseller.pages.dev"})).status,403);
  assert.equal((await hitWorker("status","GET",undefined,{},{ENVIRONMENT:"production"})).status,200);
@@ -122,22 +150,37 @@ try{
  r=await req("me","GET",undefined,{Cookie:"velnox_session=buyer; "+pair});assert.equal(r.status,200);assert.equal((await json(r)).data.user.role,"center_admin");
  assert.equal((await req("me","GET",undefined,{Cookie:pair+"; "+pair})).status,401);
  assert.equal((await req("me","GET",undefined,{Cookie:pair,Origin:"https://velseller.pages.dev"})).status,403);
+ r=await req("overview","GET",undefined,{Cookie:pair});assert.equal(r.status,200);
+ assert.deepEqual((await json(r)).data,overview);
+ assert.equal(r.headers.get("Cache-Control"),"no-store");
+ assert.equal(r.headers.get("Set-Cookie"),null);
+ assert.equal((await req("overview","GET",undefined,{Cookie:pair+"; "+pair})).status,401);
  const hash=await hashToken(token);
+ assert.equal((await runtimePool.query("SELECT * FROM center_qa_overview($1,$2)",["0".repeat(64),hash])).rowCount,0);
+ const projected=await centerQaGateway({request:makeRequest("overview","GET",undefined,{Cookie:pair}),env:{VELNOX_CENTER_QA:{fetch:async()=>Response.json({success:true,data:{...overview,rawAddress:"private",email:"private"}})}}});
+ assert.equal(projected.status,200);assert.deepEqual((await json(projected)).data,overview);
+ const bad=await centerQaGateway({request:makeRequest("overview","GET",undefined,{Cookie:pair}),env:{VELNOX_CENTER_QA:{fetch:async()=>Response.json({success:true,data:{...overview,paidOrderCount:300}})}}});
+ assert.equal(bad.status,503);
  assert.equal((await ownerPool.query("SELECT count(*)::int n FROM center_staff_sessions WHERE token_hash=$1",[hash])).rows[0].n,1);
  assert.equal((await ownerPool.query("SELECT count(*)::int n FROM center_staff_sessions WHERE token_hash=$1",[token])).rows[0].n,0);
  await assert.rejects(runtimePool.query("UPDATE users SET role='owner'"),{code:"42501"});
  await assert.rejects(runtimePool.query("UPDATE center_staff_credentials SET enabled=true"),{code:"42501"});
  r=await req("logout","POST",{},{Cookie:pair});assert.equal(r.status,200);assert.match(r.headers.get("Set-Cookie")!,/Max-Age=0$/);
  assert.equal((await req("me","GET",undefined,{Cookie:pair})).status,401);
+ assert.equal((await req("overview","GET",undefined,{Cookie:pair})).status,401);
  const own=await req("login","POST",login(ownerEmail));assert.equal(own.status,200);assert.equal((await json(own)).data.user.role,"owner");
  const ownPair=own.headers.get("Set-Cookie")!.split(";")[0]!;
+ r=await req("overview","GET",undefined,{Cookie:ownPair});assert.equal(r.status,200);assert.deepEqual((await json(r)).data,overview);
  await ownerPool.query("UPDATE users SET status='suspended' WHERE id=$1",[owner]);
  await ownerPool.query("UPDATE users SET status='active' WHERE id=$1",[owner]);
  assert.equal((await req("me","GET",undefined,{Cookie:ownPair})).status,401);
+ assert.equal((await req("overview","GET",undefined,{Cookie:ownPair})).status,401);
  const st=await req("login","POST",login(staffEmail));assert.equal(st.status,200);assert.equal((await json(st)).data.user.role,"center_staff");
  const stPair=st.headers.get("Set-Cookie")!.split(";")[0]!;
+ assert.equal((await req("overview","GET",undefined,{Cookie:stPair})).status,403);
+ assert.equal((await runtimePool.query("SELECT * FROM center_qa_overview($1,$2)",[marker,await hashToken(stPair.split("=")[1]!)])).rowCount,0);
  await ownerPool.query("UPDATE center_staff_credentials SET enabled=false WHERE user_id=$1",[staff]);
  assert.equal((await req("me","GET",undefined,{Cookie:stPair})).status,401);
  if(machine)Object.defineProperty(subtle,"deriveBits",{configurable:true,value:originalDerive});
- console.log("PASS Center Pages gateway → private Worker → real PostgreSQL ("+migrations+", "+(machine?"generated machine credential":"PBKDF2")+"): marker/readiness, admin/owner/staff, excluded/buyer/seller denials, exact host+origin+method/body, cookie-only response, TOTP replay race, session logout/revocation, runtime no self-grant.");
+ console.log("PASS Center Pages gateway → private Worker → real PostgreSQL ("+migrations+", "+(machine?"generated machine credential":"PBKDF2")+"): marker/readiness, admin/owner/staff, excluded/buyer/seller denials, exact host+origin+method/body, cookie-only response, TOTP replay race, session logout/revocation, runtime no self-grant; scoped overview counters, role/session/marker recheck, cross-scope orders/PII excluded, no base SELECT grants.");
 }finally{if(runtimePool)await runtimePool.end();await ownerPool.end();}

@@ -18,6 +18,7 @@ import { IdentityService } from "../modules/identity/identity-service.js";
 import { createNeonClient } from "../core/database/db-client.js";
 import { identitySecret, isLocalIdentity, identityUnavailable, isTrustedAuthOrigin } from "../core/security/identity-policy.js";
 import {identityReadiness} from "../modules/identity/readiness.js";
+import {passwordHasher,requirePasswordKdf} from "../core/security/password-kdf.js";
 import {verifyTurnstileToken,type AuthTurnstileAction} from "../core/security/turnstile.js";
 import {qaGoogleConfig,startQaGoogle,consumeQaGoogle,exchangeQaGoogleCode,resolveQaGoogleBuyer,GOOGLE_STATE_COOKIE,GOOGLE_ORIGIN,googleStateCookie} from "../modules/identity/qa-google.js";
 import {createQaPasswordBuyer} from "../modules/identity/qa-password-signup.js";
@@ -34,7 +35,7 @@ function getIdentityService(c: any): IdentityService {
   const env = c.env as Bindings | undefined;
   const jwtSecret=identitySecret(env);
   // Never share a DB service instance or credentials across requests/environments.
-  if(env?.DATABASE_URL)return new IdentityService(new SqlIdentityRepository(createNeonClient(env.DATABASE_URL,env.ENVIRONMENT),qaPasswordEmail(env)),jwtSecret,!isLocalIdentity(env),qaPasswordEmail(env));
+  if(env?.DATABASE_URL)return new IdentityService(new SqlIdentityRepository(createNeonClient(env.DATABASE_URL,env.ENVIRONMENT),qaPasswordEmail(env)),jwtSecret,!isLocalIdentity(env),qaPasswordEmail(env),passwordHasher(env));
 
   if (identityServiceInstance && cachedJwtSecret === jwtSecret) return identityServiceInstance;
 
@@ -79,12 +80,13 @@ async function rateLimit(c:any,action:AuthAction,subject:string) {
 }
 async function signupService(c:any) {
   identitySecret(c.env);
+  requirePasswordKdf(c.env);
   if(c.env?.AUTH_QA_PASSWORD_SIGNUP==="1")throw identityUnavailable();
   const mailer=configuredSignupMailer(c.env);
   if(!c.env?.DATABASE_URL||!mailer)throw identityUnavailable();
   const db=createNeonClient(c.env.DATABASE_URL,c.env.ENVIRONMENT);
   await requireQaDatabase(c.env,db);
-  return {service:new EmailSignupService(db,mailer),accepts:mailer.accepts};
+  return {service:new EmailSignupService(db,mailer,passwordHasher(c.env)),accepts:mailer.accepts};
 }
 authRoutes.get("/status",async c=>c.json({success:true,data:await identityReadiness(c.env,c.req.header("Origin"))}));
 const verifyEmailSchema=emailSchema.refine(value=>value.length<=254);
@@ -123,6 +125,7 @@ async function handleRegister(c: any, isPasswordRegister = false) {
     const emailAllowed=qaPasswordEmail(c.env);
     if(!isPasswordRegister||!emailAllowed||c.req.header("Origin")!=="https://velshop.pages.dev")throw identityUnavailable();
     identitySecret(c.env);
+    requirePasswordKdf(c.env);
     const body=await c.req.json().catch(()=>null);
     const schema=z.object({email:verifyEmailSchema,name:z.string().trim().min(1).max(100),password:passwordSchema.min(15).max(128),turnstileToken:z.string().min(1).max(2048)}).strict();
     const checked=schema.safeParse(body);
@@ -133,7 +136,7 @@ async function handleRegister(c: any, isPasswordRegister = false) {
     await requireQaDatabase(c.env,db);
     await rateLimit(c,"email_start",emailAllowed); // registration shares the existing signup throttle
     await requireTurnstile(c,body,"password_register");
-    if(!await createQaPasswordBuyer(db,c.env,{email,name,password}))return c.json({success:false,error:{code:"CONFLICT",message:"Account already exists."}},409);
+    if(!await createQaPasswordBuyer(db,c.env,{email,name,password},passwordHasher(c.env)))return c.json({success:false,error:{code:"CONFLICT",message:"Account already exists."}},409);
     return c.json({success:true,data:{message:"Test account created; sign in to continue."}},201);
   }
   const rawBody = (await c.req.json().catch(() => ({}))) || {};
@@ -169,6 +172,7 @@ async function handleLogin(c: any) {
   const rawBody = (await c.req.json().catch(() => ({}))) || {};
   const email = typeof rawBody.email === "string" ? rawBody.email.trim().toLowerCase() : "";
 
+  requirePasswordKdf(c.env);
   const checked = loginInputSchema.safeParse({...rawBody,email});
   if(!checked.success||checked.data.password.length>128)return c.json({success:false,error:{code:"VALIDATION_ERROR",message:"Invalid login details."}},400);
   await rateLimit(c,"login",checked.data.email);
