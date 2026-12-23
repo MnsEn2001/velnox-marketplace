@@ -5,6 +5,7 @@ import {hashToken} from "../core/security/password.js";
 import {verifyTurnstileToken} from "../core/security/turnstile.js";
 import {SqlAuthRateLimiter} from "../modules/identity/rate-limiter.js";
 import {provisionalKdfReadiness,provisionalPasswordHasher} from "../modules/identity/provisional-password-kdf.js";
+import {PrimaryMarketplaceAccounts} from "../modules/identity/primary-marketplace-accounts.js";
 import {ProvisionalBuyerAccounts} from "../modules/identity/provisional-buyer.js";
 import type {Bindings,Variables} from "../types.js";
 
@@ -29,13 +30,24 @@ export function createProvisionalSellerPortal(deps:{
   if(new URL(c.req.url).origin!==inside||c.req.header("X-Velnox-Provisional-Seller-Gateway")!=="1"||
      c.req.header("Origin")!==canonical||c.req.header("Authorization"))return reject(403,"FORBIDDEN");
   const env=c.env,key=env.AUTH_RATE_LIMIT_KEY;
-  if(env.AUTH_PROVISIONAL_SIGNUP_ENABLED!=="1"||env.AUTH_PROVISIONAL_SELLER_SANDBOX!=="1"||env.AUTH_PROVISIONAL_SELLER_WEB!=="1"||
+  const primary=env.AUTH_PRIMARY_MARKETPLACE_ENABLED==="1";
+  if(env.AUTH_PROVISIONAL_SIGNUP_ENABLED!=="1"||(!primary&&env.AUTH_PROVISIONAL_SELLER_SANDBOX!=="1")||env.AUTH_PROVISIONAL_SELLER_WEB!=="1"||
      !env.AUTH_PROVISIONAL_DATABASE_URL||!key||key.length<32||
      [env.JWT_SECRET,env.AUTH_PASSWORD_KDF_SECRET,env.TURNSTILE_SECRET_KEY,env.AUTH_PROVISIONAL_PASSWORD_PEPPER].includes(key)||
      !env.TURNSTILE_SECRET_KEY||/^[123]x0000/.test(env.TURNSTILE_SECRET_KEY))return reject(503,"UNAVAILABLE");
   try{
    const kdf=provisionalKdfReadiness(env);
    const db=(deps.db??(e=>createNeonClient(e.AUTH_PROVISIONAL_DATABASE_URL!,e.ENVIRONMENT)))(env);
+   if(primary&&kdf.mode!=="pgcrypto-bcrypt12")return reject(503,"UNAVAILABLE");
+   if(operation==="status"&&primary){
+    const ready=(await db.query<{ready:boolean}>(`SELECT
+      has_function_privilege(to_regprocedure('velnox_marketplace_auth.my_shop(text,text)'),'EXECUTE')
+      AND has_function_privilege(to_regprocedure('velnox_marketplace_auth.test_payment_balance(text,text)'),'EXECUTE')
+      AND has_function_privilege(to_regprocedure('velnox_marketplace_auth.issue_session(uuid,text,text,text)'),'EXECUTE')
+      AND has_function_privilege(to_regprocedure('velnox_marketplace_auth.password_lookup(text)'),'EXECUTE')
+      AND has_function_privilege(to_regprocedure('velnox_marketplace_auth.revoke_session(text,text)'),'EXECUTE') AS ready`)).rows[0]?.ready;
+    return ready?ok({enabled:true,turnstileRequired:true,accountType:"marketplace"}):reject(503,"UNAVAILABLE");
+   }
    if(operation==="status"){
     const {rows}=await db.query<{ready:boolean}>(`SELECT
       has_function_privilege(to_regprocedure('velnox_provisional_seller.portal_summary(text)'),'EXECUTE')
@@ -43,8 +55,14 @@ export function createProvisionalSellerPortal(deps:{
           to_regprocedure('velnox_provisional_kdf.bcrypt12(text,text)'),'EXECUTE')) AS ready`,[kdf.mode==="pgcrypto-bcrypt12"]);
     return rows[0]?.ready?ok({enabled:true,turnstileRequired:true}):reject(503,"UNAVAILABLE");
    }
-   const accounts=new ProvisionalBuyerAccounts(db,provisionalPasswordHasher(env,db),kdf.dummy);
+   const passwords=provisionalPasswordHasher(env,db);
+   const primaryAccounts=primary?new PrimaryMarketplaceAccounts(db,passwords,kdf.dummy):null;
+   const accounts=primaryAccounts??new ProvisionalBuyerAccounts(db,passwords,kdf.dummy);
    async function summary(token:string){
+    if(primaryAccounts){
+      const shop=await primaryAccounts.shop("seller-web",token);
+      return shop?{shop,accountType:"marketplace",balance:await primaryAccounts.testBalance("seller-web",token)}:null;
+    }
     const {rows}=await db.query<{summary:unknown}>("SELECT velnox_provisional_seller.portal_summary($1) AS summary",[await hashToken(token)]);
     return rows[0]?.summary??null;
    }

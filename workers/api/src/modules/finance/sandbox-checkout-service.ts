@@ -16,12 +16,13 @@ const asBatch=(r:BatchRow):SandboxBatch=>{
  return {id:r.id,amountSatang,currency:"THB",expiresAt:new Date(r.expires_at).toISOString(),testOnly:true};
 };
 
-/** Uses the same primary schema as marketplace orders, but ONLY test delivery offers,
- * test-only batches and test Stripe records. Not wired to public routes.
+/** Uses canonical marketplace orders, items and stock. Only payment is simulated.
+ * Legacy QA uses isolated delivery offers; primary mode requires configured rates.
+ * Do not wire to public routes until primary payment-environment migration is applied.
  */
 export class SandboxCheckoutService {
  private readonly shipping:BuyerShippingService;
- constructor(private readonly db:IDatabaseClient){this.shipping=new BuyerShippingService(db,true);}
+ constructor(private readonly db:IDatabaseClient,private readonly mode:"legacy-qa"|"primary"="legacy-qa"){this.shipping=new BuyerShippingService(db,mode==="legacy-qa");}
  private async lookup(userId:string,quoteId:string){
   return (await this.db.query<BatchRow>("SELECT * FROM sandbox_checkout_batches WHERE user_id=$1 AND quote_id=$2 AND is_test",[userId,quoteId])).rows[0];
  }
@@ -33,7 +34,7 @@ export class SandboxCheckoutService {
     // The quote is owner-scoped; separately check the fresh account role and active status.
     const buyer=(await tx.query("SELECT id FROM users WHERE id=$1 AND role='customer' AND status='active' FOR SHARE",[userId])).rows[0];
     if(!buyer)fail("BUYER_REQUIRED","An active buyer is required.",403);
-    if(!quote.testOnly||!quote.total)throw Error("Complete sandbox quote required");
+    if(quote.testOnly!==(this.mode==="legacy-qa")||!quote.total)throw Error("Complete matching delivery quote required");
     const amount=money(quote.total),n=Number(amount);
     if(!Number.isSafeInteger(n)||n<=0||n>99999999)fail("INVALID_TOTAL","Sandbox order amount outside supported range.");
     // Stripe Checkout accepts expires_at between 30 minutes and 24 hours.
@@ -46,9 +47,9 @@ export class SandboxCheckoutService {
       const source=rows.filter(line=>line.shop_id===shop.shopId);
       if(!source.length)throw Error("Missing order lines");
       const snapshot=Object.fromEntries(["recipient_name","phone","line1","line2","subdistrict","district","city","state","postal_code","country"].map(k=>[k,address[k]??null]));
-      const order=(await tx.query<{id:string}>(`INSERT INTO orders(order_number,user_id,shop_id,total_amount,shipping_fee,discount_amount,shipping_address,payment_method,currency)
-         VALUES($1,$2,$3,$4,$5,$6,$7,'stripe','THB') RETURNING id`,
-        ["TEST-"+crypto.randomUUID(),userId,shop.shopId,money(shop.total),money(shop.shippingFee),money(shop.discount),JSON.stringify(snapshot)])).rows[0]!;
+      const order=(await tx.query<{id:string}>(`INSERT INTO orders(order_number,user_id,shop_id,total_amount,shipping_fee,discount_amount,shipping_address,payment_method,currency,payment_environment)
+         VALUES($1,$2,$3,$4,$5,$6,$7,'stripe','THB','stripe_sandbox') RETURNING id`,
+        [(this.mode==="primary"?"VL-":"TEST-")+crypto.randomUUID(),userId,shop.shopId,money(shop.total),money(shop.shippingFee),money(shop.discount),JSON.stringify(snapshot)])).rows[0]!;
       await tx.query("INSERT INTO sandbox_checkout_batch_orders(batch_id,order_id) VALUES($1,$2)",[batch.id,order.id]);
       // Existing payments.payment_intent_id is unique; a single hosted session
       // covers several orders. Provider reference belongs to the parent batch.
@@ -139,7 +140,7 @@ export class SandboxCheckoutService {
    if(commit&&!event.paymentIntentId)fail("EVENT_MISMATCH","Payment intent required.");
    // Lock and reconcile all order/payment lines before transitioning anything.
    const orderRows=await tx.query<{id:string;amount:string;status:string;payment_status:string}>(`SELECT o.id,o.total_amount::text AS amount,o.status,o.payment_status FROM sandbox_checkout_batch_orders bo
-      JOIN orders o ON o.id=bo.order_id WHERE bo.batch_id=$1 AND o.user_id=$2 ORDER BY o.id FOR UPDATE OF o`,[batch.id,batch.user_id]);
+      JOIN orders o ON o.id=bo.order_id WHERE bo.batch_id=$1 AND o.user_id=$2 AND o.payment_environment='stripe_sandbox' ORDER BY o.id FOR UPDATE OF o`,[batch.id,batch.user_id]);
    if(!orderRows.rows.length||orderRows.rows.some(o=>o.status!=="pending_payment"||o.payment_status!=="unpaid")||
      orderRows.rows.reduce((sum,o)=>sum+BigInt(o.amount),0n)!==BigInt(batch.amount_satang))fail("ORDER_MISMATCH","Order reconciliation failed.");
    const orderIds=orderRows.rows.map(o=>o.id);

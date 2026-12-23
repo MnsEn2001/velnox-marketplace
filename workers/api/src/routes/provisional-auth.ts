@@ -6,6 +6,7 @@ import {hashToken} from "../core/security/password.js";
 import {verifyTurnstileToken} from "../core/security/turnstile.js";
 import {SqlAuthRateLimiter} from "../modules/identity/rate-limiter.js";
 import {provisionalKdfReadiness,provisionalPasswordHasher} from "../modules/identity/provisional-password-kdf.js";
+import {PrimaryMarketplaceAccounts} from "../modules/identity/primary-marketplace-accounts.js";
 import {ProvisionalBuyerAccounts} from "../modules/identity/provisional-buyer.js";
 import type {Bindings,Variables} from "../types.js";
 
@@ -39,6 +40,21 @@ export function createProvisionalAuthRoutes(deps:{
     try{
       const kdf=provisionalKdfReadiness(env);
       const db=(deps.db??(e=>createNeonClient(e.AUTH_PROVISIONAL_DATABASE_URL!,e.ENVIRONMENT)))(env);
+      const primary=env.AUTH_PRIMARY_MARKETPLACE_ENABLED==="1";
+      if(primary&&kdf.mode!=="pgcrypto-bcrypt12")return reject(503,"UNAVAILABLE");
+      if(operation==="status"&&primary){
+        const ready=(await db.query<{ready:boolean}>(`SELECT
+          has_function_privilege(to_regprocedure('velnox_marketplace_auth.register_buyer(text,text,text)'),'EXECUTE')
+          AND has_function_privilege(to_regprocedure('velnox_marketplace_auth.password_lookup(text)'),'EXECUTE')
+          AND has_function_privilege(to_regprocedure('velnox_marketplace_auth.issue_session(uuid,text,text,text)'),'EXECUTE')
+          AND has_function_privilege(to_regprocedure('velnox_marketplace_auth.principal(text,text)'),'EXECUTE')
+          AND has_function_privilege(to_regprocedure('velnox_marketplace_auth.revoke_session(text,text)'),'EXECUTE')
+          AND has_function_privilege(to_regprocedure('velnox_marketplace_auth.enroll_shop(text,text)'),'EXECUTE')
+          AND has_function_privilege(to_regprocedure('velnox_marketplace_auth.my_shop(text,text)'),'EXECUTE')
+          AND has_function_privilege(to_regprocedure('velnox_marketplace_auth.test_payment_balance(text,text)'),'EXECUTE')
+          AND has_function_privilege(to_regprocedure('velnox_provisional_kdf.bcrypt12(text,text)'),'EXECUTE') AS ready`)).rows[0]?.ready;
+        return ready?ok({enabled:true,turnstileRequired:true,accountType:"marketplace"}):reject(503,"UNAVAILABLE");
+      }
       if(operation==="status"){
         const readiness=await db.query<{ready:boolean}>(`SELECT to_regclass('velnox_provisional.accounts') IS NOT NULL
           AND to_regclass('velnox_provisional.sessions') IS NOT NULL AND to_regclass('public.auth_rate_windows') IS NOT NULL
@@ -52,11 +68,25 @@ export function createProvisionalAuthRoutes(deps:{
         return readiness.rows[0]?.ready?ok({enabled:true,turnstileRequired:true}):reject(503,"UNAVAILABLE");
       }
       if(operation==="seller"||operation==="seller-enroll"){
-        if(surface!=="web"||env.AUTH_PROVISIONAL_SELLER_SANDBOX!=="1")return reject(404,"NOT_FOUND");
+        if(surface!=="web"||(!primary&&env.AUTH_PROVISIONAL_SELLER_SANDBOX!=="1"))return reject(404,"NOT_FOUND");
         const tokens=(c.req.header("Cookie")??"").split(";").map(v=>v.trim()).filter(v=>v.startsWith(cookieName+"="));
         const token=tokens.length===1?tokens[0]?.slice(cookieName.length+1):undefined;
         if(!token||!opaque.test(token))return reject(401,"UNAUTHORIZED");
         const digest=await hashToken(token);
+        if(primary){
+          const accounts=new PrimaryMarketplaceAccounts(db,provisionalPasswordHasher(env,db),kdf.dummy);
+          if(!await accounts.account("web",token))return reject(401,"UNAUTHORIZED");
+          if(operation==="seller"){const balance=await accounts.testBalance("web",token);return ok({shop:await accounts.shop("web",token),accountType:"marketplace",balanceAvailable:balance!==null,balance});}
+          if(!/^application\/json(?:;|$)/i.test(c.req.header("Content-Type")??""))return reject(400,"VALIDATION_ERROR");
+          const body=await c.req.json().catch(()=>null);
+          const name=typeof body?.name==="string"?body.name.trim():"";
+          if(!body||Object.keys(body).length!==2||body.acceptPaymentTestOnly!==true||name.length<2||name.length>80||/[\u0000-\u001f\u007f]/u.test(name))return reject(400,"VALIDATION_ERROR");
+          const ip=c.req.header("CF-Connecting-IP");
+          if(!ip||!/^[0-9a-f:.]{3,45}$/i.test(ip))return reject(503,"UNAVAILABLE");
+          if(!await new SqlAuthRateLimiter(db,key).consume("email_start",ip,"marketplace-seller:"+digest))return reject(429,"RATE_LIMITED");
+          const shop=await accounts.enroll(token,name);
+          return shop?ok({shop,accountType:"marketplace",balanceAvailable:true,balance:await accounts.testBalance("web",token)}):reject(401,"UNAUTHORIZED");
+        }
         if(operation==="seller"){
           const session=(await db.query<{active:boolean}>(`SELECT EXISTS (
             SELECT 1 FROM velnox_provisional.sessions s JOIN velnox_provisional.accounts a
@@ -81,7 +111,8 @@ export function createProvisionalAuthRoutes(deps:{
         const {rows}=await db.query<{shop:unknown}>("SELECT velnox_provisional_seller.enroll($1,$2) AS shop",[digest,name]);
         return rows[0]?.shop?ok({shop:rows[0].shop,balanceAvailable:false}):reject(401,"UNAUTHORIZED");
       }
-      const service=new ProvisionalBuyerAccounts(db,deps.passwords?.(env)??provisionalPasswordHasher(env,db),kdf.dummy);
+      const passwords=deps.passwords?.(env)??provisionalPasswordHasher(env,db);
+      const service=primary?new PrimaryMarketplaceAccounts(db,passwords,kdf.dummy):new ProvisionalBuyerAccounts(db,passwords,kdf.dummy);
       if(operation==="register"||operation==="login"){
         if(c.req.header("Authorization")||!/^application\/json(?:;|$)/i.test(c.req.header("Content-Type")??""))return reject(400,"VALIDATION_ERROR");
         const body=await c.req.json().catch(()=>null);

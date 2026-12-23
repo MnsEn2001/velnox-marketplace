@@ -237,5 +237,28 @@ try{
  await checkout.applyVerifiedEvent({...expire,eventId:"evt_buynow_expire",batchId:buyBatch.id,sessionId:buySession.sessionId,amountSatang:buyBatch.amountSatang});
  assert((await stocks()).rows.every((r:any)=>r.total_quantity===9&&r.reserved_quantity===0));
  assert.equal((await exec("SELECT count(*)::int n FROM sandbox_seller_credits")).rows[0].n,2);
+ // Payment-only sandbox: real product, actual canonical shipping offer, real order
+ // and stock; provider event deliberately injected only in this disposable cluster.
+ const actualOffer=id();
+ await exec("INSERT INTO platform_delivery_offers(id,shop_id,carrier_code,service_code,carrier_name,service_name,postal_prefix,fee_satang,min_days,max_days,valid_until,active,is_test) VALUES($1,$2,'canonical','standard','Configured carrier','Standard','10',4500,2,4,now()+interval '1 day',true,false)",[actualOffer,a]);
+ const primaryShipping=new BuyerShippingService(db,false),primaryCheckout=new SandboxCheckoutService(db,"primary");
+ const primaryQuote=await primaryShipping.quote(buyer,{addressId:address,buyNow:{productId:p1,quantity:1},selections:[{shopId:a,offerId:actualOffer}]});
+ assert.equal(primaryQuote.testOnly,false);assert.equal(primaryQuote.total,"145.00");assert(primaryQuote.quoteId);
+ await assert.rejects(checkout.prepare(buyer,primaryQuote.quoteId!),{code:"QUOTE_INVALID"});
+ const primaryBatch=await primaryCheckout.prepare(buyer,primaryQuote.quoteId!);
+ const primarySession={...session,sessionId:"cs_test_primaryPayment1"};
+ await primaryCheckout.attachSession(buyer,primaryBatch.id,primarySession);
+ const primaryOrder=(await exec("SELECT o.id,o.order_number,o.payment_environment,o.user_id,o.shop_id FROM orders o JOIN sandbox_checkout_batch_orders b ON b.order_id=o.id WHERE b.batch_id=$1",[primaryBatch.id])).rows[0];
+ assert(primaryOrder.order_number.startsWith("VL-"));assert.equal(primaryOrder.payment_environment,"stripe_sandbox");assert.equal(primaryOrder.user_id,buyer);assert.equal(primaryOrder.shop_id,a);
+ assert.equal((await exec("SELECT offer_id FROM order_buyer_delivery WHERE order_id=$1",[primaryOrder.id])).rows[0].offer_id,actualOffer);
+ await primaryCheckout.applyVerifiedEvent({...evt,batchId:primaryBatch.id,sessionId:primarySession.sessionId,amountSatang:primaryBatch.amountSatang,eventId:"evt_primary_paid",paymentIntentId:"pi_primary_sandbox"});
+ assert.equal((await exec("SELECT total_quantity FROM products WHERE id=$1",[p1])).rows[0].total_quantity,8);
+ assert.equal((await exec("SELECT credited_satang::text n FROM sandbox_seller_credits WHERE order_id=$1",[primaryOrder.id])).rows[0].n,"10000");
+ await assert.rejects(exec("UPDATE orders SET payment_environment='live' WHERE id=$1",[primaryOrder.id]),{code:"23514"});
+ await assert.rejects(exec("UPDATE orders SET status='shipped' WHERE id=$1",[primaryOrder.id]),{code:"23514"});
+ await assert.rejects(exec("INSERT INTO seller_settlements(seller_id,shop_id,order_id,gross_amount,platform_fee,net_amount) SELECT seller_id,id,$2,10000,0,10000 FROM shops WHERE id=$1",[a,primaryOrder.id]),{code:"23514"});
+ assert.equal((await exec("SELECT count(*)::int n FROM seller_settlements")).rows[0].n,0);
+ assert.equal((await routeRequest("/web/status","GET",cookie,undefined,{...bindings,AUTH_PRIMARY_MARKETPLACE_ENABLED:"1"})).status,503);
+ console.log("PASS payment-only sandbox: canonical order, actual configured delivery, canonical stock, simulated credit; no settlement, dispatch or mode conversion.");
  console.log("PASS Sandbox checkout PostgreSQL: exact two-shop amounts, owner/quote scope, concurrent retry one batch, order-linked variant reservations, signed-event adapter inputs, pending async stock hold, atomic rollback on stock mismatch, successful duplicate race once, variant debit, late failure harmless, verified expiry releases, paid-after-expiry rejected, only selected cart consumed, exact simulated seller credit with no real settlement.");
 }finally{await pool.end();}

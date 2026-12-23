@@ -159,6 +159,7 @@ function Auth() {
   const provisional = typeof window !== "undefined" && window.location.origin === "https://velshop.pages.dev" && searchParams.get("qa") !== "1";
   const qaPilot=!provisional&&qaAuthOnly&&(searchParams.get("qa")==="1"||buyerQaCommerce);
   const [provisionalEnabled,setProvisionalEnabled]=useState(false);
+  const [primaryMarketplace,setPrimaryMarketplace]=useState(false);
   const [provisionalSession,setProvisionalSession]=useState<ProvisionalUser|null>(null);
   const [provisionalSessionLoading,setProvisionalSessionLoading]=useState(provisional);
   const [provisionalNotice,setProvisionalNotice]=useState(false);
@@ -230,13 +231,13 @@ function Auth() {
     const controller = new AbortController();
     let active = true;
     const timeout = setTimeout(() => controller.abort(), 10000);
-    setReadinessLoading(true);setProvisionalEnabled(false);
+    setReadinessLoading(true);setProvisionalEnabled(false);setPrimaryMarketplace(false);
     fetch(provisional ? provisionalPrefix+"/status" : `${apiBaseUrl}/auth/status`, {
       signal: controller.signal, credentials:"omit", cache:"no-store", redirect:"error",
     }).then(async res => {
       if (!res.ok) throw new Error("Service unavailable");
       const payload=await res.json();
-      if(provisional){if(active)setProvisionalEnabled(provisionalAvailable(payload));return;}
+      if(provisional){if(active){setProvisionalEnabled(provisionalAvailable(payload));setPrimaryMarketplace(payload?.success===true&&payload.data?.accountType==="marketplace");}return;}
       const actual=parseAuthReadiness(payload, firstPartyAuth && (qaAuthOnly ? qaPilot : !publicOnly));
       if(active)setReadiness(actual);
     }).catch(() => {if(active)setReadiness(unavailableAuth);})
@@ -618,7 +619,7 @@ function Auth() {
     return <div className="min-h-screen flex flex-col items-center justify-center bg-background px-4"><Card className="w-full max-w-md"><CardHeader><Logo/><CardTitle>เข้าสู่ระบบทดสอบสำเร็จ</CardTitle><CardDescription>บัญชีทดสอบบนฐานข้อมูลหลัก ยังไม่สามารถซื้อขายหรือเข้าถึงหลังบ้านได้</CardDescription></CardHeader><CardContent className="grid gap-3"><p>{qaSession.name}</p><p className="text-sm break-all">{qaSession.email}</p><p className="text-sm">บทบาท: {qaSession.role}</p>{error&&<p role="alert">{error}</p>}<Button disabled={qaSessionBusy} onClick={logoutQa}>ออกจากระบบทดสอบ</Button></CardContent></Card></div>;
   }
   if(provisional&&provisionalSession){
-    return <div className="min-h-screen flex flex-col items-center justify-center bg-background px-4"><Card className="w-full max-w-md"><CardHeader><Logo/><CardTitle>{lang==="th"?"เข้าสู่ระบบแล้ว":"Signed in"}</CardTitle><CardDescription>{lang==="th"?"บัญชี Velnox ยังไม่ยืนยันอีเมล สิทธิ์การจองอีเมลหมดอายุใน 30 วัน ดูสินค้าและทดสอบเฉพาะ Sandbox เมื่อพร้อม ไม่รับชำระเงินจริงหรือเข้าถึงระบบส่วนตัว":"Email unverified. Email claim expires in 30 days. Browse and eligible Sandbox tests only; no real payments or private actions."}</CardDescription></CardHeader><CardContent className="grid gap-3"><p>{provisionalSession.name}</p><p className="text-sm break-all">{provisionalSession.email}</p><ProvisionalSellerEnroll thai={lang==="th"}/>{error&&<p role="alert">{error}</p>}<Button onClick={()=>navigate("/")}>{lang==="th"?"ดูสินค้า":"Browse products"}</Button><Button variant="outline" disabled={submitting} onClick={logoutProvisional}>{lang==="th"?"ออกจากระบบ":"Sign out"}</Button></CardContent></Card></div>;
+    return <div className="min-h-screen flex flex-col items-center justify-center bg-background px-4"><Card className="w-full max-w-md"><CardHeader><Logo/><CardTitle>{lang==="th"?"เข้าสู่ระบบแล้ว":"Signed in"}</CardTitle><CardDescription>{provisionalSession.accountType==="marketplace"?(lang==="th"?"บัญชี Velnox บนระบบหลัก ยังไม่ยืนยันอีเมล การชำระเงินจะใช้ Stripe โหมดทดสอบเท่านั้น":"Your marketplace account is active. Email verification is pending; only Stripe test payments are supported."):(lang==="th"?"บัญชี Velnox ยังไม่ยืนยันอีเมล สิทธิ์การจองอีเมลหมดอายุใน 30 วัน ดูสินค้าและทดสอบเฉพาะ Sandbox เมื่อพร้อม ไม่รับชำระเงินจริงหรือเข้าถึงระบบส่วนตัว":"Email unverified. Email claim expires in 30 days. Browse and eligible Sandbox tests only; no real payments or private actions.")}</CardDescription></CardHeader><CardContent className="grid gap-3"><p>{provisionalSession.name}</p><p className="text-sm break-all">{provisionalSession.email}</p><ProvisionalSellerEnroll thai={lang==="th"} primary={provisionalSession.accountType==="marketplace"}/>{error&&<p role="alert">{error}</p>}<Button onClick={()=>navigate("/")}>{lang==="th"?"ดูสินค้า":"Browse products"}</Button><Button variant="outline" disabled={submitting} onClick={logoutProvisional}>{lang==="th"?"ออกจากระบบ":"Sign out"}</Button></CardContent></Card></div>;
   }
   if (provisional ? provisionalSessionLoading : authLoading || isAuthenticated) {
     return (
@@ -781,7 +782,7 @@ function Auth() {
           </CardHeader>
 
           <CardContent className="grid gap-2.5 px-4 pb-3 pt-2.5">
-            {provisional&&<div role="status" className="rounded-squircle-sm bg-amber-50 px-3 py-2 text-xs text-amber-900">{lang==="th"?"บัญชี Velnox ยังไม่ยืนยันอีเมล สิทธิ์การจองอีเมลหมดอายุใน 30 วัน เปิดให้ดูสินค้าและทดสอบเฉพาะ Sandbox เมื่อพร้อม ไม่รับชำระเงินจริง":"Velnox account: email unverified. Email claim expires in 30 days. Browsing and eligible Sandbox tests only; no real payments."}</div>}
+            {provisional&&<div role="status" className="rounded-squircle-sm bg-amber-50 px-3 py-2 text-xs text-amber-900">{primaryMarketplace?(lang==="th"?"สมัครบัญชี Velnox บนระบบหลักได้โดยยังไม่ต้องยืนยันอีเมล ระบบไม่เรียกเก็บเงินจริง":"Create a Velnox marketplace account without email verification. No real payment charges."):(lang==="th"?"บัญชี Velnox ยังไม่ยืนยันอีเมล สิทธิ์การจองอีเมลหมดอายุใน 30 วัน เปิดให้ดูสินค้าและทดสอบเฉพาะ Sandbox เมื่อพร้อม ไม่รับชำระเงินจริง":"Velnox account: email unverified. Email claim expires in 30 days. Browsing and eligible Sandbox tests only; no real payments.")}</div>}
             {provisionalNotice&&<p role="status" className="text-xs text-brand-strong">{lang==="th"?"รับคำขอสมัครแล้ว หากเป็นบัญชีใหม่ กรุณาเข้าสู่ระบบ":"Registration request accepted. If this was a new account, please sign in."}</p>}
             {qaPilot&&<div role="status" className="rounded-squircle-sm bg-amber-50 px-3 py-2 text-xs text-amber-900">สำหรับทดสอบเท่านั้น: ใช้บัญชีที่ได้รับอนุญาตบนฐานข้อมูลหลัก ยังไม่รับชำระเงินจริง ห้ามใช้รหัสผ่านที่ใช้กับบริการอื่น{qaPasswordSignup&&" · สมัครโดยไม่ยืนยันว่าเป็นเจ้าของอีเมล"}</div>}
             {!readinessLoading && !modeAvailable && <div role="status" className="rounded-squircle-sm bg-slate-100 px-3 py-2 text-xs text-slate-600">{t(isCenter ? "auth.staffUnavailable" : "auth.serviceUnavailable")}</div>}
@@ -1039,9 +1040,20 @@ function Auth() {
 export default function AuthPage() {
   const portal = portalQaKind(typeof window === "undefined" ? "" : window.location.hostname,
     import.meta.env.VITE_PORTAL_QA_AUTH === "1");
-  return (
-    <Suspense>
-      {typeof window!=="undefined"&&window.location.origin==="https://velseller.pages.dev"&&new URLSearchParams(window.location.search).get("sandbox")==="1" ? <ProvisionalSellerAuth/> : portal ? <PortalQaAuth portal={portal} /> : <Auth />}
-    </Suspense>
-  );
+  const seller = typeof window !== "undefined" && window.location.origin === "https://velseller.pages.dev";
+  const query = typeof window === "undefined" ? new URLSearchParams() : new URLSearchParams(window.location.search);
+  const pilot = query.get("qa") === "1";
+  const explicit = seller&&(query.get("marketplace")==="1"||query.get("sandbox")==="1");
+  const [marketplace,setMarketplace] = useState<boolean|null>(seller&&!pilot&&!explicit?null:false);
+  useEffect(()=>{
+    if(!seller||pilot||explicit)return;
+    const controller=new AbortController();
+    const timer=setTimeout(()=>{controller.abort();setMarketplace(false);},10000);
+    fetch("/api/auth/provisional-seller/status",{credentials:"same-origin",cache:"no-store",redirect:"error",signal:controller.signal})
+      .then(async r=>{const data=r.ok?await r.json():null;if(!controller.signal.aborted)setMarketplace(data?.success===true&&data.data?.enabled===true&&data.data?.accountType==="marketplace");})
+      .catch(()=>{if(!controller.signal.aborted)setMarketplace(false);}).finally(()=>clearTimeout(timer));
+    return()=>{clearTimeout(timer);controller.abort();};
+  },[seller,pilot,explicit]);
+  if(marketplace===null)return <main className="flex min-h-screen items-center justify-center bg-background"><Loader2 className="size-6 animate-spin text-muted-foreground"/></main>;
+  return <Suspense>{explicit||marketplace?<ProvisionalSellerAuth/>:portal?<PortalQaAuth portal={portal}/>:<Auth/>}</Suspense>;
 }

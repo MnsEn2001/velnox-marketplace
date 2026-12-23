@@ -259,6 +259,68 @@ try{
     await assert.rejects(client.query("SELECT velnox_provisional_kdf.bcrypt12($1,$2)",["aa".repeat(32),"$2a$04$"+".".repeat(53)]),{code:"22023"});
   }finally{await client.query("RESET ROLE");}
   console.log("PASS bcrypt12 transport: real pgcrypto, unknown dummy, prehash-only parameters, four-slot capacity and EXECUTE-only KDF role");
+  for(const migration of ["0003_commerce_core.sql","0011_buyer_shipping.sql","0016_sandbox_checkout.sql","0025_sandbox_seller_credits.sql","0033_primary_marketplace_accounts.sql","0035_primary_seller_test_balance.sql"])await client.query(readFileSync("database/clean-migrations/"+migration,"utf8"));
+  webEnv.AUTH_PRIMARY_MARKETPLACE_ENABLED="1";
+  webEnv.AUTH_PROVISIONAL_PASSWORD_PEPPER="ab".repeat(32);
+  const primaryEmail="primary-marketplace@example.invalid",primaryPass="PrimaryPass8";
+  assert.equal((await call("auth","status")).status,200);
+  const register=await call("auth","register",{email:primaryEmail,name:"Primary Buyer",password:primaryPass,turnstileToken:"password_register"});
+  assert.equal(register.status,202);
+  const primaryRecord=(await client.query("SELECT id,role,email_verified_at,password_hash FROM public.users WHERE email=$1",[primaryEmail])).rows[0];
+  assert(primaryRecord);assert.equal(primaryRecord.role,"customer");assert.equal(primaryRecord.email_verified_at,null);assert.equal(primaryRecord.password_hash,null);
+  assert.equal((await client.query("SELECT count(*)::int AS n FROM velnox_provisional.accounts WHERE email=$1",[primaryEmail])).rows[0].n,0);
+  assert.equal((await call("auth","register",{email:primaryEmail,name:"Takeover Attempt",password:"AttackerPass1",turnstileToken:"password_register"})).status,202);
+  const primaryLogin=await call("auth","login",{email:primaryEmail,password:primaryPass,turnstileToken:"password_login"});
+  assert.equal(primaryLogin.status,200);
+  const primaryCookie=primaryLogin.headers.get("Set-Cookie")!.split(";")[0]!;
+  assert.equal((await primaryLogin.json()).data.user.accountId,primaryRecord.id);
+  const primaryMobile=await call("mobile-auth","login",{email:primaryEmail,password:primaryPass,turnstileToken:"mobile_password_login"});
+  assert.equal(primaryMobile.status,200);
+  const nativePrimary=(await primaryMobile.json()).data;
+  assert.equal(nativePrimary.user.accountId,primaryRecord.id);
+  assert.equal((await call("mobile-auth","me",undefined,{Authorization:"Bearer "+nativePrimary.accessToken})).status,200);
+  const primaryHeaders={Cookie:primaryCookie};
+  assert.equal((await call("auth","seller-enroll",{name:"Primary Shop",acceptSandboxOnly:true},primaryHeaders)).status,400);
+  const realShopResponse=await call("auth","seller-enroll",{name:"Primary Shop",acceptPaymentTestOnly:true},primaryHeaders);
+  assert.equal(realShopResponse.status,200);
+  const realShop=(await realShopResponse.json()).data.shop;
+  assert.equal(realShop.verificationStatus,"unverified");
+  assert.equal((await client.query("SELECT count(*)::int AS n FROM public.shops s JOIN public.sellers e ON e.id=s.seller_id WHERE s.id=$1 AND e.user_id=$2",[realShop.id,primaryRecord.id])).rows[0].n,1);
+  assert.equal((await client.query("SELECT count(*)::int AS n FROM velnox_provisional_seller.shops WHERE name='Primary Shop'")).rows[0].n,0);
+  assert.equal((await call("auth","seller-enroll",{name:"Do Not Rename",acceptPaymentTestOnly:true},primaryHeaders)).status,200);
+  const primaryShopRead=await call("auth","seller",undefined,primaryHeaders);
+  assert.equal((await primaryShopRead.json()).data.shop.name,"Primary Shop");
+  // Auth origin isolation continues to hold with the canonical ID.
+  assert.equal((await call("mobile-auth","me",undefined,primaryHeaders)).status,403);
+  assert.equal((await call("auth","me",undefined,{Authorization:"Bearer "+nativePrimary.accessToken})).status,403);
+  const sellerPrimary=await sellerCall("login",{email:primaryEmail,password:primaryPass,turnstileToken:"seller-login"});
+  assert.equal(sellerPrimary.status,200);
+  const primarySellerData=(await sellerPrimary.json()).data;
+  assert.equal(primarySellerData.shop.id,realShop.id);
+  assert.deepEqual(primarySellerData.balance,{currency:"THB",testOnly:true,withdrawable:false,totalSatang:"0"});
+  const sellerPrimaryCookie=sellerPrimary.headers.get("Set-Cookie")!.split(";")[0]!;
+  assert.equal((await sellerCall("me",undefined,{Cookie:sellerPrimaryCookie})).status,200);
+  assert.equal((await call("auth","me",undefined,{Cookie:sellerPrimaryCookie})).status,401);
+  await client.query("UPDATE public.users SET status='suspended' WHERE id=$1",[primaryRecord.id]);
+  assert.equal((await call("auth","me",undefined,primaryHeaders)).status,401);
+  assert.equal((await sellerCall("me",undefined,{Cookie:sellerPrimaryCookie})).status,401);
+  await client.query("UPDATE public.users SET status='active' WHERE id=$1",[primaryRecord.id]);
+  // An existing verified or admin email is never claimed by these functions.
+  await client.query("INSERT INTO public.users(email,name,role,email_verified_at) VALUES('existing-admin@example.invalid','Admin','center_admin',now())");
+  const fake="$velnox-bcrypt12-hmac-v1$"+(await client.query("SELECT velnox_provisional_kdf.bcrypt12($1,NULL) AS hash",["cd".repeat(32)])).rows[0].hash;
+  assert.equal((await client.query("SELECT velnox_marketplace_auth.register_buyer($1,$2,$3) AS id",["existing-admin@example.invalid","Attacker",fake])).rows[0].id,null);
+  assert.equal((await client.query("SELECT velnox_marketplace_auth.register_buyer($1,$2,$3) AS id",[nativeEmail,"Cannot claim existing provisional",fake])).rows[0].id,null);
+  await client.query("CREATE ROLE primary_marketplace_runtime_test");
+  await client.query("GRANT USAGE ON SCHEMA velnox_marketplace_auth TO primary_marketplace_runtime_test");
+  await client.query("GRANT EXECUTE ON ALL FUNCTIONS IN SCHEMA velnox_marketplace_auth TO primary_marketplace_runtime_test");
+  await client.query("SET ROLE primary_marketplace_runtime_test");
+  try{
+    await assert.rejects(client.query("SELECT * FROM public.users"),{code:"42501"});
+    await assert.rejects(client.query("UPDATE public.users SET role='owner'"),{code:"42501"});
+    await assert.rejects(client.query("SELECT * FROM velnox_marketplace_auth.credentials"),{code:"42501"});
+    assert.equal((await client.query("SELECT * FROM velnox_marketplace_auth.password_lookup($1)",["existing-admin@example.invalid"])).rows.length,0);
+  }finally{await client.query("RESET ROLE");}
+  console.log("PASS primary marketplace: canonical users and shops, same web/mobile ID, separate seller session, no duplicate claim/privilege escalation");
   console.log("PASS canonical Pages -> Hono -> PostgreSQL auth: flag, same-origin cookie, native-only token, challenge actions, durable shared limits");
   console.log("PASS provisional PBKDF2 + real PostgreSQL: password floor, duplicate isolation, web/mobile sessions, logout, reclaim, no verified identity writes");
 }finally{await client.end();}

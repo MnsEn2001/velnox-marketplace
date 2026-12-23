@@ -10,7 +10,7 @@ const origin="https://velshop.pages.dev",privateOrigin="https://velnox-identity.
 const summary={"Cache-Control":"private, no-store","Referrer-Policy":"no-referrer","X-Content-Type-Options":"nosniff"};
 const reject=(status:number,code:string)=>Response.json({success:false,error:{code,message:"Sandbox checkout request could not be completed."}},{status,headers:summary});
 const ok=(data:unknown)=>Response.json({success:true,data},{headers:summary});
-const config=(e:Bindings)=>e.PROVISIONAL_SANDBOX_CHECKOUT_ENABLED==="1"&&e.STRIPE_MODE==="test"&&
+const config=(e:Bindings)=>e.AUTH_PRIMARY_MARKETPLACE_ENABLED!=="1"&&e.PROVISIONAL_SANDBOX_CHECKOUT_ENABLED==="1"&&e.STRIPE_MODE==="test"&&
  typeof e.PROVISIONAL_SANDBOX_DATABASE_URL==="string"&&e.PROVISIONAL_SANDBOX_DATABASE_URL!==e.DATABASE_URL&&
  e.PROVISIONAL_SANDBOX_DATABASE_URL!==e.AUTH_PROVISIONAL_DATABASE_URL&&
  /^rk_test_[A-Za-z0-9]+$/.test(e.PROVISIONAL_SANDBOX_STRIPE_KEY??"")&&
