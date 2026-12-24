@@ -1,6 +1,6 @@
 # Primary marketplace private text chat
 
-This migration and endpoint contract are **default-off**. They are separate from the legacy customer/seller chat and do not grant access to company/support conversations, message media, presence, push, or WebSockets. VelShop and VelSeller use their existing chat presentation primitives for primary text chat. Do not turn on a public feature until mobile clients and genuine identity paths are fully tested.
+This migration and endpoint contract are **default-off**. They are separate from the legacy customer/seller chat and do not grant access to company/support conversations, message media, presence, push, or WebSockets. VelShop and VelSeller use their existing chat presentation primitives for primary text chat. Original Kotlin Android and Flutter/iOS clients use native primary bearer transport. Do not turn on a public feature until genuine identity paths and platform verification are complete.
 
 ## API
 
@@ -23,4 +23,12 @@ The existing chat routes select primary mode for a marketplace buyer and canonic
 
 Run `scripts/verify-primary-chat-browser.cjs` against both Vite production-flag builds using local Playwright and Chromium (fixture canonical HTTPS responses replace all network). Covers unavailable/error vs empty, buyer/seller actual screen, old history, ambiguous send/retry exact client UUID, switching thread/account, shop and product CTA, no legacy chat requests and 320/390/768/1440 px. This is not a real customer conversation or live deployment.
 
-Next: implement native Android/iOS primary text chat wrappers and original screens. Complete genuine identity/permissions, actual migration/role deployment and independent negative authorization checks before opening. No legacy socket or media/support/read receipt/presence assumptions. No new provider or billing.
+## Native buyer clients
+
+Original Kotlin app: primary chat is a separate strict typed API with canonical buyer bearer-only routing, exact UUID and ownership checks, bounded payload, no automatic redirect or unsafe retry, cancellable OkHttp calls. Primary Messages/Conversation routes use the original inbox row, search field and bubbles, with no unsupported receipts, emoji or media. Store/product CTA requires a real shop UUID and uses the existing native sign-in gate. Foreground-only polling, lifecycle cancellation, owner/thread keys, limited paging and retry UUID. The old QA/legacy paths are unchanged.
+
+Flutter/iOS: Swift checks the primary account and exact owner before the scoped operation, retains bearer in Swift, checks exact token after result, strips all unapproved fields, and supports cancel-by-request-ID. Dart validates thread/message/cursor and owner, clears data/cancels on background, account or thread changes, polls only visible screen; text-only composer keeps retry UUID after ambiguous failure. Product card and account menu use existing app shell. Android installs original native app, not the Flutter preview.
+
+Local Android JVM tests cover exact canonical URL, bearer-only transport, account-switch fence, strict codec and ambiguous replay. Flutter tests cover codec, native method bridge, same retry UUID, failed send UI and in-flight cancel on dispose. A Linux build or Dart test is not real-device validation of native iOS; use macOS simulator CI before enabling. Do not distribute an unsigned APK or change the permanent Velnox signer.
+
+Next: run macOS simulator CI and Android verification at exact commit, provision the primary chat migration/least-privilege roles, independently verify canonical auth and role isolation with authorized test identities, and enable matching Pages/Worker flags only after those gates. No legacy socket or media/support/read receipt/presence assumptions. No new provider or billing.

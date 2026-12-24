@@ -6,8 +6,8 @@ const publicCatalogOrigin =
 
 class Product {
   const Product(this.name, this.satang,
-      {this.id = '', this.shopName = '', this.available, this.category = '', this.imageUrl});
-  final String name, id, shopName, category;
+      {this.id = '', this.shopId = '', this.shopName = '', this.available, this.category = '', this.imageUrl});
+  final String name, id, shopId, shopName, category;
   final int satang;
   final bool? available;
   final String? imageUrl;
@@ -74,6 +74,7 @@ class Catalog {
           : null;
       products.add(Product(item['name'] as String, (price * 100).round(),
           id: item['id'] as String,
+          shopId: item['shopId'] is String ? item['shopId'] as String : '',
           shopName:
               item['shopName'] is String ? item['shopName'] as String : '',
           category: item['categorySlug'] is String

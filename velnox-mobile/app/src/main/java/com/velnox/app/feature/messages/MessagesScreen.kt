@@ -296,7 +296,7 @@ fun MessagesScreen(
 }
 
 @Composable
-private fun MessagesSearchField(
+internal fun MessagesSearchField(
     query: String,
     onQueryChange: (String) -> Unit,
     onClear: () -> Unit,
@@ -362,7 +362,7 @@ private fun MessagesSearchField(
 }
 
 @Composable
-private fun ThreadRow(
+internal fun ThreadRow(
     thread: CustomerConversation,
     supportLabel: String,
     onClick: () -> Unit,
@@ -1715,7 +1715,7 @@ private fun SystemBubble(text: String) {
 }
 
 @Composable
-private fun InstagramBubble(
+internal fun InstagramBubble(
     text: String,
     incoming: Boolean,
     isSolo: Boolean,
@@ -1731,6 +1731,7 @@ private fun InstagramBubble(
     mediaUrl: String? = null,
     mediaType: String? = null,
     onMediaClick: ((url: String, type: String) -> Unit)? = null,
+    primaryText: Boolean = false,
 ) {
     val bubbleShape = getInstagramBubbleShape(
         incoming = incoming,
@@ -1849,7 +1850,7 @@ private fun InstagramBubble(
                         }
                     }
 
-                    if (text.isNotBlank() && text != "[รูปภาพ]" && text != "[วิดีโอ]") {
+                    if (text.isNotBlank() && (primaryText || text != "[รูปภาพ]" && text != "[วิดีโอ]")) {
                         Spacer(Modifier.height(4.dp))
                         Text(
                             text = text,
@@ -1974,7 +1975,7 @@ private fun InstagramBubble(
                             }
                         }
 
-                        if (text.isNotBlank() && text != "[รูปภาพ]" && text != "[วิดีโอ]") {
+                        if (text.isNotBlank() && (primaryText || text != "[รูปภาพ]" && text != "[วิดีโอ]")) {
                             Spacer(Modifier.height(4.dp))
                             Text(
                                 text = text,
@@ -2003,6 +2004,7 @@ private fun InstagramBubble(
                                     )
                                     Spacer(Modifier.width(4.dp))
                                 }
+                                if(!primaryText){
                                 val statusTick = when {
                                     isFailed -> "!"
                                     isPending -> "✓"
@@ -2018,6 +2020,7 @@ private fun InstagramBubble(
                                         else -> Color.White.copy(alpha = 0.9f)
                                     },
                                 )
+                                }
                             }
                         }
                     }
@@ -2146,7 +2149,7 @@ private fun CustomerConversation.displayTitle(supportLabel: String): String = wh
     else -> supportLabel
 }
 
-private fun initialsOf(name: String): String =
+internal fun initialsOf(name: String): String =
     name.trim()
         .split(" ")
         .filter { it.isNotBlank() }
@@ -2155,7 +2158,7 @@ private fun initialsOf(name: String): String =
         .joinToString("")
         .ifEmpty { "V" }
 
-private fun formatChatTimestamp(millis: Long?, locale: Locale): String {
+internal fun formatChatTimestamp(millis: Long?, locale: Locale): String {
     if (millis == null || millis <= 0L) return ""
     return SimpleDateFormat("HH:mm", locale).format(Date(millis))
 }

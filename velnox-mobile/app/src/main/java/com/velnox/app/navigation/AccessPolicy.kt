@@ -103,7 +103,7 @@ object AccessPolicy {
 
         key == "checkout" -> LoginReason.Checkout
         key.startsWith("order:") -> LoginReason.Orders
-        key == "messages" || key.startsWith("thread:") -> LoginReason.Messages
+        key == "messages" || key.startsWith("thread:") || key.startsWith("chat-shop:") -> LoginReason.Messages
         key == "settings" || key.startsWith("settings/") -> LoginReason.Account
         key == "wishlist" -> LoginReason.Account
 

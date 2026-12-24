@@ -93,6 +93,9 @@ import com.velnox.app.feature.market.MarketScreen
 import com.velnox.app.feature.messages.ConversationScreen
 import com.velnox.app.feature.messages.MessagesScreen
 import com.velnox.app.feature.messages.MessagesState
+import com.velnox.app.feature.messages.PrimaryMessagesScreen
+import com.velnox.app.feature.messages.PrimaryConversationScreen
+import com.velnox.app.feature.messages.PrimaryChatStartScreen
 import com.velnox.app.feature.notifications.NotificationCenterScreen
 import com.velnox.app.feature.notifications.NotificationsState
 import com.velnox.app.feature.orders.OrderDetailScreen
@@ -272,6 +275,7 @@ private fun VelnoxNavHost(
         if (BuildConfig.PRIMARY_MARKETPLACE_MODE && sessionState.user?.accountType == "marketplace") {
             AddressBookState.clear()
             cart.clear()
+            MessagesState.clear()
             AddressBookState.load(customer)
             cart.load(customer)
         } else if (sessionState.isAuthenticated && !BuildConfig.PRIMARY_MARKETPLACE_MODE) {
@@ -365,8 +369,10 @@ private fun VelnoxNavHost(
     /** The only way an overlay (including checkout) may open. */
     fun requestOverlay(key: String) {
         val reason = AccessPolicy.reasonForOverlay(key)
+        val primaryChat=key=="messages"||key.startsWith("thread:")||key.startsWith("chat-shop:")
+        if(BuildConfig.PRIMARY_MARKETPLACE_MODE&&primaryChat&&!sessionState.isAuthenticated){askForSignIn(LoginReason.Messages,overlayDestination(key));return}
         if (BuildConfig.PRIMARY_MARKETPLACE_MODE && (reason != null || key == "notifications") &&
-            !((key in setOf("settings",SettingsPage.Addresses.key,SettingsPage.EditProfile.key,"checkout","delivery-buy-now") || key.startsWith("order:")) && sessionState.user?.accountType == "marketplace")) {
+            !((key in setOf("settings",SettingsPage.Addresses.key,SettingsPage.EditProfile.key,"checkout","delivery-buy-now") || key.startsWith("order:") || primaryChat) && sessionState.user?.accountType == "marketplace")) {
             privateUnavailable()
             return
         }
@@ -789,7 +795,11 @@ private fun VelnoxNavHost(
                             onSignOut = ::signOut,
                         )
 
-                        "messages" -> MessagesScreen(
+                        "messages" -> if(BuildConfig.PRIMARY_MARKETPLACE_MODE){
+                            sessionState.user?.takeIf{it.accountType=="marketplace"}?.id?.let{owner->
+                                PrimaryMessagesScreen(owner,{requestOverlay("thread:$it")},{closeOverlay();requestTab(AppTab.Home)},::popOverlay)
+                            }
+                        }else MessagesScreen(
                             onOpenThread = { requestOverlay("thread:$it") },
                             onBrowseProducts = {
                                 closeOverlay()
@@ -867,6 +877,7 @@ private fun VelnoxNavHost(
                                     shopSlugOrId = overlay.removePrefix("shop:"),
                                     onBack = ::popOverlay,
                                     onOpenProduct = ::openProduct,
+                                    onContactSeller = if(BuildConfig.PRIMARY_MARKETPLACE_MODE) { id -> requestOverlay("chat-shop:$id") } else null,
                                 )
                             } else if (overlay.startsWith("product:")) {
                                 ProductDetailScreen(
@@ -875,8 +886,9 @@ private fun VelnoxNavHost(
                                     onOpenShop = ::openShop,
                                     onOpenProduct = ::openProduct,
                                     onContactSeller = { shopId, prodId ->
-                                        if (BuildConfig.PRIMARY_MARKETPLACE_MODE) privateUnavailable()
-                                        else if (!sessionState.isAuthenticated) {
+                                        if (BuildConfig.PRIMARY_MARKETPLACE_MODE) {
+                                            if(shopId.matches(Regex("^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$")))requestOverlay("chat-shop:$shopId") else privateUnavailable()
+                                        } else if (!sessionState.isAuthenticated) {
                                             askForSignIn(LoginReason.Messages, overlayDestination("shop:$shopId"))
                                         } else {
                                             scope.launch {
@@ -964,7 +976,7 @@ private fun VelnoxNavHost(
                                     SettingsDetailScreen(
                                         page = page,
                                         onBack = ::popOverlay,
-                                        onOpenSupportChat = { threadId -> requestOverlay("thread:$threadId") },
+                                        onOpenSupportChat = { threadId -> if(BuildConfig.PRIMARY_MARKETPLACE_MODE)privateUnavailable()else requestOverlay("thread:$threadId") },
                                     )
                                 } else if (overlay.startsWith("order:")) {
                                     if(BuildConfig.PRIMARY_MARKETPLACE_MODE){
@@ -992,8 +1004,16 @@ private fun VelnoxNavHost(
                                             }
                                         },
                                     )
+                                } else if (overlay.startsWith("chat-shop:") && BuildConfig.PRIMARY_MARKETPLACE_MODE) {
+                                    sessionState.user?.takeIf{it.accountType=="marketplace"}?.id?.let{owner->
+                                        PrimaryChatStartScreen(owner,overlay.removePrefix("chat-shop:"),{id->popOverlay();requestOverlay("thread:$id")},::popOverlay)
+                                    }
                                 } else if (overlay.startsWith("thread:")) {
-                                    ConversationScreen(
+                                    if(BuildConfig.PRIMARY_MARKETPLACE_MODE){
+                                        sessionState.user?.takeIf{it.accountType=="marketplace"}?.id?.let{owner->
+                                            PrimaryConversationScreen(owner,overlay.removePrefix("thread:"),::popOverlay)
+                                        }
+                                    }else ConversationScreen(
                                         threadId = overlay.removePrefix("thread:"),
                                         onOpenProduct = ::openProduct,
                                         onBack = ::popOverlay,

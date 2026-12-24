@@ -35,6 +35,7 @@ class AccessPolicyTest {
         assertEquals(LoginReason.Orders, AccessPolicy.reasonForOverlay("order:o-1"))
         assertEquals(LoginReason.Messages, AccessPolicy.reasonForOverlay("messages"))
         assertEquals(LoginReason.Messages, AccessPolicy.reasonForOverlay("thread:t-1"))
+        assertEquals(LoginReason.Messages, AccessPolicy.reasonForOverlay("chat-shop:shop-id"))
         assertEquals(LoginReason.Account, AccessPolicy.reasonForOverlay("settings"))
         assertEquals(LoginReason.Account, AccessPolicy.reasonForOverlay("settings/password"))
         assertEquals(LoginReason.Account, AccessPolicy.reasonForOverlay("wishlist"))
