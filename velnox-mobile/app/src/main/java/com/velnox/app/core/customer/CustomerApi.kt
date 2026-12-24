@@ -119,6 +119,8 @@ interface CustomerApi {
 
     /** `PUT /api/customer/notifications/read-all` */
     suspend fun markAllNotificationsRead(token: String): CustomerResult<Unit>
+    suspend fun dismissNotification(token:String,id:String):CustomerResult<Unit> = CustomerResult.Failed(CustomerError.Server)
+    suspend fun dismissAllNotifications(token:String):CustomerResult<Unit> = CustomerResult.Failed(CustomerError.Server)
 
     suspend fun primaryChatThreads(token:String,owner:String,cursor:String?=null):CustomerResult<PrimaryChatThreads> = CustomerResult.Failed(CustomerError.Server)
     suspend fun primaryChatMessages(token:String,owner:String,thread:String,cursor:String?=null):CustomerResult<PrimaryChatMessages> = CustomerResult.Failed(CustomerError.Server)

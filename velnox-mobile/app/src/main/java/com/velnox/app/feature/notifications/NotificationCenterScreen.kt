@@ -83,7 +83,7 @@ fun NotificationCenterScreen(
     val session = LocalSession.current
     val scope = rememberCoroutineScope()
 
-    LaunchedEffect(repository, session.state.isAuthenticated) {
+    LaunchedEffect(repository, session.state.user?.id, state) {
         if (repository != null && session.state.isAuthenticated) {
             state.load(repository)
         }
@@ -110,7 +110,7 @@ fun NotificationCenterScreen(
             confirmButton = {
                 TextButton(
                     onClick = {
-                        state.clearAll()
+                        if(repository!=null&&session.state.isAuthenticated){scope.launch{state.dismissRemote(repository)}}else if(!state.primary)state.clearAll()
                         showClearConfirmDialog = false
                     },
                 ) {
@@ -213,13 +213,16 @@ fun NotificationCenterScreen(
                             notification = notification,
                             onClick = {
                                 if (repository != null && session.state.isAuthenticated) {
-                                    scope.launch { state.markAsReadRemote(repository, notification.id) }
-                                } else {
+                                    scope.launch {
+                                        val result=state.markAsReadRemote(repository, notification.id)
+                                        if(result is com.velnox.app.core.customer.CustomerResult.Ok)notification.targetRoute?.let{onOpenRoute(it)}
+                                    }
+                                } else if(!state.primary) {
                                     state.markAsRead(notification.id)
+                                    notification.targetRoute?.let{onOpenRoute(it)}
                                 }
-                                notification.targetRoute?.let { onOpenRoute(it) }
                             },
-                            onDelete = { state.deleteNotification(notification.id) },
+                            onDelete = { if(repository!=null&&session.state.isAuthenticated){scope.launch{state.dismissRemote(repository,notification.id)}}else if(!state.primary)state.deleteNotification(notification.id) },
                         )
                     }
                 }

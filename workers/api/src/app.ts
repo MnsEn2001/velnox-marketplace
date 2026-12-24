@@ -23,6 +23,7 @@ import { primaryOrderReadRoutes } from "./routes/primary-order-reads.js";
 import { primaryTestPurchaseRoutes } from "./routes/primary-test-purchase.js";
 import { primaryCheckoutRoutes } from "./routes/primary-checkout.js";
 import { primaryDeliveryPreviewRoutes } from "./routes/primary-delivery-preview.js";
+import { primaryBuyerNotificationsRoutes } from "./routes/primary-buyer-notifications.js";
 import { primaryBuyerCartAddressRoutes } from "./routes/primary-buyer-cart-address.js";
 import { provisionalSellerPortal } from "./routes/provisional-seller-portal.js";
 import { provisionalSandboxRoutes } from "./routes/provisional-sandbox-checkout.js";
@@ -163,6 +164,7 @@ export function createApplication() {
   app.route("/api/primary-wishlist",primaryWishlistRoutes);
   app.route("/api/primary-checkout",primaryCheckoutRoutes);
   app.route("/api/primary-test-purchase",primaryTestPurchaseRoutes);
+  app.route("/api/primary-buyer",primaryBuyerNotificationsRoutes);
   app.route("/api/primary-buyer",primaryBuyerCartAddressRoutes);
   app.route("/api/primary-buyer",primaryBuyerProfileRoutes);
   app.route("/api/provisional-sandbox",provisionalSandboxRoutes);

@@ -23,4 +23,5 @@ port="$(node -e 'const s=require("node:net").createServer();s.listen(0,"127.0.0.
 "$pgbin/pg_ctl" -D "$work/pg" -l "$work/postgres.log" -o "-h 127.0.0.1 -p $port -k ''" -w start >/dev/null
 active=1
 node_modules/.bin/esbuild workers/api/src/routes/primary-chat.ts --bundle --platform=node --format=cjs --outfile="$work/chat.cjs" >/dev/null
-VELNOX_QA_CHAT_BUNDLE="$work/chat.cjs" VELNOX_QA_DISPOSABLE_CLUSTER=1 VELNOX_QA_LOCAL_PG_PORT="$port" node workers/api/tests/primary-chat-postgres.cjs
+node_modules/.bin/esbuild workers/api/src/routes/primary-buyer-notifications.ts --bundle --platform=node --format=cjs --outfile="$work/notifications.cjs" >/dev/null
+VELNOX_QA_NOTIFICATION_BUNDLE="$work/notifications.cjs" VELNOX_QA_CHAT_BUNDLE="$work/chat.cjs" VELNOX_QA_DISPOSABLE_CLUSTER=1 VELNOX_QA_LOCAL_PG_PORT="$port" node workers/api/tests/primary-chat-postgres.cjs

@@ -29,7 +29,7 @@ class PrimaryCustomerApi(client: OkHttpClient, private val accountOwnerProvider:
 
     private suspend fun <T> request(token: String, method: String, path: String, body: JSONObject? = null, expectedTestOwner:String? = null,
         parse: (JSONObject) -> T): CustomerResult<T> = withContext(Dispatchers.IO) {
-        val scopedCommerce=path=="cart"||path.startsWith("cart/")||path=="addresses"||path.startsWith("addresses/")||path.startsWith("shipping/")
+        val scopedCommerce=path=="cart"||path.startsWith("cart/")||path=="addresses"||path.startsWith("addresses/")||path.startsWith("shipping/")||path=="notifications"||path.startsWith("notifications/")
         val commerceOwner=if(scopedCommerce)ownerId()?.takeIf{uuid.matches(it)} else null
         if(scopedCommerce&&accountOwnerProvider!=null&&commerceOwner==null)return@withContext rejected()
         if(path.startsWith("test-purchase/")&&(expectedTestOwner==null||!uuid.matches(expectedTestOwner)||ownerId()!=expectedTestOwner))return@withContext rejected()
@@ -55,7 +55,7 @@ class PrimaryCustomerApi(client: OkHttpClient, private val accountOwnerProvider:
                 val json = JSONObject(res.body?.string() ?: return@withContext unavailable())
                 require(json.opt("success") == true)
                 val data = json.getJSONObject("data")
-                if(path.startsWith("shipping/")&&commerceOwner!=null&&data.opt("owner")!=commerceOwner)return@withContext rejected()
+                if((path.startsWith("shipping/")&&commerceOwner!=null||path=="notifications"||path.startsWith("notifications/"))&&(commerceOwner==null||data.opt("owner")!=commerceOwner))return@withContext rejected()
                 if(!path.startsWith("checkout/")&&!path.startsWith("test-purchase/")) require(data.opt("testOnly") == (path=="shipping/test-review"))
                 val parsed=parse(data)
                 if(expectedTestOwner!=null&&ownerId()!=expectedTestOwner||commerceOwner!=null&&ownerId()!=commerceOwner)return@withContext rejected()
@@ -279,9 +279,25 @@ class PrimaryCustomerApi(client: OkHttpClient, private val accountOwnerProvider:
     override suspend fun order(token: String, id: String): CustomerResult<CustomerOrder> = unavailable()
     override suspend fun cancelOrder(token: String, id: String): CustomerResult<Unit> = unavailable()
     override suspend fun reorder(token: String, orderId: String): CustomerResult<RemoteCart> = unavailable()
-    override suspend fun notifications(token: String): CustomerResult<List<CustomerNotification>> = unavailable()
-    override suspend fun markNotificationRead(token: String, id: String): CustomerResult<Unit> = unavailable()
-    override suspend fun markAllNotificationsRead(token: String): CustomerResult<Unit> = unavailable()
+    override suspend fun notifications(token: String): CustomerResult<List<CustomerNotification>> =
+        request(token,"GET","notifications") { data ->
+            val rows=data.getJSONArray("items");require(rows.length()<=100)
+            val result=(0 until rows.length()).map { i ->
+                val row=rows.getJSONObject(i);val type=row.getString("type");require(type in setOf("chat","order"))
+                val link=row.getString("link");require(link=="messages"&&type=="chat"||type=="order"&&link.startsWith("order:")&&uuid.matches(link.removePrefix("order:")))
+                require(row.opt("isRead") is Boolean)
+                CustomerNotification(row.id("id"),type,row.getString("title").take(120),row.getString("message").take(250),row.getLong("createdAt").also{require(it>0)},row.getBoolean("isRead"),link)
+            }
+            require(result.map{it.id}.distinct().size==result.size);result
+        }
+    private suspend fun notificationAction(token:String,action:String,id:String?=null):CustomerResult<Unit>{
+        if(id!=null&&!uuid.matches(id))return rejected()
+        return request(token,"POST","notifications/"+action,JSONObject().apply{if(id!=null)put("id",id)}){require(it.opt("updated")==true)}
+    }
+    override suspend fun markNotificationRead(token: String, id: String)=notificationAction(token,"read",id)
+    override suspend fun markAllNotificationsRead(token: String)=notificationAction(token,"read-all")
+    override suspend fun dismissNotification(token:String,id:String)=notificationAction(token,"dismiss",id)
+    override suspend fun dismissAllNotifications(token:String)=notificationAction(token,"dismiss-all")
     override suspend fun conversations(token: String): CustomerResult<List<CustomerConversation>> = unavailable()
     override suspend fun startConversation(
         token: String,

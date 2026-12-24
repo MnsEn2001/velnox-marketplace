@@ -9,6 +9,7 @@ import 'primary_profile.dart';
 import 'primary_orders.dart';
 import 'primary_chat.dart';
 import 'primary_wishlist.dart';
+import 'primary_notifications.dart';
 
 typedef SearchProducts = Future<List<Product>> Function(String);
 
@@ -319,6 +320,14 @@ class _MobileAccountButtonState extends State<MobileAccountButton> {
               '${signedUser['name'] ?? ''}\n${signedUser['email']}\n${signedUser["emailVerified"] == "false" ? "ยังไม่ได้ยืนยันอีเมล\n" : ""}\nชำระเงินเมื่อระบบพร้อม (Stripe Sandbox เท่านั้น)'),
           actions: [
             if (signedUser['accountType'] == 'marketplace') ...[
+              TextButton(
+                  onPressed: () {
+                    Navigator.pop(dialog, false);
+                    Navigator.of(context).push(MaterialPageRoute(
+                        builder: (_) => PrimaryNotificationsScreen(
+                            ownerId: signedUser['id']!)));
+                  },
+                  child: const Text('การแจ้งเตือน')),
               TextButton(
                   onPressed: () {
                     Navigator.pop(dialog, false);

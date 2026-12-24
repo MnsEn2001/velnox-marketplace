@@ -479,6 +479,12 @@ private final class QAMobileAuth: NSObject, UIImagePickerControllerDelegate, UIN
           amount >= 100,amount <= 99999900,amount % 100 == 0 else { unavailable(result);return }
         expectedBatch=batch;expectedAmount=amount
         path="checkout/order";method="POST";body=["batchId":batch]
+      case "notifications": path="notifications"
+      case "notificationRead","notificationDismiss":
+        guard let n=id(args["id"]) else {unavailable(result);return}
+        path=operation=="notificationRead" ? "notifications/read" : "notifications/dismiss";method="POST";body=["id":n]
+      case "notificationsReadAll","notificationsDismissAll":
+        path=operation=="notificationsReadAll" ? "notifications/read-all" : "notifications/dismiss-all";method="POST";body=[:]
       case "cart": path = "cart"
       case "addresses": path = "addresses"
       case "add":
@@ -543,7 +549,7 @@ private final class QAMobileAuth: NSObject, UIImagePickerControllerDelegate, UIN
           }catch{self.busy=false;self.unavailable(result);return}
         }
       }
-      self.request("provisional/commerce/" + path, body: requestBody, bearer: t.access, method: method, testPurchaseOwner:testPurchase ? id(owner["id"]) : nil,commerceOwner:(path=="cart"||path.hasPrefix("cart/")||path=="addresses"||path.hasPrefix("addresses/")||path.hasPrefix("shipping/")) ? expectedOwner : nil) { status, data in
+      self.request("provisional/commerce/" + path, body: requestBody, bearer: t.access, method: method, testPurchaseOwner:testPurchase ? id(owner["id"]) : nil,commerceOwner:(path=="cart"||path.hasPrefix("cart/")||path=="addresses"||path.hasPrefix("addresses/")||path.hasPrefix("shipping/")||path=="notifications"||path.hasPrefix("notifications/")) ? expectedOwner : nil) { status, data in
         self.busy = false
         if status == 401 && self.tokens?.access == t.access { self.tokens = nil }
         if (path == "shipping/quote" || path == "shipping/review" || path == "shipping/test-review") && status != 200 {
@@ -553,7 +559,7 @@ private final class QAMobileAuth: NSObject, UIImagePickerControllerDelegate, UIN
           return
         }
         guard (status == 200 || status == 201), let data = data,self.tokens?.access == t.access else { self.unavailable(result); return }
-        if path.hasPrefix("shipping/") && data["owner"] as? String != expectedOwner {self.unavailable(result);return}
+        if (path.hasPrefix("shipping/")||path=="notifications"||path.hasPrefix("notifications/")) && data["owner"] as? String != expectedOwner {self.unavailable(result);return}
         if orderRead {
           guard self.tokens?.access == t.access, let ownerId=owner["id"] else { self.unavailable(result);return }
           let fields=Set(["id","orderNumber","shopId","shopName","status","paymentStatus","paymentEnvironment","currency","totalSatang","shippingSatang","discountSatang","createdAt","carrierName","serviceName","items"])
@@ -640,6 +646,24 @@ private final class QAMobileAuth: NSObject, UIImagePickerControllerDelegate, UIN
             }
           }else{safe.removeValue(forKey:"shops")}
           result(safe);return
+        }
+        if path=="notifications" {
+          guard self.exactBool(data["testOnly"],false),let items=data["items"] as? [[String:Any]],items.count<=100 else{self.unavailable(result);return}
+          let fields=Set(["id","type","title","message","isRead","createdAt","link"])
+          var clean:[[String:Any]]=[];var ids=Set<String>()
+          for item in items {
+            guard let itemId=id(item["id"]),ids.insert(itemId).inserted,let kind=item["type"] as? String,
+              let title=item["title"] as? String,title.count<=120,let message=item["message"] as? String,message.count<=250,
+              let link=item["link"] as? String,(kind=="chat"&&link=="messages"||kind=="order"&&link.hasPrefix("order:")&&id(String(link.dropFirst(6))) != nil),
+              self.exactBool(item["isRead"],true)||self.exactBool(item["isRead"],false),
+              let created=item["createdAt"] as? Int,created>0 else{self.unavailable(result);return}
+            clean.append(item.filter{fields.contains($0.key)})
+          }
+          result(["testOnly":false,"ownerId":expectedOwner,"items":clean]);return
+        }
+        if path.hasPrefix("notifications/") {
+          guard self.exactBool(data["testOnly"],false),self.exactBool(data["updated"],true) else{self.unavailable(result);return}
+          result(["testOnly":false,"ownerId":expectedOwner,"updated":true]);return
         }
         // Only documented commerce fields, no session credential or arbitrary envelope.
         var safe: [String:Any] = ["testOnly":false,"ownerId":expectedOwner]

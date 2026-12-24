@@ -271,7 +271,8 @@ private fun VelnoxNavHost(
     val cartOwner = if (BuildConfig.PRIMARY_MARKETPLACE_MODE) sessionState.user?.takeIf{it.accountType=="marketplace"}?.id else null
     val cart = remember(cartOwner) { CartState(cartOwner, BuildConfig.PRIMARY_MARKETPLACE_MODE) }
     DisposableEffect(cart) { onDispose { if(BuildConfig.PRIMARY_MARKETPLACE_MODE)cart.clear() } }
-    val notifications = remember { NotificationsState() }
+    val notifications = remember(cartOwner) { NotificationsState(ownerId=cartOwner,primary=BuildConfig.PRIMARY_MARKETPLACE_MODE) }
+    DisposableEffect(notifications){onDispose{if(BuildConfig.PRIMARY_MARKETPLACE_MODE)notifications.clearAll()}}
     val searchState = remember { SearchState() }
     val tabStateHolder = rememberSaveableStateHolder()
 
@@ -287,6 +288,7 @@ private fun VelnoxNavHost(
             MessagesState.clear()
             AddressBookState.load(customer,cartOwner)
             cart.load(customer)
+            notifications.load(customer)
         } else if (sessionState.isAuthenticated && !BuildConfig.PRIMARY_MARKETPLACE_MODE) {
             AddressBookState.load(customer)
             cart.syncLocalAndLoad(customer)
