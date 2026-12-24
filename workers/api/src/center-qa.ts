@@ -159,24 +159,34 @@ export function createCenterQaWorker(dbFactory:(databaseUrl:string,environment:s
         return Response.json({success:true,data:{user:user(result.principal)}},{headers:{...HEADERS,"Set-Cookie":result.cookie}});
       }
       const token=sessionCookie(req.headers.get("Cookie"));
+      // A staff session can change in another tab. Bind business requests to
+      // the operator who reviewed the rendered data, while /me discovers identity.
+      const guarded=route==="overview"||route==="product-review"||route==="product-review/decision"||route.startsWith("product-review/media/")||route.startsWith("carrier-tariffs/");
+      const expected=req.headers.get("X-Velnox-Center-Actor");
+      const authenticateExpected=async()=>{
+        const actor=await service.authenticate(token!,CENTER_ORIGIN);
+        if(guarded&&!/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(expected??""))throw Object.assign(Error("Expected staff owner required"),{status:400});
+        if(guarded&&actor.sub!==expected)throw Object.assign(Error("Staff changed"),{status:403});
+        return actor;
+      };
       if(route.startsWith("carrier-tariffs/")){
         if(!carrierMode)return unavailable();
         if(!token)return denied();
-        const actor=await service.authenticate(token,CENTER_ORIGIN);
+        const actor=await authenticateExpected();
         const handler=route==="carrier-tariffs/list"?carrierTariffList:route==="carrier-tariffs/create"?carrierTariffCreate:carrierTariffDisable;
         return Response.json({success:true,data:await handler(db,marker,token,actor,body)},{headers:HEADERS});
       }
       if(route.startsWith("product-review/media/")){
         if(!mediaMode||!env.CENTER_PRIMARY_PRODUCT_MEDIA_BUCKET)return unavailable();
         if(!token)return denied();
-        const actor=await service.authenticate(token,CENTER_ORIGIN);
+        const actor=await authenticateExpected();
         if(!await centerProductMediaReady(db))return unavailable();
         return await centerProductMedia(db,marker,token,actor,body,route==="product-review/media/read",env.CENTER_PRIMARY_PRODUCT_MEDIA_BUCKET);
       }
       if(route==="product-review"||route==="product-review/decision"){
         if(!primaryReview&&!qaReview)return unavailable();
         if(!token)return denied();
-        const actor=await service.authenticate(token,CENTER_ORIGIN);
+        const actor=await authenticateExpected();
         if(mediaMode&&(!env.CENTER_PRIMARY_PRODUCT_MEDIA_BUCKET||!await centerProductMediaReady(db)))return unavailable();
         const data=route==="product-review"?await centerQaProductQueue(db,marker,token,actor,primaryReview):
           await centerQaReviewDecision(db,marker,token,actor,body,primaryReview,mediaMode);
@@ -185,7 +195,7 @@ export function createCenterQaWorker(dbFactory:(databaseUrl:string,environment:s
       if(route==="overview"){
         if(primaryMode)return unavailable(); // synthetic overview must not be exposed to real operators
         if(!token)return denied();
-        const principal=await service.authenticate(token,CENTER_ORIGIN);
+        const principal=await authenticateExpected();
         return Response.json({success:true,data:await loadCenterQaOverview(db,env.CENTER_QA_DATABASE_MARKER,token,principal)},{headers:HEADERS});
       }
       if(route==="me"){

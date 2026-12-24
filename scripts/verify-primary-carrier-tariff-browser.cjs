@@ -14,6 +14,7 @@ const offer="11111111-1111-4111-8111-111111111113",audit="11111111-1111-4111-811
   const json=(data,status=200)=>route.fulfill({status,json:{success:status===200,data}});
   if(url.pathname==="/api/center-qa/status")return json({serviceConfigured:true,staffLogin:true,identityScope:"primary_marketplace",carrierTariffs:true});
   if(url.pathname==="/api/center-qa/me")return json({user:actor});
+  if(url.pathname.startsWith("/api/center-qa/carrier-tariffs/"))assert.equal(req.headers()["x-velnox-center-actor"],actor.id);
   if(url.pathname==="/api/center-qa/carrier-tariffs/list")return json({scope:"primary_marketplace",shops:[shop],rates});
   if(url.pathname==="/api/center-qa/carrier-tariffs/create"){
    const v=req.postDataJSON();created.push(v);rates=[{id:offer,shopId:v.shopId,shopName:shop.name,carrierCode:v.carrierCode,serviceCode:v.serviceCode,carrierName:v.carrierName,serviceName:v.serviceName,postalPrefix:v.postalPrefix,feeBaht:v.feeBaht,minDays:v.minDays,maxDays:v.maxDays,validUntil:v.validUntil,active:true}];

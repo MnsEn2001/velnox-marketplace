@@ -12,12 +12,13 @@ const items=[id(4),id(5)].map((x,i)=>({id:x,contentType:"image/png",sizeBytes:pn
  const browser=await chromium.launch({executablePath:process.env.CHROMIUM_EXECUTABLE||undefined,args:["--no-sandbox"]});
  try{
  const context=await browser.newContext({viewport:{width:390,height:844},serviceWorkers:"block"});
- const decisions=[];let products=[product,empty],readFailure=true,imagesRead=0;
+ const decisions=[];let products=[product,empty],readFailure=true,imagesRead=0,swapBeforeDecision=false,mismatch=0;
  await context.route("**/*",async route=>{
   const req=route.request(),url=new URL(req.url());if(url.origin!==origin)return route.abort();
   const json=(data,status=200)=>route.fulfill({status,json:{success:status===200,data}});
   if(url.pathname==="/api/center-qa/status")return json({serviceConfigured:true,staffLogin:true,identityScope:"primary_marketplace",productReview:true,productReviewScope:"primary_marketplace",productMediaReview:true});
   if(url.pathname==="/api/center-qa/me")return json({user:actor});
+  if(url.pathname.startsWith("/api/center-qa/product-review")){assert.equal(req.headers()["x-velnox-center-actor"],actor.id);if(swapBeforeDecision&&url.pathname.endsWith("/decision")){swapBeforeDecision=false;mismatch++;assert.notEqual(req.headers()["x-velnox-center-actor"],id(99));return json(null,403)}}
   if(url.pathname==="/api/center-qa/product-review")return json({scope:"primary_marketplace",products});
   if(url.pathname==="/api/center-qa/product-review/media/list"){
    const {productId}=req.postDataJSON();return json({productId,items:productId===product.id?items:[]});
@@ -54,6 +55,11 @@ const items=[id(4),id(5)].map((x,i)=>({id:x,contentType:"image/png",sizeBytes:pn
  assert(await confirm.isDisabled());
  await checkbox.check();assert(await confirm.isEnabled());
  for(const width of [320,390,768,1440]){await page.setViewportSize({width,height:844});assert(await page.locator("html").evaluate(el=>el.scrollWidth<=el.clientWidth+1),"overflow at "+width);}
+ swapBeforeDecision=true;
+ const denied=page.waitForResponse(r=>r.url().endsWith("/product-review/decision"));
+ await confirm.click();assert.equal((await denied).status(),403);assert.equal(mismatch,1);assert.equal(decisions.length,0);
+ await panel.getByRole("alert").filter({hasText:/ยังยืนยันผลไม่ได้|Decision not confirmed/}).waitFor();
+ await choose(product.name);await checkbox.waitFor();await checkbox.check();
  await confirm.click();
  await panel.getByRole("listitem").filter({hasText:product.name}).waitFor({state:"detached"});
  assert.deepEqual(decisions[0],{productId:product.id,status:"published",reviewedAssets:items.map(x=>x.id)});
@@ -64,6 +70,6 @@ const items=[id(4),id(5)].map((x,i)=>({id:x,contentType:"image/png",sizeBytes:pn
  await checkbox.check();await confirm.click();
  await panel.getByText(/ไม่มีสินค้าจริงรอตรวจ|No pending marketplace products/).waitFor();
  assert.deepEqual(decisions[1],{productId:empty.id,status:"published",reviewedAssets:[]});
- console.log("PASS built VelCenter: failed photo fetch blocks confirmation; all decoded images and explicit review required; exact ordered IDs and empty gallery acknowledgement; responsive 320/390/768/1440");
+ console.log("PASS built VelCenter: failed photo fetch blocks confirmation; all decoded images and explicit review required; exact ordered IDs and empty gallery acknowledgement; cross-account decision rejected, responsive 320/390/768/1440");
  }finally{await browser.close();}
 })().catch(e=>{console.error(e);process.exitCode=1});

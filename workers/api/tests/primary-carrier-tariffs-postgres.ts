@@ -23,7 +23,8 @@ const origin="https://velcenter.pages.dev";
 const db:IDatabaseClient={async query<T>(sql:string,params?:unknown[]){const r=await runtime.query(sql,params);return {rows:r.rows as T[],rowCount:r.rowCount??0};},async transaction(){throw Error("No raw transaction expected");}};
 const worker=createCenterQaWorker(()=>db);
 const bridge={VELNOX_CENTER_QA:{fetch:(req:Request)=>worker.fetch(req,env)}};
-function call(route:string,body?:unknown,cookie?:string,source=origin){return centerQaGateway({request:new Request(origin+"/api/center-qa/"+route,{method:body===undefined?"GET":"POST",headers:{Origin:source,"Sec-Fetch-Site":"same-origin","CF-Connecting-IP":"192.0.2.10",...(body===undefined?{}:{"Content-Type":"application/json"}),...(cookie?{Cookie:cookie}:{})},...(body===undefined?{}:{body:JSON.stringify(body)})}),env:bridge});}
+const cookieActors=new Map<string,string>();
+async function call(route:string,body?:unknown,cookie?:string,source=origin,expectedActor?:string){const response=await centerQaGateway({request:new Request(origin+"/api/center-qa/"+route,{method:body===undefined?"GET":"POST",headers:{Origin:source,"Sec-Fetch-Site":"same-origin","CF-Connecting-IP":"192.0.2.10",...(body===undefined?{}:{"Content-Type":"application/json"}),...(cookie?{Cookie:cookie,...(expectedActor||cookieActors.has(cookie)?{"X-Velnox-Center-Actor":expectedActor??cookieActors.get(cookie)!}:{})}:{})},...(body===undefined?{}:{body:JSON.stringify(body)})}),env:bridge});if(route==="login"&&response.ok){const c=response.headers.get("Set-Cookie")?.split(";")[0];const actor=(await response.clone().json() as any).data?.user?.id;if(c&&actor)cookieActors.set(c,actor);}return response;}
 const one=async(sql:string,params:unknown[]=[])=> (await owner.query(sql,params)).rows[0];
 try{
  const migrations=process.env.VELNOX_QA_MIGRATION_LINEAGE??"database/clean-migrations";assert(["database/clean-migrations","workers/api/migrations"].includes(migrations));
@@ -65,6 +66,7 @@ try{
  const status=(await (await call("status")).json() as any).data;assert.equal(status.carrierTariffs,true);
  assert.equal((await call("carrier-tariffs/list",{})).status,401);
  assert.equal((await call("carrier-tariffs/create",rate,cookie,"https://velshop.pages.dev")).status,403);
+ assert.equal((await call("carrier-tariffs/create",rate,cookie,origin,randomUUID())).status,403);
  assert.equal((await call("carrier-tariffs/list",{},cookie)).status,403);
  await owner.query("INSERT INTO center_primary_carrier_tariff_grants(user_id,enabled) VALUES($1,true)",[operator]);
  await owner.query("GRANT SELECT(fee_satang) ON platform_delivery_offers TO velnox_center_primary_runtime");
@@ -107,7 +109,7 @@ try{
  const o=(await one("INSERT INTO orders(order_number,user_id,shop_id,total_amount,shipping_address,payment_method,payment_environment) VALUES($1,$2,$3,23000,'{}','sandbox','stripe_sandbox') RETURNING id",[randomUUID(),b.uid,sh])).id;
  await owner.query("INSERT INTO order_buyer_delivery(order_id,quote_id,shop_id,offer_id,carrier_code,service_code,carrier_name,service_name,fee_satang,min_days,max_days,selected_by_user_id) VALUES($1,$2,$3,$4,'fixture-carrier','std','Original','Original',3000,1,3,$5)",[o,q,sh,first,b.uid]);
  await assert.rejects(owner.query("UPDATE order_buyer_delivery SET offer_id=$1 WHERE order_id=$2",[replacement,o]),{code:"P0001"});
- await assert.rejects(owner.query("DELETE FROM platform_delivery_offers WHERE id=$1",[first]),{code:"23503"});
+ await assert.rejects(owner.query("DELETE FROM platform_delivery_offers WHERE id=$1",[first]),(e:any)=>["23001","23503"].includes(e.code)&&e.constraint==="order_buyer_delivery_offer_id_fkey");
  const selected=await one("SELECT offer_id,fee_satang,selected_by_user_id FROM order_buyer_delivery WHERE order_id=$1",[o]);assert.equal(selected.offer_id,first);assert.equal(Number(selected.fee_satang),3000);assert.equal(selected.selected_by_user_id,b.uid);
  console.log("PASS real-MFA Center -> private Pages gateway -> actual disposable PostgreSQL: default-off, explicit tariff grant, validated source, simultaneous creates, audit, disabled version and replacement, test uniqueness, buyer choice/whole-baht, no raw/commerce writes");
 }finally{await runtime.end();await owner.end();}

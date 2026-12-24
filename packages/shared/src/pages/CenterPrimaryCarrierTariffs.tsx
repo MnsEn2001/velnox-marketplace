@@ -28,8 +28,8 @@ export function tariffCreatePayload(d:Draft,sourceConfirmed:boolean,shops:Shop[]
  !integer(fee,0,100000)||!integer(min,1,60)||!integer(max,min,60)||!Number.isFinite(date)||date<=Date.now()+60000||date>Date.now()+366*86400000||!text(d.sourceReference,240)||!sourceConfirmed)return null;
  return {...d,carrierName:d.carrierName.trim(),serviceName:d.serviceName.trim(),sourceReference:d.sourceReference.trim(),feeBaht:fee,minDays:min,maxDays:max,validUntil:new Date(date).toISOString(),sourceConfirmed:true};
 }
-async function request(route:"list"|"create"|"disable",body:object,signal:AbortSignal){
- const r=await fetch("/api/center-qa/carrier-tariffs/"+route,{method:"POST",credentials:"same-origin",cache:"no-store",redirect:"error",headers:{"Content-Type":"application/json",Accept:"application/json"},body:JSON.stringify(body),signal});
+async function request(route:"list"|"create"|"disable",body:object,signal:AbortSignal,actor:string){
+ const r=await fetch("/api/center-qa/carrier-tariffs/"+route,{method:"POST",credentials:"same-origin",cache:"no-store",redirect:"error",headers:{"Content-Type":"application/json",Accept:"application/json","X-Velnox-Center-Actor":actor},body:JSON.stringify(body),signal});
  return {ok:r.ok,status:r.status,payload:await r.json().catch(()=>null)};
 }
 export default function CenterPrimaryCarrierTariffs({role,sessionId,thai,onExpired}:{role:string;sessionId:string;thai:boolean;onExpired:(value:null)=>void}){
@@ -41,7 +41,7 @@ export default function CenterPrimaryCarrierTariffs({role,sessionId,thai,onExpir
  useEffect(()=>{mounted.current=true;return()=>{mounted.current=false;};},[]);
  useEffect(()=>{if(!allowed)return;let active=true;const ctl=new AbortController();const timer=setTimeout(()=>ctl.abort(),15000);
  setList({session:sessionId});setChoice(null);setReason("");setConfirmed(false);
- request("list",filter&&id(filter)?{shopId:filter}:{},ctl.signal).then(r=>{
+ request("list",filter&&id(filter)?{shopId:filter}:{},ctl.signal,sessionId).then(r=>{
   if(!active)return;if(r.status===401){onExpired(null);return;}const data=r.ok&&r.payload?.success===true?parseTariffs(r.payload.data):null;setList(data?{session:sessionId,data}:{session:sessionId,error:true});
  }).catch(()=>{if(active)setList({session:sessionId,error:true});}).finally(()=>clearTimeout(timer));
  return()=>{active=false;clearTimeout(timer);ctl.abort();};},[allowed,sessionId,revision,filter,onExpired]);
@@ -50,7 +50,7 @@ export default function CenterPrimaryCarrierTariffs({role,sessionId,thai,onExpir
  const body=data?tariffCreatePayload(draft,confirmed,data.shops):null;
  async function write(route:"create"|"disable",payload:object,expected?:string){
   if(!allowed||writing.current||!data)return;writing.current=true;setBusy(true);setMessage(null);const actor=sessionId;
-  try{const r=await request(route,payload,AbortSignal.timeout(15000));if(!mounted.current||current.current!==actor)return;
+  try{const r=await request(route,payload,AbortSignal.timeout(15000),actor);if(!mounted.current||current.current!==actor)return;
    if(r.status===401){onExpired(null);return;}const v=r.payload?.data;
    if(r.ok&&r.payload?.success===true&&id(v?.offerId)&&id(v?.auditId)&&(!expected||v.offerId===expected)){setMessage("saved");setDraft(blank);setConfirmed(false);}
    else setMessage(r.status===409?"conflict":"failed");
