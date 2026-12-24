@@ -184,6 +184,17 @@ try{
  assert.equal(rr[0].id,rr[1].id);assert.equal(rr[0].amountSatang,41100);assert.equal(rr[0].status,"reserved");
  assert.equal(Number((await one("SELECT count(*) FROM public.orders WHERE user_id=$1 AND payment_environment='stripe_sandbox' AND status='pending_payment'",[a.id])).count),2);
  assert.equal(Number((await one("SELECT count(*) FROM public.payments WHERE user_id=$1 AND status='pending'",[a.id])).count),2);
+ // The in-app inbox derives only from actual primary Sandbox order records,
+ // not simulation ledger batches or raw payment/shipping addresses.
+ for(const f of ["0045_primary_order_reads.sql","0048_primary_buyer_seller_chat.sql","0063_primary_buyer_notifications.sql"])await owner.query(readFileSync(migrations+"/"+f,"utf8"));
+ const events=(await one("SELECT velnox_marketplace_auth.buyer_notifications_list($1,'web',$2) data",[a.token,a.id])).data;
+ assert.equal(events.items.length,2);
+ assert(events.items.every((e:any)=>e.type==="order"&&e.link.startsWith("order:")&&e.message.includes("Stripe Sandbox")));
+ assert(!JSON.stringify(events).includes("Fixture Lane"));
+ assert.equal((await one("SELECT velnox_marketplace_auth.buyer_notifications_list($1,'web',$2) data",[b.token,b.id])).data.items.length,0);
+ assert.equal((await one("SELECT velnox_marketplace_auth.buyer_notifications_list($1,'web',$2) data",[b.token,a.id])).data.error,"FORBIDDEN");
+ console.log("PASS primary Sandbox order activity derived with buyer isolation and no shipping/payment details");
+
  assert.equal(Number((await one("SELECT count(*) FROM public.order_buyer_delivery WHERE quote_id=$1 AND selected_by_user_id=$2",[q.quoteId,a.id])).count),2);
  assert.equal((await one("SELECT reserved_quantity FROM public.products WHERE id=$1",[first.p])).reserved_quantity,2);
  assert.equal((await one("SELECT reserved_quantity FROM public.products WHERE id=$1",[second.p])).reserved_quantity,1);

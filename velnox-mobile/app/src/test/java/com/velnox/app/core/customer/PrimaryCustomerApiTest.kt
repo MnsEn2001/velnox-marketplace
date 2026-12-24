@@ -122,4 +122,25 @@ class PrimaryCustomerApiTest {
         assertTrue(api.addresses(token) is CustomerResult.Failed)
         assertEquals(0,calls)
     }
+    @Test fun notificationsRequireExactOwnerAndRealBridgeReply()=runBlocking {
+        var currentOwner:String?=product
+        var responseOwner=product
+        val paths=mutableListOf<String>()
+        val api=PrimaryCustomerApi(OkHttpClient.Builder().addInterceptor{chain->
+            val req=chain.request();assertEquals(product,req.header("X-Velnox-Commerce-Owner"));assertEquals("Bearer $token",req.header("Authorization"))
+            val path=req.url.encodedPath.removePrefix("/api/mobile-auth/provisional/commerce/");paths+=path
+            val data=if(path=="notifications") """{"testOnly":false,"owner":"$responseOwner","items":[{"id":"$line","type":"chat","title":"New","message":"Activity","createdAt":1760000000000,"isRead":false,"link":"messages"}]}"""
+            else """{"testOnly":false,"owner":"$responseOwner","updated":true}"""
+            Response.Builder().request(req).protocol(Protocol.HTTP_1_1).code(200).message("ok").body("""{"success":true,"data":$data}""".toResponseBody("application/json".toMediaType())).build()
+        }.build(),accountOwnerProvider={currentOwner})
+        assertEquals("messages",(api.notifications(token) as CustomerResult.Ok).value.single().link)
+        assertTrue(api.markNotificationRead(token,line) is CustomerResult.Ok)
+        assertTrue(api.dismissNotification(token,line) is CustomerResult.Ok)
+        assertTrue(api.markAllNotificationsRead(token) is CustomerResult.Ok)
+        assertTrue(api.dismissAllNotifications(token) is CustomerResult.Ok)
+        responseOwner=addr
+        assertTrue(api.notifications(token) is CustomerResult.Failed)
+        currentOwner=null;assertTrue(api.notifications(token) is CustomerResult.Failed)
+        assertEquals(listOf("notifications","notifications/read","notifications/dismiss","notifications/read-all","notifications/dismiss-all","notifications"),paths)
+    }
 }

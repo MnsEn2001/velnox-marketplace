@@ -127,7 +127,7 @@ function ShopProfileOwner() {
   useEffect(() => {
     if (!isAuthenticated) return;
     let alive = true;
-    Promise.allSettled([myProfile(user?.accountType==="marketplace"?{expectedOwner:user.id}:undefined), myNotifications()])
+    Promise.allSettled([myProfile(user?.accountType==="marketplace"?{expectedOwner:user.id}:undefined), myNotifications(user?.accountType==="marketplace"?{expectedOwner:user.id}:undefined)])
       .then(([profileRes, notifRes]) => {
         if (!alive) return;
         if (profileRes.status === "fulfilled") {

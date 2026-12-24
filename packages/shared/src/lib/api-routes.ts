@@ -233,7 +233,7 @@ async function primaryCommerceRequest(expectedOwner:unknown, path:string, method
   if(typeof expectedOwner!=="string"||! /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(expectedOwner)||!same()||window.location.origin!=="https://velshop.pages.dev")throw new Error("Commerce session changed");
   const res=await fetch("/api/auth/provisional/commerce/"+path,{method,credentials:"same-origin",cache:"no-store",redirect:"error",headers:{"X-Velnox-Commerce-Owner":expectedOwner,...(body?{"Content-Type":"application/json"}:{})},...(body?{body:JSON.stringify(body)}:{})});
   if(!res.ok)await throwApiError(res,"Commerce unavailable");
-  const json=await res.json();if(!same()||json?.success!==true)throw new Error("Commerce session changed");
+  const json=await res.json();if(!same()||json?.success!==true||(path==="notifications"||path.startsWith("notifications/"))&&json.data?.owner!==expectedOwner)throw new Error("Commerce session changed");
   if(method!=="GET")invalidateGetCache();return json.data;
 }
 const ACTION_MAP: Record<string, (args?: any) => Promise<any>> = {
@@ -276,9 +276,9 @@ const ACTION_MAP: Record<string, (args?: any) => Promise<any>> = {
   "api.customer.deleteReviewAction": (a) => apiDelete(`/api/reviews/${a.reviewId}`),
   "api.customer.shopReviews": (a) => apiGet(`/api/shops/${a.shopId}/reviews`),
 
-  "api.customer.myNotifications": () => apiGetFresh("/api/customer/notifications"),
-  "api.customer.markNotificationReadAction": (a) => apiPatch(`/api/customer/notifications/${a.notificationId}/read`),
-  "api.customer.markAllNotificationsRead": () => apiPut("/api/customer/notifications/read-all"),
+  "api.customer.myNotifications": (a) => (a?.expectedOwner||getAuthState().user?.accountType==="marketplace")?primaryCommerceRequest(a?.expectedOwner,"notifications","GET"):apiGetFresh("/api/customer/notifications"),
+  "api.customer.markNotificationReadAction": (a) => (a?.expectedOwner||getAuthState().user?.accountType==="marketplace")?primaryCommerceRequest(a?.expectedOwner,"notifications/read","POST",{id:a.notificationId}):apiPatch(`/api/customer/notifications/${a.notificationId}/read`),
+  "api.customer.markAllNotificationsRead": (a) => (a?.expectedOwner||getAuthState().user?.accountType==="marketplace")?primaryCommerceRequest(a?.expectedOwner,"notifications/read-all","POST",{}):apiPut("/api/customer/notifications/read-all"),
   // Chat — customer
   "api.customer.myConversations": () => apiGetFresh("/api/customer/conversations"),
   "api.customer.createConversationAction": (a) => apiPost("/api/customer/conversations", a),

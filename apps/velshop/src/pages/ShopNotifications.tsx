@@ -20,6 +20,8 @@ import {
   type LucideIcon,
 } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
+import {useAuth} from "@velnox/shared/hooks/use-auth";
+import {useNavigate} from "react-router";
 import { toast } from "@velnox/shared/lib/flash-toast";
 
 interface NotificationRow {
@@ -29,6 +31,7 @@ interface NotificationRow {
   message: string | null;
   isRead: boolean;
   createdAt: number;
+  link?: string;
 }
 
 const TYPE_ICONS: Record<string, LucideIcon> = {
@@ -43,12 +46,18 @@ const TYPE_ICONS: Record<string, LucideIcon> = {
 };
 
 export default function ShopNotifications() {
+  const {user}=useAuth();
+  return <ShopNotificationsOwner key={user?.id??"guest"} owner={user?.accountType==="marketplace"?user.id:undefined}/>;
+}
+function ShopNotificationsOwner({owner}:{owner?:string}) {
+  const navigate=useNavigate();
   const { t } = useLanguage();
   const myNotifications = useAction(api.customer.myNotifications);
   const markRead = useAction(api.customer.markNotificationReadAction);
   const markAll = useAction(api.customer.markAllNotificationsRead);
 
   const [items, setItems] = useState<NotificationRow[] | null>(null);
+  const [serverUnread,setServerUnread]=useState<number|null>(null);
   const [busyId, setBusyId] = useState<string | null>(null);
   /** A failed load must never render as "all caught up". */
   const [error, setError] = useState(false);
@@ -56,26 +65,31 @@ export default function ShopNotifications() {
   const load = useCallback(async () => {
     setError(false);
     try {
-      const res = await myNotifications();
-      setItems((res.items ?? []) as NotificationRow[]);
+      const res = await myNotifications(owner?{expectedOwner:owner}:undefined);
+      if(!Array.isArray(res.items))throw Error("Notifications unavailable");
+      setItems(res.items as NotificationRow[]);
+      setServerUnread(Number.isSafeInteger(res.unreadCount)&&res.unreadCount>=0?res.unreadCount:null);
     } catch (err) {
       console.error("Load notifications error:", err);
-      setError(true);
+      setItems(null);setServerUnread(null);setError(true);
     }
-  }, [myNotifications]);
+  }, [myNotifications,owner]);
 
   useEffect(() => {
     void load();
   }, [load]);
 
-  const unread = items?.filter((n) => !n.isRead).length ?? 0;
+  const unread = serverUnread??items?.filter((n) => !n.isRead).length??0;
 
   const handleRead = async (n: NotificationRow) => {
-    if (n.isRead) return;
+    if(busyId)return;
+    const open=()=>{if(owner&&n.link==="messages")navigate("/chat");else if(owner&&/^order:[a-f0-9-]{36}$/.test(n.link??""))navigate("/orders/"+n.link!.slice(6));};
+    if (n.isRead){open();return;}
     setBusyId(n.id);
     try {
-      await markRead({ notificationId: n.id });
+      await markRead({ notificationId: n.id,...(owner?{expectedOwner:owner}:{}) });
       setItems((prev) => prev?.map((x) => (x.id === n.id ? { ...x, isRead: true } : x)) ?? null);
+      setServerUnread(n=>n===null?null:Math.max(0,n-1));open();
     } catch (err) {
       console.error("Mark read error:", err);
     } finally {
@@ -85,8 +99,8 @@ export default function ShopNotifications() {
 
   const handleMarkAll = async () => {
     try {
-      await markAll();
-      setItems((prev) => prev?.map((x) => ({ ...x, isRead: true })) ?? null);
+      await markAll(owner?{expectedOwner:owner}:undefined);
+      setItems((prev) => prev?.map((x) => ({ ...x, isRead: true })) ?? null);setServerUnread(0);
       toast.success(t("notifications.markAllSuccess"));
     } catch (err) {
       console.error("Mark all error:", err);
@@ -107,7 +121,7 @@ export default function ShopNotifications() {
             </p>
             <h1 className="mt-1 text-2xl font-bold tracking-tight text-slate-900 sm:text-3xl">{t("notifications.title")}</h1>
             <p className="mt-1.5 text-sm text-slate-500">
-              {unread > 0 ? t("notifications.unread", { count: unread }) : t("notifications.allRead")}
+              {error?t("common.error"):items===null?t("common.loading"):unread > 0 ? t("notifications.unread", { count: unread }) : t("notifications.allRead")}
             </p>
           </div>
           {unread > 0 && (

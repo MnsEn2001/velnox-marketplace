@@ -39,7 +39,10 @@ data class AppNotification(
  */
 class NotificationsState(
     initialItems: List<AppNotification> = emptyList(),
+    private val ownerId:String?=null,
+    val primary:Boolean=false,
 ) {
+    private var generation=0L
     private val _items = mutableStateListOf<AppNotification>().apply {
         addAll(initialItems)
     }
@@ -66,8 +69,13 @@ class NotificationsState(
         repository: CustomerRepository,
         nowMillis: Long = System.currentTimeMillis(),
     ): CustomerResult<Unit> {
-        status = LoadStatus.Loading
-        return when (val result = repository.call { api, token -> api.notifications(token) }) {
+        val cycle=++generation
+        status=LoadStatus.Loading
+        if(primary)_items.clear()
+        val fence=repository.captureFence(ownerId,primary) ?: run {status=LoadStatus.Failed;return CustomerResult.Failed(com.velnox.app.core.customer.CustomerError.Unauthorized)}
+        val result=repository.callScoped(fence){api,token->api.notifications(token)}
+        if(cycle!=generation||!repository.isCurrent(fence))return CustomerResult.Failed(com.velnox.app.core.customer.CustomerError.Unauthorized)
+        return when (result) {
             is CustomerResult.Ok -> {
                 _items.clear()
                 _items.addAll(result.value.map { it.toAppNotification(nowMillis) })
@@ -88,8 +96,12 @@ class NotificationsState(
         id: String,
     ): CustomerResult<Unit> {
         val current = _items.firstOrNull { it.id == id }
-        if (current != null && !current.unread) return CustomerResult.Ok(Unit)
-        val result = repository.call { api, token -> api.markNotificationRead(token, id) }
+        if (current != null && !current.unread && !primary) return CustomerResult.Ok(Unit)
+        val cycle=generation
+        val fence=repository.captureFence(ownerId,primary) ?: return CustomerResult.Failed(com.velnox.app.core.customer.CustomerError.Unauthorized)
+        val result=repository.callScoped(fence){api,token->api.markNotificationRead(token,id)}
+        if(cycle!=generation||!repository.isCurrent(fence))return CustomerResult.Failed(com.velnox.app.core.customer.CustomerError.Unauthorized)
+        if(result is CustomerResult.Failed){status=LoadStatus.Failed}
         if (result is CustomerResult.Ok) {
             markAsRead(id)
         }
@@ -99,10 +111,24 @@ class NotificationsState(
     /** Mark all notifications read via `PUT /api/customer/notifications/read-all`. */
     suspend fun markAllAsReadRemote(repository: CustomerRepository): CustomerResult<Unit> {
         if (unreadCount == 0) return CustomerResult.Ok(Unit)
-        val result = repository.call { api, token -> api.markAllNotificationsRead(token) }
+        val cycle=generation
+        val fence=repository.captureFence(ownerId,primary) ?: return CustomerResult.Failed(com.velnox.app.core.customer.CustomerError.Unauthorized)
+        val result=repository.callScoped(fence){api,token->api.markAllNotificationsRead(token)}
+        if(cycle!=generation||!repository.isCurrent(fence))return CustomerResult.Failed(com.velnox.app.core.customer.CustomerError.Unauthorized)
+        if(result is CustomerResult.Failed){status=LoadStatus.Failed}
         if (result is CustomerResult.Ok) {
             markAllAsRead()
         }
+        return result
+    }
+
+    suspend fun dismissRemote(repository:CustomerRepository,id:String?=null):CustomerResult<Unit>{
+        if(!primary){if(id==null)clearAll() else deleteNotification(id);return CustomerResult.Ok(Unit)}
+        val cycle=generation
+        val fence=repository.captureFence(ownerId,true) ?: return CustomerResult.Failed(com.velnox.app.core.customer.CustomerError.Unauthorized)
+        val result=repository.callScoped(fence){api,token->if(id==null)api.dismissAllNotifications(token)else api.dismissNotification(token,id)}
+        if(cycle!=generation||!repository.isCurrent(fence))return CustomerResult.Failed(com.velnox.app.core.customer.CustomerError.Unauthorized)
+        if(result is CustomerResult.Ok){if(id==null)clearAll()else deleteNotification(id)}else status=LoadStatus.Failed
         return result
     }
 
@@ -129,6 +155,7 @@ class NotificationsState(
     }
 
     fun clearAll() {
+        generation++
         _items.clear()
         status = LoadStatus.Idle
     }

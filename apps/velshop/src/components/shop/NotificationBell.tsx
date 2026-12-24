@@ -27,7 +27,8 @@ interface NotificationRow {
   message: string | null;
   isRead: boolean;
   createdAt: number;
-  data: { conversationId?: string; orderId?: string; productId?: string } | null;
+  data?: { conversationId?: string; orderId?: string; productId?: string } | null;
+  link?:string;
 }
 
 const TYPE_ICONS: Record<string, LucideIcon> = {
@@ -44,6 +45,8 @@ const TYPE_ICONS: Record<string, LucideIcon> = {
 
 /** Map a notification's payload to a real destination (or null when none exists). */
 function notificationDestination(n: NotificationRow): string | null {
+  if(n.link==="messages")return "/chat";
+  if(typeof n.link==="string"&&/^order:[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(n.link))return "/orders/"+n.link.slice(6);
   if (n.data?.conversationId) return `/chat?conv=${encodeURIComponent(n.data.conversationId)}`;
   if (n.data?.orderId) return `/orders/${encodeURIComponent(n.data.orderId)}`;
   if (n.data?.productId) return `/products/${encodeURIComponent(n.data.productId)}`;
@@ -59,7 +62,11 @@ function notificationDestination(n: NotificationRow): string | null {
  * marks it read and navigates to its real destination when one exists.
  * Not signed in → renders nothing.
  */
-export function NotificationBell({ tone = "default" }: { tone?: "default" | "brand" } = {}) {
+export function NotificationBell({tone="default"}:{tone?:"default"|"brand"}={}){
+  const {user}=useAuth();
+  return <NotificationBellOwner key={user?.id??"guest"} tone={tone} owner={user?.accountType==="marketplace"?user.id:undefined}/>;
+}
+function NotificationBellOwner({tone,owner}:{tone:"default"|"brand";owner?:string}) {
   const { t, lang } = useLanguage();
   const navigate = useNavigate();
   const { user, isAuthenticated } = useAuth();
@@ -67,6 +74,7 @@ export function NotificationBell({ tone = "default" }: { tone?: "default" | "bra
   const markRead = useAction(api.customer.markNotificationReadAction);
   const markAll = useAction(api.customer.markAllNotificationsRead);
 
+  const [serverUnread,setServerUnread]=useState<number|null>(null);
   const [items, setItems] = useState<NotificationRow[] | null>(null);
   const [open, setOpen] = useState(false);
   const [loading, setLoading] = useState(false);
@@ -77,21 +85,30 @@ export function NotificationBell({ tone = "default" }: { tone?: "default" | "bra
 
   const load = useCallback(async () => {
     try {
-      const res = await myNotifications();
-      setItems((res.items ?? []) as NotificationRow[]);
+      const res = await myNotifications(owner?{expectedOwner:owner}:undefined);
+      if(!Array.isArray(res.items))throw Error("Notifications unavailable");
+      setItems(res.items as NotificationRow[]);
+      setServerUnread(Number.isSafeInteger(res.unreadCount)&&res.unreadCount>=0?res.unreadCount:null);
       setFailed(false);
     } catch (err) {
       // A failed load must never render as "no notifications": keep the last
       // good list (if any) and show a retry instead.
       console.error("[notification-bell] load error:", err);
+      if(owner){setItems(null);setServerUnread(null);}
       setFailed(true);
     }
-  }, [myNotifications]);
+  }, [myNotifications,owner]);
 
   // Initial load + realtime refresh while authenticated.
   useEffect(() => {
     if (!isAuthenticated || !user?.id) return;
     void load();
+    if(owner){
+      const refresh=()=>{if(document.visibilityState==="visible")void load();};
+      const timer=setInterval(refresh,30000);
+      document.addEventListener("visibilitychange",refresh);
+      return()=>{clearInterval(timer);document.removeEventListener("visibilitychange",refresh);};
+    }
     connectChatSocket(user.id);
     const off = onChatEvent("notification:created", () => {
       void load();
@@ -106,7 +123,7 @@ export function NotificationBell({ tone = "default" }: { tone?: "default" | "bra
       // The socket is owned by <RealtimeProvider> and shared with chat — this
       // component only ever subscribes, never closes it.
     };
-  }, [isAuthenticated, user?.id, load]);
+  }, [isAuthenticated, user?.id, load,owner]);
 
   // Refresh whenever the panel opens so the badge/list is never stale.
   useEffect(() => {
@@ -150,7 +167,7 @@ export function NotificationBell({ tone = "default" }: { tone?: "default" | "bra
 
   if (!isAuthenticated) return null;
 
-  const unread = items?.filter((n) => !n.isRead).length ?? 0;
+  const unread = serverUnread??items?.filter((n) => !n.isRead).length??0;
   /** A failed fetch with nothing cached is an error, not "all caught up". */
   const loadFailed = failed && (items?.length ?? 0) === 0;
 
@@ -160,11 +177,13 @@ export function NotificationBell({ tone = "default" }: { tone?: "default" | "bra
 
   const handleItemClick = async (n: NotificationRow) => {
     if (!n.isRead) {
-      setItems((prev) => prev?.map((x) => (x.id === n.id ? { ...x, isRead: true } : x)) ?? null);
       try {
-        await markRead({ notificationId: n.id });
+        await markRead({notificationId:n.id,...(owner?{expectedOwner:owner}:{})});
+        setItems(prev=>prev?.map(x=>x.id===n.id?{...x,isRead:true}:x)??null);
+        setServerUnread(n=>n===null?null:Math.max(0,n-1));
       } catch (err) {
         console.error("[notification-bell] mark read error:", err);
+        if(owner){setItems(null);setServerUnread(null);setFailed(true);return;}
       }
     }
     const dest = notificationDestination(n);
@@ -175,8 +194,8 @@ export function NotificationBell({ tone = "default" }: { tone?: "default" | "bra
   const handleMarkAll = async () => {
     setLoading(true);
     try {
-      await markAll();
-      setItems((prev) => prev?.map((x) => ({ ...x, isRead: true })) ?? null);
+      await markAll(owner?{expectedOwner:owner}:undefined);
+      setItems((prev) => prev?.map((x) => ({ ...x, isRead: true })) ?? null);setServerUnread(0);
     } catch (err) {
       console.error("[notification-bell] mark all error:", err);
     } finally {

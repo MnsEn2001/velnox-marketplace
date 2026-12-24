@@ -33,6 +33,10 @@ class NotificationsStateTest {
             return CustomerResult.Ok(Unit)
         }
 
+        override suspend fun dismissNotification(token:String,id:String):CustomerResult<Unit>{
+            rows.removeAll{it.id==id};return CustomerResult.Ok(Unit)
+        }
+        override suspend fun dismissAllNotifications(token:String):CustomerResult<Unit>{rows.clear();return CustomerResult.Ok(Unit)}
         override suspend fun markAllNotificationsRead(token: String): CustomerResult<Unit> {
             failNext?.let { failNext = null; return CustomerResult.Failed(it) }
             markedAll++
@@ -128,5 +132,22 @@ class NotificationsStateTest {
         assertEquals(2, state.filterByCategory(NotificationCategory.ORDERS).size)
         assertEquals(1, state.filterByCategory(NotificationCategory.PROMOTIONS).size)
         assertEquals(1, state.filterByCategory(NotificationCategory.SYSTEM).size)
+    }
+    @Test fun primaryInboxClearsAndRejectsReplacementAccount()=runBlocking{
+        var owner="A";var token="old"
+        val server=ServerNotifications(listOf(CustomerNotification("n1","chat","Old","Activity",1L,false,"messages")))
+        val repository=CustomerRepository(server,token={token},rejectChangedSession=true,accountOwner={owner})
+        val state=NotificationsState(ownerId="A",primary=true)
+        assertTrue(state.load(repository) is CustomerResult.Ok)
+        assertEquals(1,state.unreadCount)
+        owner="B";token="new"
+        assertTrue(state.markAsReadRemote(repository,"n1") is CustomerResult.Failed)
+        assertTrue(server.markedIds.isEmpty())
+        assertTrue(state.load(repository) is CustomerResult.Failed)
+        assertTrue(state.items.isEmpty())
+        owner="A";token="old"
+        assertTrue(state.load(repository) is CustomerResult.Ok)
+        assertTrue(state.dismissRemote(repository,"n1") is CustomerResult.Ok)
+        assertTrue(state.items.isEmpty());assertTrue(server.rows.isEmpty())
     }
 }

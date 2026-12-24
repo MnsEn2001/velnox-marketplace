@@ -4,13 +4,14 @@ const maxImage=5242880;
 const safe={"Cache-Control":"private, no-store","Referrer-Policy":"no-referrer","X-Content-Type-Options":"nosniff"};
 const fail=(status,code)=>Response.json({success:false,error:{code,message:"Marketplace request unavailable."}},{status,headers:safe});
 export async function primaryBuyerGateway({request,env}){
- const url=new URL(request.url),m=/^\/api\/(auth|mobile-auth)\/provisional\/commerce\/(shipping\/(?:quote|review|test-review)|cart(?:\/(?:add|remove|item\/[a-f0-9-]{36}))?|addresses(?:\/(?:create|[a-f0-9-]{36}))?|profile|upload\/(?:avatar|cover)|media\/[a-f0-9-]{36})$/.exec(url.pathname);
+ const url=new URL(request.url),m=/^\/api\/(auth|mobile-auth)\/provisional\/commerce\/(shipping\/(?:quote|review|test-review)|cart(?:\/(?:add|remove|item\/[a-f0-9-]{36}))?|addresses(?:\/(?:create|[a-f0-9-]{36}))?|notifications(?:\/(?:read|dismiss|read-all|dismiss-all))?|profile|upload\/(?:avatar|cover)|media\/[a-f0-9-]{36})$/.exec(url.pathname);
  if(url.origin!==site||url.search||!m)return fail(404,"NOT_FOUND");
  const surface=m[1]==="auth"?"web":"mobile",path=m[2],method=request.method;
  const read=method==="GET",write=method==="POST"||method==="PUT";
  const delivery=path==="shipping/quote"||path==="shipping/review"||path==="shipping/test-review";
+ const notification=path==="notifications"||path.startsWith("notifications/");
  const imageRead=path.startsWith("media/"),imageWrite=path.startsWith("upload/");
- const allowed=imageRead?read:imageWrite?method==="POST":path==="profile"?read||method==="PUT":path==="cart"||path==="addresses"?read:delivery||path==="cart/add"||path==="cart/remove"||path==="addresses/create"?method==="POST":path.startsWith("cart/item/")?method==="DELETE"||method==="PUT":method==="DELETE";
+ const allowed=notification?(path==="notifications"?read:method==="POST"):imageRead?read:imageWrite?method==="POST":path==="profile"?read||method==="PUT":path==="cart"||path==="addresses"?read:delivery||path==="cart/add"||path==="cart/remove"||path==="addresses/create"?method==="POST":path.startsWith("cart/item/")?method==="DELETE"||method==="PUT":method==="DELETE";
  if(!allowed)return fail(405,"METHOD_NOT_ALLOWED");
  if(!env.VELNOX_API)return fail(503,"MARKETPLACE_NOT_READY");
  const h=new Headers({"X-Velnox-Primary-Buyer-Gateway":"1"});
@@ -31,9 +32,9 @@ export async function primaryBuyerGateway({request,env}){
    if((surface==="web"&&!imageRead||expected!==null)&&! /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(expected??""))return fail(400,"VALIDATION_ERROR");
    if(expected!==null)h.set("X-Velnox-Profile-Owner",expected);
  }
- if(delivery||path==="cart"||path.startsWith("cart/")||path==="addresses"||path.startsWith("addresses/")){
+ if(notification||delivery||path==="cart"||path.startsWith("cart/")||path==="addresses"||path.startsWith("addresses/")){
    const expected=request.headers.get("X-Velnox-Commerce-Owner");
-   if((surface==="web"||expected!==null)&&! /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(expected??""))return fail(400,"VALIDATION_ERROR");
+   if((notification||surface==="web"||expected!==null)&&! /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(expected??""))return fail(400,"VALIDATION_ERROR");
    if(expected!==null)h.set("X-Velnox-Commerce-Owner",expected);
  }
  if(write){
@@ -50,7 +51,7 @@ export async function primaryBuyerGateway({request,env}){
   }
   const data=await res.json().catch(()=>null);
   if(!data||(res.ok?data.success!==true:res.status<400||typeof data.error?.code!=="string"))return fail(503,"MARKETPLACE_UNAVAILABLE");
-  if(delivery&&res.ok&&h.has("X-Velnox-Commerce-Owner")&&data.data?.owner!==h.get("X-Velnox-Commerce-Owner"))return fail(503,"MARKETPLACE_UNAVAILABLE");
+  if((notification||delivery)&&res.ok&&h.has("X-Velnox-Commerce-Owner")&&data.data?.owner!==h.get("X-Velnox-Commerce-Owner"))return fail(503,"MARKETPLACE_UNAVAILABLE");
   return Response.json(data,{status:res.status,headers:safe});
  }catch{return fail(503,"MARKETPLACE_UNAVAILABLE");}
 }
