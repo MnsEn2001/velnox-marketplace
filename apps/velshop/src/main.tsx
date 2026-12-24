@@ -92,6 +92,8 @@ const ShopAccount = lazy(() => import("@/pages/ShopAccount"));
 const ShopHelp = lazy(() => import("@/pages/ShopHelp"));
 const ShopNotifications = lazy(() => import("@/pages/ShopNotifications"));
 const ShopChat = lazy(() => import("@/pages/ShopChat"));
+const PrimaryBuyerChat=lazy(()=>import("@/pages/PrimaryBuyerChat"));
+function BuyerChatSurface(){const {user,isLoading}=useAuth();return isLoading?null:user?.accountType==="marketplace"?<PrimaryBuyerChat/>:<ShopChat/>;}
 const CookiePolicy = lazy(() => import("@/pages/CookiePolicy"));
 const AuthPage = lazy(() => import("@velnox/shared/pages/Auth"));
 const NotFound = lazy(() => import("@velnox/shared/pages/NotFound"));
@@ -198,7 +200,7 @@ createRoot(document.getElementById("root")!).render(
             path="/chat"
             element={
               <RequireAuth>
-                <ShopChat />
+                <BuyerChatSurface />
               </RequireAuth>
             }
           />

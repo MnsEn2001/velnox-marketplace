@@ -1,6 +1,6 @@
 # Primary marketplace private text chat
 
-This migration and endpoint contract are **default-off**. They are separate from the legacy customer/seller chat and do not grant access to company/support conversations, message media, presence, push, or WebSockets. The current UI is untouched. Do not turn on a public feature until the original chat screens and mobile clients are integrated and tested with genuine identities.
+This migration and endpoint contract are **default-off**. They are separate from the legacy customer/seller chat and do not grant access to company/support conversations, message media, presence, push, or WebSockets. VelShop and VelSeller use their existing chat presentation primitives for primary text chat. Do not turn on a public feature until mobile clients and genuine identity paths are fully tested.
 
 ## API
 
@@ -17,6 +17,10 @@ VelShop browser uses its same-origin cookie on `/api/auth/provisional/commerce/c
 
 Run `node_modules/.bin/tsc --noEmit -p workers/api/tsconfig.json` and Worker Wrangler dry-run. For real disposable PostgreSQL QA, set `VELNOX_QA_PG_BIN` to a local PostgreSQL bin directory and `VELNOX_QA_PG_MODULE` to local node-pg installation, then run `scripts/verify-primary-chat-postgres.sh` and again with `MIGRATION_DIR=workers/api/migrations`. The script has no cloud database access; it starts isolated localhost PostgreSQL, runs migrations exactly, bundles actual Hono route, then calls the actual Pages gateway and Worker route with fixture sessions. Both schema lineages must pass scoped role, replay/concurrency, actor/surface and shop ownership/revocation tests. No production write or user chat was tested.
 
-## Next
+## Web integration and next steps
 
-Integrate existing VelShop and VelSeller chat UI and native Android/iOS wrappers. Reuse existing UI components; use explicit unavailable state for support, attachments, unread/read receipts and presence until implemented; do not call legacy socket or APIs with primary identity. Implement bounded polling/refresh and cursor pagination, account-switch cancellation, stable idempotency and responsive browser tests before enabling.
+The existing chat routes select primary mode for a marketplace buyer and canonical seller, retaining legacy screens for non-primary environments. Reuses the original search, inbox rows, thread header, bubbles, composer and existing page chrome; text-only mode hides unsupported attachment/emoji controls and does not claim presence/read receipts. Primary buyer and seller identity are verified before and after reads and writes; account change invalidates the view, background visibility clears data and stops polling, thread changes cancel requests/clear draft. Poll every 15 seconds only in the visible tab. Cursor pages are bounded (30 threads/50 messages per page, UI caps 300/500); retries send the exact same client UUID until successful. The seller's primary shop/orders navigation and buyer storefront/product CTAs enter the correct thread. Noncritical legacy wishlist fetch must never hide a product for a primary account; wishlist is explicitly unavailable until its own scoped API exists.
+
+Run `scripts/verify-primary-chat-browser.cjs` against both Vite production-flag builds using local Playwright and Chromium (fixture canonical HTTPS responses replace all network). Covers unavailable/error vs empty, buyer/seller actual screen, old history, ambiguous send/retry exact client UUID, switching thread/account, shop and product CTA, no legacy chat requests and 320/390/768/1440 px. This is not a real customer conversation or live deployment.
+
+Next: implement native Android/iOS primary text chat wrappers and original screens. Complete genuine identity/permissions, actual migration/role deployment and independent negative authorization checks before opening. No legacy socket or media/support/read receipt/presence assumptions. No new provider or billing.

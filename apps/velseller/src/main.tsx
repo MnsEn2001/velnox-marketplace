@@ -64,6 +64,7 @@ const PrimarySellerOrders=lazy(()=>import("@/pages/PrimarySellerOrders"));
 const SellerOrders = lazy(() => import("@/pages/SellerOrders"));
 const SellerOrderDetail = lazy(() => import("@/pages/SellerOrderDetail"));
 const SellerChat = lazy(() => import("@/pages/SellerChat"));
+const PrimarySellerChat=lazy(()=>import("@/pages/PrimarySellerChat"));
 const SellerProfile = lazy(() => import("@/pages/SellerProfile"));
 const Income = lazy(() => import("@/pages/Income"));
 const IncomeGrossDetail = lazy(() => import("@/pages/IncomeGrossDetail"));
@@ -164,7 +165,7 @@ createRoot(document.getElementById("root")!).render(
           <Route
             path="/seller/chat"
             element={
-              <RequireRole role="seller">
+              canonicalSeller()?<PrimarySellerChat/>:<RequireRole role="seller">
                 <SellerChat />
               </RequireRole>
             }

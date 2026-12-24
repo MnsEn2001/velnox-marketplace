@@ -80,6 +80,7 @@ export interface ChatComposerProps {
   /** e.g. the typing indicator, rendered between the timeline and the bar. */
   footer?: ReactNode;
   maxLength?: number;
+  textOnly?: boolean;
 }
 
 export function ChatComposer({
@@ -104,6 +105,7 @@ export function ChatComposer({
   onStopTyping,
   footer,
   maxLength = 4000,
+  textOnly = false,
 }: ChatComposerProps) {
   const inputRef = useRef<HTMLTextAreaElement>(null);
   const fileRef = useRef<HTMLInputElement>(null);
@@ -175,7 +177,7 @@ export function ChatComposer({
           into "Enter = send". A plain container plus an explicit send button
           makes the button the ONLY way to send, on every device. */}
       <div className="flex items-end gap-1 px-2 py-2 sm:gap-2 sm:px-3 sm:py-3">
-        <input
+        {!textOnly&&<input
           ref={fileRef}
           type="file"
           accept={ACCEPT}
@@ -186,8 +188,8 @@ export function ChatComposer({
             event.target.value = "";
             if (file) onPickImage?.(file);
           }}
-        />
-        <button
+        />}
+        {!textOnly&&<button
           type="button"
           onClick={() => fileRef.current?.click()}
           disabled={disabled || sending || uploading}
@@ -196,7 +198,7 @@ export function ChatComposer({
           className="flex size-11 shrink-0 items-center justify-center rounded-full text-slate-500 transition-colors hover:bg-slate-100 hover:text-slate-900 disabled:opacity-40"
         >
           <Plus className="size-5" />
-        </button>
+        </button>}
 
         <div className="min-w-0 flex-1">
           <textarea
@@ -223,7 +225,7 @@ export function ChatComposer({
           />
         </div>
 
-        <div className="relative shrink-0">
+        {!textOnly&&<div className="relative shrink-0">
           <button
             type="button"
             onClick={() => setEmojiOpen((open) => !open)}
@@ -242,7 +244,7 @@ export function ChatComposer({
               onClose={() => setEmojiOpen(false)}
             />
           )}
-        </div>
+        </div>}
 
         <button
           type="button"
