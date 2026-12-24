@@ -296,7 +296,7 @@ export default function ShopHome() {
       return;
     }
     if(!wishlist.rows){void wishlist.retry();toast.error(t("productDetail.wishlistFailed"));return;}
-    if(wishlist.busyId)return;
+    if(wishlist.busyId||!wishlist.writable)return;
     try {
       const saved=await wishlist.change(product.id,!wishlistIds.has(product.id));
       toast.success(saved ? t("productDetail.wishlistAdded") : t("productDetail.wishlistRemoved"));
@@ -362,7 +362,7 @@ export default function ShopHome() {
         >
           {popularProducts.slice(0, 10).map((product) => (
             <RailCard key={product.id}>
-              <ProductCard product={product} onOpen={(p) => openProduct(p, "home-trending")} onAdd={handleAdd} wishlisted={wishlistIds.has(product.id)} onWishlist={handleWishlist} wishToggling={wishTogglingId === product.id} wishlistDisabled={wishlist.loading||!!wishlist.busyId} wishlistUnknown={isAuthenticated&&!wishlist.rows} />
+              <ProductCard product={product} onOpen={(p) => openProduct(p, "home-trending")} onAdd={handleAdd} wishlisted={wishlistIds.has(product.id)} onWishlist={handleWishlist} wishToggling={wishTogglingId === product.id} wishlistDisabled={wishlist.loading||!!wishlist.busyId||(isAuthenticated&&wishlist.rows!==null&&!wishlist.writable)} wishlistUnknown={isAuthenticated&&!wishlist.rows} />
             </RailCard>
           ))}
         </HorizontalRail>
@@ -390,7 +390,7 @@ export default function ShopHome() {
           onAddToCart={handleAdd}
           wishlistIds={wishlistIds}
           onWishlistToggle={handleWishlist}
-          wishTogglingId={wishTogglingId} wishlistDisabled={wishlist.loading||!!wishlist.busyId} wishlistUnknown={isAuthenticated&&!wishlist.rows}
+          wishTogglingId={wishTogglingId} wishlistDisabled={wishlist.loading||!!wishlist.busyId||(isAuthenticated&&wishlist.rows!==null&&!wishlist.writable)} wishlistUnknown={isAuthenticated&&!wishlist.rows}
         />
       </main>
 

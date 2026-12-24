@@ -6,8 +6,8 @@ export type OriginInput={postcode:string;province:string;district:string;subdist
 export type ParcelInput={variantId:string|null;weightGrams:number;lengthMm:number;widthMm:number;heightMm:number};
 type Origin=OriginInput&{updatedAt:string};
 type Parcel=Omit<ParcelInput,"variantId">&{updatedAt:string};
-export type OriginProfile={shopId:string;origin:Origin|null};
-export type ParcelProfile={shopId:string;productId:string;parcel:Parcel|null;variants:{id:string;name:string;parcel:Parcel|null}[]};
+export type OriginProfile={shopId:string;origin:Origin|null;writable:boolean};
+export type ParcelProfile={shopId:string;productId:string;parcel:Parcel|null;writable:boolean;variants:{id:string;name:string;parcel:Parcel|null}[]};
 export function originInput(fields:OriginInput):OriginInput|null{
  const o={postcode:fields.postcode.trim(),province:fields.province.trim(),district:fields.district.trim(),subdistrict:fields.subdistrict.trim()};
  return /^[1-9][0-9]{4}$/.test(o.postcode)&&label(o.province)&&label(o.district)&&label(o.subdistrict)?o:null;
@@ -30,7 +30,7 @@ function decodeParcel(raw:unknown):Parcel|null{
 export function originProfile(payload:unknown,shop:string):OriginProfile|null{
  const d=object(dataOf(payload));if(!d||d.shopId!==shop||!("origin" in d))return null;
  const origin=d.origin===null?null:decodeOrigin(d.origin);
- return d.origin===null||origin?{shopId:shop,origin}:null;
+ return d.origin===null||origin?{shopId:shop,origin,writable:d.writable===true}:null;
 }
 export function parcelProfile(payload:unknown,shop:string,product:string):ParcelProfile|null{
  const d=object(dataOf(payload));if(!d||d.shopId!==shop||d.productId!==product||!("parcel" in d)||!Array.isArray(d.variants)||d.variants.length>100)return null;
@@ -41,7 +41,7 @@ export function parcelProfile(payload:unknown,shop:string,product:string):Parcel
   const p=row.parcel===null?null:decodeParcel(row.parcel);if(row.parcel!==null&&!p)return null;
   seen.add(row.id);variants.push({id:row.id,name:row.name,parcel:p});
  }
- return {shopId:shop,productId:product,parcel,variants};
+ return {shopId:shop,productId:product,parcel,variants,writable:d.writable===true};
 }
 export async function checkFulfillmentOwner(shop:string,signal:AbortSignal){
  if(!id(shop))throw Error("Invalid shop");

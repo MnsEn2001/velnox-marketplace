@@ -10,7 +10,7 @@ export async function primarySellerFulfillmentGateway({request,env}){
  const read=method==="GET",write=method==="PUT";
  if(!read&&!write||read&&request.body)return fail(405,"METHOD_NOT_ALLOWED");
  if(request.headers.has("Authorization")||(origin&&origin!==site)||write&&origin!==site||request.headers.get("Sec-Fetch-Site")==="cross-site")return fail(403,"FORBIDDEN");
- if(env.PRIMARY_SELLER_FULFILLMENT_ENABLED!=="1"||!env.VELNOX_API)return fail(503,"MARKETPLACE_NOT_READY");
+ if((env.PRIMARY_SELLER_FULFILLMENT_ENABLED!=="1"&&(write||env.PRIMARY_SELLER_FULFILLMENT_READ_ONLY_ENABLED!=="1"))||!env.VELNOX_API)return fail(503,"MARKETPLACE_NOT_READY");
  const cookies=(request.headers.get("Cookie")??"").split(";").map(x=>x.trim()).filter(x=>x.startsWith("velnox_provisional_seller="));
  if(cookies.length!==1||!/^velnox_provisional_seller=[a-f0-9]{64}$/.test(cookies[0]))return fail(401,"UNAUTHORIZED");
  const h=new Headers({"X-Velnox-Primary-Seller-Fulfillment-Gateway":"1","Origin":site,"Cookie":cookies[0]});

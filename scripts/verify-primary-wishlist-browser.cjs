@@ -14,6 +14,7 @@ const row=(n)=>({productId:n,savedAt:"2026-12-24T07:30:00Z",product:n===delisted
  const ctx=await browser.newContext({viewport:{width:390,height:844},serviceWorkers:"block"});
  const sets=new Map([[buyer,new Set([delisted,...Array.from({length:32},(_,i)=>id(100+i))])],[other,new Set()]]);
  let active=buyer,unavailable=true,ambiguous=false,swapAfterRead=false,swapBeforeWrite=false,rejectedMismatch=0,requests=[],legacy=[],pageReads=0;
+ let readOnly=false;
  const origin="https://velshop.pages.dev",prefix="/api/auth/provisional/commerce/wishlist/items",publicOrigin="https://velnox-api.ma0979354966-js91934.workers.dev";
  await ctx.route("**/*",async route=>{
   const req=route.request(),url=new URL(req.url());
@@ -38,7 +39,7 @@ const row=(n)=>({productId:n,savedAt:"2026-12-24T07:30:00Z",product:n===delisted
    const list=[...set],cursor=url.searchParams.get("cursor"),items=list.slice(cursor?list.indexOf(cursor)+1:0,cursor?list.indexOf(cursor)+31:30);
    const nextCursor=items.length===30&&list.indexOf(items[29])<list.length-1?items[29]:null;
    if(swapAfterRead){swapAfterRead=false;active=other;}
-   return json({items:items.map(row),nextCursor});
+   return json({items:items.map(row),nextCursor,writable:!readOnly});
   }
   if(url.pathname.includes("wishlist")&&url.pathname.startsWith("/api/"))legacy.push(req.url());
   if(url.origin!==origin)return route.abort();
@@ -92,6 +93,14 @@ const row=(n)=>({productId:n,savedAt:"2026-12-24T07:30:00Z",product:n===delisted
  swapAfterRead=true;await page.goto(origin+"/wishlist");await retry.waitFor({timeout:15000});assert.equal(await main.getByText("Fixture wishlist product",{exact:true}).count(),0);
  await page.goto(origin+"/wishlist");await main.getByText(/ยังไม่มีสินค้าในรายการโปรด|Your wishlist is empty|ยังไม่มีรายการโปรด/i).waitFor({timeout:15000});
  assert.equal(await main.getByText("Fixture wishlist product",{exact:true}).count(),0);assert.deepEqual(legacy,[]);
+ active=buyer;readOnly=true;const beforeReadOnly=requests.length;
+ await page.goto(origin+"/wishlist");await main.getByText("Fixture wishlist product",{exact:true}).waitFor();
+ await main.getByText(/ดูรายการที่บันทึกไว้ได้|Saved items are available to view/).waitFor();
+ assert(await main.getByRole("button",{name:/ลบ.*Fixture wishlist product|Remove.*Fixture wishlist product/}).first().isDisabled());
+ await page.goto(origin+"/products/"+productId);await heart.waitFor();
+ await page.waitForFunction(()=>document.querySelector('button[aria-pressed="true"]')!==null);
+ assert(await heart.isDisabled());assert.equal(requests.length,beforeReadOnly);
+
  console.log("PASS actual built wishlist page, cursor 33 rows, null product removal only, exact price, home/catalog/detail/shop hearts, ambiguous mutation re-read, atomic expected-owner swap-before-write, account switch hides old rows, responsive 4 widths, no legacy requests");
  }finally{await browser.close()}
 })().catch(e=>{console.error(e);process.exitCode=1});

@@ -1043,7 +1043,7 @@ export default function ShopProductDetail() {
     if (!product) return;
     if (!isAuthenticated) { navigate("/auth?returnTo=" + encodeURIComponent(`/products/${product.id}`)); return; }
     if(!wishlist.rows){void wishlist.retry();toast.error(t("productDetail.wishlistFailed"));return;}
-    if(wishlist.busyId)return;
+    if(wishlist.busyId||!wishlist.writable)return;
     try{
       const saved=await wishlist.change(product.id,!wishlisted);
       toast.success(saved?t("productDetail.wishlistAdded"):t("productDetail.wishlistRemoved"));
@@ -1143,7 +1143,7 @@ export default function ShopProductDetail() {
             </div>
             <div className="mt-3 flex flex-wrap items-center gap-2">
               <ProductTitle name={product.name} t={t} />
-              <button type="button" aria-label={t("product.ariaWishlist")} aria-pressed={isAuthenticated&&!wishlist.rows?undefined:wishlisted} disabled={wishToggling||wishlist.loading||!!wishlist.busyId} onClick={handleWishlist} className="ml-auto flex size-9 shrink-0 items-center justify-center rounded-full border border-slate-200 bg-white hover:bg-slate-50">
+              <button type="button" aria-label={t("product.ariaWishlist")} aria-pressed={isAuthenticated&&!wishlist.rows?undefined:wishlisted} disabled={wishToggling||wishlist.loading||!!wishlist.busyId||(isAuthenticated&&wishlist.rows!==null&&!wishlist.writable)} onClick={handleWishlist} className="ml-auto flex size-9 shrink-0 items-center justify-center rounded-full border border-slate-200 bg-white hover:bg-slate-50">
                 <Heart className={"size-5 "+(wishlisted?"fill-rose-500 text-rose-500":"text-slate-500")} />
               </button>
             </div>
