@@ -46,6 +46,8 @@ async function main(){
      assert.equal(input.addressId,ad);assert.deepEqual(input.buyNow,{productId:product,variantId:null,quantity:2});
      assert.deepEqual(input.selections,[{shopId:shop,offerId:"40000000-0000-4000-8000-000000000001"}]);
      if(failIssue){failIssue=false;return route.abort();}
+     if(testIssues.length===3)return json({...batchData,status:"paid"});
+     if(testIssues.length===4){assert.equal(input.requestId,batch);return json({...batchData,status:"paid",id:"30000000-0000-4000-8000-000000000012"});}
      return json(batchData);
     }
     if(op==="start"){testStarts.push(input);assert.deepEqual(input,{batchId:batch,confirmSimulation:true});return json({...batchData,status:"processing",checkoutUrl:null});}
@@ -118,6 +120,16 @@ async function main(){
   await page.goto(origin+"/checkout/return?testBatchId="+batch+"&batchId="+batch);
   await page.getByText("ไม่สามารถตรวจสอบรายการทดสอบนี้ได้",{exact:true}).waitFor();
   assert.equal(testReceipts.length,1);
+  await page.goto(origin+"/checkout");
+  await page.evaluate(({product})=>history.replaceState({usr:{buyNow:true,buyNowProductId:product,buyNowVariantId:null,buyNowQty:2,buyNowItem:{id:"buy-now-fixture",productId:product,variantId:null,name:"Original buy now item",unit:"piece",price:100.35,qty:2,stock:10,shopName:"Fixture shop"}},key:"buy-now-fixture",idx:0},"","/checkout"),{product});
+  await page.reload();await toggle.check();await page.getByText("ขนส่งจำลอง (ทดสอบ)",{exact:false}).first().waitFor();
+  await page.getByRole("radio").last().check();await page.getByText("฿236",{exact:true}).waitFor();
+  await page.getByRole("checkbox",{name:"ฉันยืนยันยอดชำระเงินทดสอบและเข้าใจว่าจะไม่จัดส่งสินค้าจริง"}).check();
+  await testPay.click();const repeat=page.getByRole("button",{name:"เริ่มรายการทดสอบใหม่"});await repeat.waitFor();
+  assert.equal(testIssues[2].requestId,testIssues[1].requestId);
+  await repeat.click();await testPay.waitFor();assert(await testPay.isDisabled());assert.equal(testReceipts.length,2);
+  await page.getByRole("checkbox",{name:"ฉันยืนยันยอดชำระเงินทดสอบและเข้าใจว่าจะไม่จัดส่งสินค้าจริง"}).check();
+  await testPay.click();await repeat.waitFor();assert.equal(testIssues[3].requestId,batch);assert.equal(testStarts.length,1);
   assert.deepEqual(unexpected,[]);
   console.log("PASS built VelShop checkout UI in Chromium, synthetic canonical API fixture: selected carrier, exact server total, payment disabled, four widths, original buy-now display retained when no genuine rate, actual server priced review when no genuine rates, no false payable total, explicit test payment consent, same request ID after ambiguous issue and reload, isolated receipt, mixed return rejection, no other commerce mutations");
  }finally{await browser.close();}

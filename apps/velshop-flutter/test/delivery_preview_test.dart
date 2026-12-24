@@ -222,6 +222,10 @@ void main() {
         expect(a['ownerId'], id);
         expect(a['confirmSimulation'], true);
         expect(a['confirmedAmountSatang'], 14300);
+        if (calls.where((op) => op == 'testPurchaseIssue').length == 2)
+          expect(a['repeatOf'], shop);
+        else
+          expect(a['repeatOf'], isNull);
         return testBatch;
       }
       if (op == 'testPurchaseStart') {
@@ -263,11 +267,26 @@ void main() {
     await tester.pumpAndSettle();
     expect(
         find.text('รายการทดสอบ: ชำระเงินทดสอบสำเร็จ · ฿143'), findsOneWidget);
+    final repeat = find.widgetWithText(OutlinedButton, 'เริ่มรายการทดสอบใหม่');
+    await tester.ensureVisible(repeat);
+    await tester.tap(repeat);
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(pay);
+    expect(tester.widget<FilledButton>(pay).onPressed, isNull);
+    await tester.ensureVisible(consent);
+    await tester.tap(consent);
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(pay);
+    await tester.tap(pay);
+    await tester.pumpAndSettle();
     expect(calls.where((op) => op.startsWith('testPurchase')).toList(), [
       'testPurchaseStatus',
       'testPurchaseIssue',
       'testPurchaseStart',
-      'testPurchaseReceipt'
+      'testPurchaseReceipt',
+      'testPurchaseReceipt',
+      'testPurchaseIssue',
+      'testPurchaseStart'
     ]);
     expect(
         calls.where((op) =>

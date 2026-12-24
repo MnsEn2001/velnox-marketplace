@@ -523,7 +523,13 @@ private final class QAMobileAuth: NSObject, UIImagePickerControllerDelegate, UIN
             try FileManager.default.createDirectory(at:dir,withIntermediateDirectories:true)
             let file=dir.appendingPathComponent(digest)
             let requestId:String
-            if FileManager.default.fileExists(atPath:file.path) {
+            if let repeatOf=args["repeatOf"] {
+              guard let previous=id(repeatOf),FileManager.default.fileExists(atPath:file.path) else {self.busy=false;self.unavailable(result);return}
+              // A new test uses the prior terminal batch UUID as the stable successor key.
+              // SQL validates its owner, terminal receipt and exact quote before issue.
+              requestId=previous
+              try Data(requestId.utf8).write(to:file,options:[.atomic,.completeFileProtectionUnlessOpen])
+            }else if FileManager.default.fileExists(atPath:file.path) {
               guard let stored=id(try String(contentsOf:file,encoding:.utf8)) else{self.busy=false;self.unavailable(result);return}
               requestId=stored
             }else{

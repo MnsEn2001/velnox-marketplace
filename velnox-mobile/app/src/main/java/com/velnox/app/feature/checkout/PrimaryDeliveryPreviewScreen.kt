@@ -144,6 +144,20 @@ private fun PrimaryDeliveryPreviewContent(cartIds:List<String>?,buyNow:CheckoutL
                         }finally{paymentBusy=false}
                     }
                 },enabled=!paymentBusy,modifier=Modifier.fillMaxWidth()){Text("เปิดหน้าชำระเงินทดสอบเดิม")}
+                if(testReady&&testBatch?.status in setOf("paid","expired","failed"))OutlinedButton(onClick={
+                    val prior=testBatch
+                    val fingerprint=testFingerprint
+                    if(paymentBusy||prior==null||owner==null||fingerprint==null||testAmount!=prior.amountSatang||app.session.state.user?.id!=owner)return@OutlinedButton
+                    paymentBusy=true;paymentError=false
+                    scope.launch{
+                        try{
+                            val receipt=repository.call{api,t->api.testPurchaseReceipt(t,owner,prior.id,prior.amountSatang)}
+                            if(receipt !is CustomerResult.Ok||receipt.value.status !in setOf("paid","expired","failed")||app.session.state.user?.id!=owner){paymentError=true;return@launch}
+                            check(retryStorage.edit().putString("request."+fingerprint,prior.id).commit())
+                            testBatch=null;testConsent=null
+                        }catch(_:Exception){paymentError=true}finally{paymentBusy=false}
+                    }
+                },enabled=!paymentBusy,modifier=Modifier.fillMaxWidth()){Text("เริ่มรายการทดสอบใหม่")}
                 Button(onClick={
                     if(paymentBusy||owner==null||app.session.state.user?.id!=owner)return@Button
                     val prior=testBatch

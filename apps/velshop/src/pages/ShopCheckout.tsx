@@ -33,7 +33,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link, useLocation } from "react-router";
 import {primaryDeliveryPreview,primaryPreviewMessage,type PrimaryDeliveryPreview} from "@/lib/primary-delivery-preview";
 import {checkoutAvailable,checkoutOrder,checkoutQuote,checkoutRequest,PrimaryCheckoutError,type PrimaryQuote} from "@/lib/primary-checkout";
-import {confirmedTestAmount,stableTestRequest,testPurchaseAvailable,testPurchaseBatch,testPurchaseRequest} from "@/lib/primary-test-purchase";
+import {confirmedTestAmount,stableTestRequest,testPurchaseAvailable,testPurchaseBatch,testPurchaseRequest,repeatTestRequest,terminalTestPurchase,type TestPurchaseBatch} from "@/lib/primary-test-purchase";
 import { toast } from "@velnox/shared/lib/flash-toast";
 
 /* ── Types ─────────────────────────────────────────────────────────────── */
@@ -383,6 +383,7 @@ function PrimaryCheckoutPreview({owner}:{owner:string}){
  const [payError,setPayError]=useState(""),[payBusy,setPayBusy]=useState(false);
  const payRef=useRef(false);
  const [testReady,setTestReady]=useState(false),[testConsent,setTestConsent]=useState<string|null>(null),[testError,setTestError]=useState("");
+ const [terminalTest,setTerminalTest]=useState<{identity:string;batch:TestPurchaseBatch;requestId:string}|null>(null);
  const testRequestRef=useRef<AbortController|null>(null);
  useEffect(()=>()=>testRequestRef.current?.abort(),[]);
  useEffect(()=>{const c=new AbortController();setTestReady(false);if(testDelivery)testPurchaseRequest("status",owner,undefined,c.signal).then(v=>{if(!c.signal.aborted)setTestReady(testPurchaseAvailable(v));}).catch(()=>{});return()=>c.abort();},[testDelivery,retry]);
@@ -473,6 +474,16 @@ function PrimaryCheckoutPreview({owner}:{owner:string}){
  };
  const testAmount=total?.testOnly===true?confirmedTestAmount(total.total):null;
  const testIdentity=JSON.stringify([signature,testAmount]);
+ const repeatTestPay=async()=>{
+  if(!terminalTest||terminalTest.identity!==testIdentity||!payload||testAmount===null||payRef.current)return;
+  const selections=Object.entries(choices).sort(([a],[b])=>a.localeCompare(b)).map(([shopId,offerId])=>({shopId,offerId}));
+  const exactPayload="cartItemIds" in payload?{...payload,cartItemIds:[...payload.cartItemIds!].sort()}:payload;
+  const c=new AbortController();testRequestRef.current=c;payRef.current=true;setPayBusy(true);setTestError("");
+  try{await repeatTestRequest(owner,[exactPayload,selections,testAmount],terminalTest.batch,terminalTest.requestId,c.signal);
+   if(!c.signal.aborted){setTerminalTest(null);setTestConsent(null);}
+  }catch{if(!c.signal.aborted)setTestError("ยังยืนยันรายการเดิมไม่ได้ กรุณาลองตรวจสอบอีกครั้ง");}
+  finally{if(!c.signal.aborted){payRef.current=false;setPayBusy(false);}}
+ };
  const startTestPay=async()=>{
   if(!testDelivery||!testReady||testConsent!==testIdentity||payRef.current||pending||!payload||testAmount===null)return;
   const selections=Object.entries(choices).sort(([a],[b])=>a.localeCompare(b)).map(([shopId,offerId])=>({shopId,offerId}));
@@ -486,6 +497,7 @@ function PrimaryCheckoutPreview({owner}:{owner:string}){
    if(!issued||issued.checkoutUrl!==null)throw Error("Invalid test batch");
    if(c.signal.aborted)return;
    const receipt="/checkout/return?testBatchId="+encodeURIComponent(issued.id);
+   if(terminalTestPurchase(issued)){setTerminalTest({identity:testIdentity,batch:issued,requestId});setTestConsent(null);return;}
    if(!["reserved","open"].includes(issued.status)){window.location.assign(receipt);return;}
    const started=testPurchaseBatch(await testPurchaseRequest("start",owner,{batchId:issued.id,confirmSimulation:true},c.signal),issued.id,testAmount);
    if(!started)throw Error("Invalid test session");
@@ -541,8 +553,9 @@ function PrimaryCheckoutPreview({owner}:{owner:string}){
      </dl>
      {!displayed&&<p className="mt-2 text-sm text-slate-500">เลือกขนส่งครบทุกร้านเพื่อดูยอดรวม</p>}
      {testDelivery&&testReady&&!pending?<><p className="my-4 rounded-lg bg-amber-50 p-3 text-sm text-amber-900">ขนส่งจำลองและชำระเงินผ่าน Stripe Sandbox เท่านั้น ไม่ตัดเงินจริง ไม่จัดส่งสินค้า ไม่จองสต็อก</p>
+      {terminalTest?.identity===testIdentity?<div className="space-y-2"><p className="text-sm">รายการทดสอบเดิมสิ้นสุดแล้ว: {terminalTest.batch.status==="paid"?"ชำระเงินทดสอบสำเร็จ":terminalTest.batch.status==="expired"?"หมดอายุ":"ไม่สำเร็จ"}</p><Link className="text-sm underline" to={"/checkout/return?testBatchId="+terminalTest.batch.id}>ดูสถานะรายการเดิม</Link><Button className="w-full" disabled={payBusy} onClick={repeatTestPay}>เริ่มรายการทดสอบใหม่</Button></div>:<>
       <label className="mb-3 flex items-start gap-2 text-sm"><input type="checkbox" checked={testConsent===testIdentity} disabled={payBusy||testAmount===null} onChange={e=>setTestConsent(e.target.checked?testIdentity:null)}/>ฉันยืนยันยอดชำระเงินทดสอบและเข้าใจว่าจะไม่จัดส่งสินค้าจริง</label>
-      <Button className="w-full" disabled={payBusy||testAmount===null||testConsent!==testIdentity} onClick={startTestPay}>ชำระเงินทดสอบ (ไม่จัดส่งจริง)</Button>
+      <Button className="w-full" disabled={payBusy||testAmount===null||testConsent!==testIdentity} onClick={startTestPay}>ชำระเงินทดสอบ (ไม่จัดส่งจริง)</Button></>}
       {testError&&<p role="alert" className="mt-2 text-sm text-rose-700">{testError}</p>}
       </>:payReady&&!testDelivery?<><p className="my-4 rounded-lg bg-amber-50 p-3 text-sm text-amber-900">จำลองการชำระเงินด้วย Stripe Sandbox เท่านั้น ไม่ตัดเงินจริง</p>
       <label className="flex items-start gap-2 text-sm mb-3"><input type="checkbox" checked={acceptTest} disabled={payBusy} onChange={e=>setAcceptTest(e.target.checked)}/>ฉันเข้าใจว่าเป็นการชำระเงินทดสอบ</label>

@@ -89,7 +89,9 @@ try{
   assert.equal((await tb(tsql,[b.token,...args.slice(1)])).error,"UNAUTHORIZED");
   assert.equal((await tb(tsql,[qa.token,...args.slice(1)])).error,"UNAUTHORIZED");
   const [t1,t2]=await Promise.all([tb(tsql,args),tb(tsql,args)]);
-  assert.equal(t1.id,t2.id);assert.equal(t1.amountSatang,42100);assert.equal(t1.fulfillable,false);assert.equal(t1.status,"reserved");
+  assert.equal(t1.id,t2.id);
+  const repeatArgs=[...args.slice(0,9),t1.id,42100];
+  assert.equal((await tb(tsql,repeatArgs)).error,"REQUEST_CONFLICT");assert.equal(t1.amountSatang,42100);assert.equal(t1.fulfillable,false);assert.equal(t1.status,"reserved");
   assert.equal((await tb(tsql,[...args.slice(0,10),42000])).error,"REQUEST_CONFLICT");
   assert.equal((await tb(statusSql,[b.token,"web",b.id,t1.id])).error,"BATCH_NOT_FOUND");
   assert.equal((await tb(attachSql,[a.token,"web",a.id,t1.id,"cs_live_bad"])).error,"SESSION_INVALID");
@@ -103,6 +105,11 @@ try{
   assert.equal((await tr(event)).result,"duplicate");
   assert.equal((await tr([...event.slice(0,7),"pi_conflict"])).error,"EVENT_MISMATCH");
   assert.equal((await tb(statusSql,[a.token,"web",a.id,t1.id])).status,"paid");
+  assert.equal((await tb(tsql,[...repeatArgs.slice(0,10),42000])).error,"REQUEST_CONFLICT");
+  const [successor,retrySuccessor]=await Promise.all([tb(tsql,repeatArgs),tb(tsql,repeatArgs)]);
+  assert.notEqual(successor.id,t1.id);assert.equal(successor.id,retrySuccessor.id);assert.equal(successor.status,"reserved");
+  assert.equal((await tb(tsql,args)).id,t1.id);
+  assert.equal((await tb(tsql,[...repeatArgs.slice(0,9),successor.id,42100])).error,"REQUEST_CONFLICT");
   // Exercise browser gateway -> exact private route -> restricted real PG with a fixture-only Stripe transport.
   const db=(p:any):IDatabaseClient=>({async query<T>(sql:string,args?:unknown[]){const r=await p.query(sql,args);return {rows:r.rows as T[],rowCount:r.rowCount??0};},async transaction(){throw Error("No transaction method needed");}});
   const env:any={ENVIRONMENT:"test",AUTH_PRIMARY_MARKETPLACE_ENABLED:"1",PRIMARY_TEST_DELIVERY_PREVIEW_ENABLED:"1",PRIMARY_TEST_PURCHASE_ENABLED:"1",PRIMARY_TEST_PURCHASE_RECONCILE_ENABLED:"1",STRIPE_MODE:"test",PRIMARY_TEST_PURCHASE_DATABASE_URL:"loopback-buyer",PRIMARY_TEST_PURCHASE_RECONCILER_DATABASE_URL:"loopback-reconciler",PRIMARY_TEST_PURCHASE_STRIPE_ACCOUNT:"acct_1UKCn2Kp4iwMdWLy",PRIMARY_TEST_PURCHASE_STRIPE_KEY:"rk_test_Fixture",PRIMARY_TEST_PURCHASE_STRIPE_METHOD_CONFIG:"pmc_Fixture",PRIMARY_TEST_PURCHASE_STRIPE_WEBHOOK_SECRET:"whsec_"+"Fixture".repeat(5)};

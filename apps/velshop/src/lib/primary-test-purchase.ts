@@ -24,15 +24,27 @@ export async function testPurchaseRequest(operation:"status"|"issue"|"start"|"re
 // Only an opaque fingerprint and random request ID are retained, per account.
 // Storage failure fails closed before issuing a payment, since an ambiguous response
 // must be safely retryable across reloads.
-export async function stableTestRequest(owner:string,identity:unknown):Promise<string>{
+async function testRequestKey(owner:string,identity:unknown):Promise<string>{
  if(!testBatchId(owner))throw Error("Account unavailable");
  const digest=await crypto.subtle.digest("SHA-256",new TextEncoder().encode(JSON.stringify(identity)));
- const key="velnox.testPurchase."+owner+"."+Array.from(new Uint8Array(digest),v=>v.toString(16).padStart(2,"0")).join("");
+ return "velnox.testPurchase."+owner+"."+Array.from(new Uint8Array(digest),v=>v.toString(16).padStart(2,"0")).join("");
+}
+export async function stableTestRequest(owner:string,identity:unknown):Promise<string>{
+ const key=await testRequestKey(owner,identity);
  const previous=sessionStorage.getItem(key);
  if(testBatchId(previous))return previous;
  const requestId=crypto.randomUUID();sessionStorage.setItem(key,requestId);
  if(sessionStorage.getItem(key)!==requestId)throw Error("Retry storage unavailable");
  return requestId;
+}
+export function terminalTestPurchase(batch:TestPurchaseBatch){return ["paid","expired","failed"].includes(batch.status);}
+export async function repeatTestRequest(owner:string,identity:unknown,prior:TestPurchaseBatch,expectedRequestId:string,signal?:AbortSignal){
+ const key=await testRequestKey(owner,identity);
+ const verified=testPurchaseBatch(await testPurchaseRequest("receipt",owner,{batchId:prior.id},signal),prior.id,prior.amountSatang);
+ if(!verified||!terminalTestPurchase(verified)||signal?.aborted||sessionStorage.getItem(key)!==expectedRequestId)throw Error("Prior test still unresolved");
+ // The server checks this owned terminal batch and exact quote before issuing a successor.
+ sessionStorage.setItem(key,prior.id);
+ if(sessionStorage.getItem(key)!==prior.id)throw Error("Retry storage unavailable");
 }
 export function confirmedTestAmount(total:unknown):number|null{
  if(typeof total!=="string"||!/^\d{1,6}\.00$/.test(total))return null;

@@ -65,6 +65,13 @@ BEGIN
   IF b.request_fingerprint<>fingerprint THEN RETURN jsonb_build_object('error','REQUEST_CONFLICT'); END IF;
   RETURN velnox_marketplace_auth.test_purchase_result(b);
  END IF;
+ -- Explicit repetition uses the previous batch UUID as its successor request UUID.
+ -- It is deterministic across devices and retries; the existing unique buyer/request
+ -- constraint allows only one successor. Never rotate an unresolved batch.
+ SELECT * INTO b FROM velnox_marketplace_auth.test_purchase_batches WHERE id=p_request AND buyer_id=actor FOR SHARE;
+ IF FOUND AND (b.state NOT IN ('paid','expired','failed') OR b.request_fingerprint<>fingerprint) THEN
+  RETURN jsonb_build_object('error','REQUEST_CONFLICT');
+ END IF;
  IF (SELECT count(*) FROM velnox_marketplace_auth.test_purchase_batches WHERE buyer_id=actor AND created_at>clock_timestamp()-interval '1 hour')>=10 THEN RETURN jsonb_build_object('error','RATE_LIMITED'); END IF;
  -- Real cart is read/locked, never cleared or modified. No address details are persisted.
  IF p_cart IS NOT NULL THEN

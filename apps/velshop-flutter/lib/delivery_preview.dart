@@ -219,7 +219,49 @@ class _DeliveryPreviewState extends State<DeliveryPreviewScreen> {
   String? testOwner;
   bool testConsent = false;
   Map<String, dynamic>? testBatch;
-  bool get locked => pending != null || order != null || testBatch != null;
+  String? repeatTestBatchId;
+  bool get locked =>
+      pending != null ||
+      order != null ||
+      testBatch != null ||
+      repeatTestBatchId != null;
+  Future<void> repeatTest() async {
+    final owner = testOwner, prior = testBatch;
+    if (busy ||
+        owner == null ||
+        prior == null ||
+        !['paid', 'expired', 'failed'].contains(prior['status'])) return;
+    setState(() {
+      busy = true;
+      error = null;
+    });
+    try {
+      final verified = verifyTestPurchase(
+          await widget.api.call('testPurchaseReceipt', {
+            'ownerId': owner,
+            'batchId': prior['id'],
+            'expectedAmountSatang': prior['amountSatang']
+          }),
+          owner,
+          prior['amountSatang'] as int,
+          batch: prior['id'] as String);
+      if (!['paid', 'expired', 'failed'].contains(verified['status']))
+        throw StateError('Unresolved test');
+      if (mounted)
+        setState(() {
+          repeatTestBatchId = verified['id'] as String;
+          testBatch = null;
+          testConsent = false;
+        });
+    } catch (_) {
+      if (mounted)
+        setState(
+            () => error = 'ยังยืนยันรายการเดิมไม่ได้ กรุณาลองตรวจสอบอีกครั้ง');
+    } finally {
+      if (mounted) setState(() => busy = false);
+    }
+  }
+
   Future<void> testReadiness() async {
     if (!mounted || busy || !testDelivery) return;
     setState(() {
@@ -273,7 +315,8 @@ class _DeliveryPreviewState extends State<DeliveryPreviewScreen> {
                 {'shopId': e.key, 'offerId': e.value}
             ],
             'confirmSimulation': true,
-            'confirmedAmountSatang': amount
+            'confirmedAmountSatang': amount,
+            if (repeatTestBatchId != null) 'repeatOf': repeatTestBatchId
           }),
           owner,
           amount);
@@ -290,7 +333,11 @@ class _DeliveryPreviewState extends State<DeliveryPreviewScreen> {
               amount,
               batch: issued['id'] as String)
           : issued;
-      if (mounted) setState(() => testBatch = next);
+      if (mounted)
+        setState(() {
+          testBatch = next;
+          repeatTestBatchId = null;
+        });
     } catch (_) {
       if (mounted)
         setState(() => error =
@@ -695,6 +742,10 @@ class _DeliveryPreviewState extends State<DeliveryPreviewScreen> {
                     'ยังตรวจสอบไม่ได้') +
                 ' · ฿' +
                 ((testBatch!['amountSatang'] as int) ~/ 100).toString()),
+          if (['paid', 'expired', 'failed'].contains(testBatch?['status']))
+            OutlinedButton(
+                onPressed: busy ? null : repeatTest,
+                child: const Text('เริ่มรายการทดสอบใหม่')),
           if (testBatch?['status'] == 'open')
             OutlinedButton(
                 onPressed: busy ? null : reopenTest,
