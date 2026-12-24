@@ -99,7 +99,7 @@ let buyer,seller,notifications;
  await owner.query("CREATE ROLE notification_fixture LOGIN NOINHERIT; GRANT USAGE ON SCHEMA velnox_marketplace_auth TO notification_fixture; GRANT EXECUTE ON FUNCTION velnox_marketplace_auth.buyer_notifications_list(text,text,uuid),velnox_marketplace_auth.buyer_notifications_change(text,text,uuid,text,uuid) TO notification_fixture");
  notifications=new Pool({...opts,user:'notification_fixture'});
  const notificationApp=createPrimaryBuyerNotificationsRoutes({database:()=>db(notifications)});
- const notificationEnv={ENVIRONMENT:'test',AUTH_PRIMARY_MARKETPLACE_ENABLED:'1',PRIMARY_BUYER_NOTIFICATIONS_ENABLED:'1',AUTH_PROVISIONAL_DATABASE_URL:'local-fixture'};
+ const notificationEnv={ENVIRONMENT:'test',AUTH_PRIMARY_MARKETPLACE_ENABLED:'1',PRIMARY_BUYER_CART_ADDRESS_ENABLED:'1',AUTH_PROVISIONAL_DATABASE_URL:'local-fixture'};
  const notif=(surface,raw,actor,action='',body,extra={},override={})=>primaryBuyerGateway({request:new Request('https://velshop.pages.dev/api/'+(surface==='mobile'?'mobile-auth':'auth')+'/provisional/commerce/notifications'+(action?'/'+action:''),{
    method:action?'POST':'GET',headers:{...(surface==='mobile'?{Authorization:'Bearer '+raw}:{Cookie:'velnox_provisional='+raw,...(action?{Origin:'https://velshop.pages.dev'}:{})}),'X-Velnox-Commerce-Owner':actor,...(action?{'Content-Type':'application/json'}:{}),...extra},...(action?{body:JSON.stringify(body??{})}:{})
  }),env:{VELNOX_API:{fetch:async req=>{const u=new URL(req.url);u.pathname=u.pathname.slice('/api/primary-buyer'.length);return notificationApp.request(new Request(u,req),undefined,{...notificationEnv,...override})}}}});

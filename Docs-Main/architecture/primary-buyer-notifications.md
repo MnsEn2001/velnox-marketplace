@@ -18,7 +18,9 @@ Use only scoped RPC grants for buyer_notifications_list(text,text,uuid) and
 buyer_notifications_change(text,text,uuid,text,uuid); no raw table grants. The
 existing gateway/Worker require the canonical cookie or native bearer and
 exact rendered owner header, and verify the response owner. The feature is
-gated by PRIMARY_BUYER_NOTIFICATIONS_ENABLED. Android uses the existing
+gated by the existing PRIMARY_BUYER_CART_ADDRESS_ENABLED and scoped RPC grants.
+The optional PRIMARY_BUYER_NOTIFICATIONS_ENABLED=0 can disable it in test
+environments; production stays within the Workers Free binding limit. Android uses the existing
 session fence and owner-keyed state; the browser and iOS reject stale owners.
 The header bell refreshes when opened or when the page becomes visible and
 polls visible primary sessions every 30 seconds. This is an in-app inbox,

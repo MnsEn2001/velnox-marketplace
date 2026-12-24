@@ -17,7 +17,7 @@ export function createPrimaryBuyerNotificationsRoutes(deps:{database?:(e:Binding
   if(url.search||!["web","mobile"].includes(surface))return fail(400,"VALIDATION_ERROR");
   const list=!action&&method==="GET",write=method==="POST"&&["read","dismiss","read-all","dismiss-all"].includes(action??"");
   if(!list&&!write)return fail(405,"METHOD_NOT_ALLOWED");
-  if(e.AUTH_PRIMARY_MARKETPLACE_ENABLED!=="1"||e.PRIMARY_BUYER_NOTIFICATIONS_ENABLED!=="1"||!e.AUTH_PROVISIONAL_DATABASE_URL)return fail(503,"MARKETPLACE_NOT_READY");
+  if(e.AUTH_PRIMARY_MARKETPLACE_ENABLED!=="1"||e.PRIMARY_BUYER_CART_ADDRESS_ENABLED!=="1"||e.PRIMARY_BUYER_NOTIFICATIONS_ENABLED==="0"||!e.AUTH_PROVISIONAL_DATABASE_URL)return fail(503,"MARKETPLACE_NOT_READY");
   let token:string|undefined;
   if(surface==="web"){
    if(c.req.header("Origin")!==SITE||c.req.header("Authorization")||c.req.header("Sec-Fetch-Site")==="cross-site")return fail(403,"FORBIDDEN");
