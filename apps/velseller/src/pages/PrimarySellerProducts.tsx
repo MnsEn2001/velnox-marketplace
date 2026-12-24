@@ -43,11 +43,11 @@ export default function PrimarySellerProducts(){
    const current=me.ok?primarySession(me.payload):null;
    if(!current){setSession(null);setError(unavailable());return;}
    setSession(current);
-   const [c,p]=await Promise.all([primarySellerRequest("categories","GET",undefined,signal),primarySellerRequest("products","GET",undefined,signal)]);
+   const [c,p]=await Promise.all([primarySellerRequest("categories","GET",undefined,signal,current.shop.id),primarySellerRequest("products","GET",undefined,signal,current.shop.id)]);
    if(signal?.aborted)return;if(c.status===401||p.status===401){expired();return;}
    const cats=c.ok?categoryList(c.payload):null,items=p.ok?productList(p.payload):null;
-   if(!cats||!items){setError(unavailable());return;}
-   setCategories(cats);setProducts(items.filter(item=>item.shopId===current.shop.id));
+   if(!cats||!items||items.some(item=>item.shopId!==current.shop.id)){setError(unavailable());return;}
+   setCategories(cats);setProducts(items);
   }catch{if(!signal?.aborted)setError(unavailable());}
   finally{if(!signal?.aborted)setLoading(false);}
  }
@@ -55,7 +55,7 @@ export default function PrimarySellerProducts(){
  async function mutate(path:string,method:"POST"|"PATCH",body:Record<string,unknown>|undefined,expectedId:string|null,expectedStatus?:string){
   if(lock.current||!session||!products||!categories)return;lock.current=true;setBusy(true);setError("");setNotice("");
   try{
-   const response=await primarySellerRequest(path,method,body);
+   const response=await primarySellerRequest(path,method,body,undefined,session.shop.id);
    if(response.status===401){expired();return;}
    const item=response.ok?product(dataOf(response.payload)):null;
    if(!item||item.shopId!==session.shop.id||(expectedId&&item.id!==expectedId)||(expectedStatus&&item.status!==expectedStatus)){setError(msg(response.code));return;}

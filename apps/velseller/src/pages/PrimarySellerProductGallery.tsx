@@ -24,7 +24,7 @@ export default function PrimarySellerProductGallery({product,shopId,close,expire
  const me=await primarySellerRequest("me","GET",undefined,signal);if(signal.aborted)throw Error("Aborted");
  if(me.status===401){expired();throw Error("Unauthorized");}
  const s=me.ok?primarySession(me.payload):null;if(!s||s.shop.id!==shopId||product.shopId!==shopId){expired();throw Error("Session changed");}
- const p=await primarySellerRequest("products","GET",undefined,signal);if(signal.aborted)throw Error("Aborted");
+ const p=await primarySellerRequest("products","GET",undefined,signal,shopId);if(signal.aborted)throw Error("Aborted");
  if(p.status===401){expired();throw Error("Unauthorized");}
  const current=p.ok?productList(p.payload)?.find(x=>x.id===product.id&&x.shopId===shopId):null;
  if(!current)throw Error("Product unavailable");return current.status==="draft";
