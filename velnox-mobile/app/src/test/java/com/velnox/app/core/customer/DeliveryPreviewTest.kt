@@ -23,6 +23,16 @@ class DeliveryPreviewTest {
         }
         assertTrue(runCatching{DeliveryPreviewCodec.decode(response(true),r.copy(selections=emptyList()))}.isFailure)
     }
+    @Test fun explicitTestModeNeverDecodesAsReal(){
+        val r=DeliveryPreviewRequest(a,cartItemIds=listOf(a),selections=listOf(DeliverySelection(shop,offer)))
+        val body=response(true).put("testOnly",true).put("shippingEnvironment","simulation")
+        val option=body.getJSONArray("shops").getJSONObject(0).getJSONArray("options").getJSONObject(0)
+        option.put("testOnly",true)
+        assertEquals("143.00",DeliveryPreviewCodec.decode(body,r.copy(testOnly=true)).total)
+        assertTrue(runCatching{DeliveryPreviewCodec.decode(body,r)}.isFailure)
+        option.put("testOnly",false)
+        assertTrue(runCatching{DeliveryPreviewCodec.decode(body,r.copy(testOnly=true))}.isFailure)
+    }
     @Test fun nonbindingReviewRealSubtotalWithoutRate(){
         val r=DeliveryPreviewRequest(a,cartItemIds=listOf(a))
         val body=response(false);val store=body.getJSONArray("shops").getJSONObject(0)

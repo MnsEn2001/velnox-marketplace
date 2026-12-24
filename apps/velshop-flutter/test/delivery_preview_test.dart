@@ -88,6 +88,24 @@ void main() {
     expect(
         () => verifyDeliveryPreview(response(true), {}), throwsFormatException);
   });
+  test('explicit test mode cannot be decoded as a real quote', () {
+    final simulated = response(true);
+    simulated['testOnly'] = true;
+    simulated['shippingEnvironment'] = 'simulation';
+    ((simulated['shops'] as List).first['options'] as List).first['testOnly'] =
+        true;
+    expect(
+        verifyDeliveryPreview(simulated, {shop: offer},
+            testOnly: true)['total'],
+        '143.00');
+    expect(() => verifyDeliveryPreview(simulated, {shop: offer}),
+        throwsFormatException);
+    ((simulated['shops'] as List).first['options'] as List).first['testOnly'] =
+        false;
+    expect(
+        () => verifyDeliveryPreview(simulated, {shop: offer}, testOnly: true),
+        throwsFormatException);
+  });
   testWidgets('chooses real carrier before total, cannot pay', (tester) async {
     final ops = <String>[];
     messenger.setMockMethodCallHandler(MobileAuth.channel, (c) async {
@@ -146,8 +164,7 @@ void main() {
             }
           ]
         };
-      if (op == 'deliveryReview')
-        throw PlatformException(code: 'UNAVAILABLE');
+      if (op == 'deliveryReview') throw PlatformException(code: 'UNAVAILABLE');
       if (op == 'deliveryPreview')
         throw PlatformException(code: 'NO_DELIVERY_OFFERS');
       if (op == 'checkoutStatus')
@@ -315,8 +332,10 @@ void main() {
     final first = find.widgetWithText(FilledButton, 'ตรวจสอบยอดก่อนสั่งซื้อ');
     await tester.ensureVisible(first);
     expect(tester.widget<FilledButton>(first).onPressed, isNull);
-    await tester.ensureVisible(find.byType(CheckboxListTile));
-    await tester.tap(find.byType(CheckboxListTile));
+    await tester.ensureVisible(find.widgetWithText(
+        CheckboxListTile, 'Stripe Sandbox เท่านั้น ไม่ตัดเงินจริง'));
+    await tester.tap(find.widgetWithText(
+        CheckboxListTile, 'Stripe Sandbox เท่านั้น ไม่ตัดเงินจริง'));
     await tester.pumpAndSettle();
     await tester.ensureVisible(first);
     await tester.tap(first);

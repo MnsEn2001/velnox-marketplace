@@ -5,7 +5,8 @@ import 'catalog.dart';
 import 'public_catalog_image.dart';
 
 Map<String, dynamic> verifyDeliveryPreview(
-    Map<String, dynamic> raw, Map<String, String> choices) {
+    Map<String, dynamic> raw, Map<String, String> choices,
+    {bool testOnly = false}) {
   final id = RegExp(r'^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$');
   final money = RegExp(r'^\d{1,15}\.\d{2}$');
   BigInt cents(Object? value) {
@@ -24,7 +25,8 @@ Map<String, dynamic> verifyDeliveryPreview(
       raw.containsKey('quoteId') &&
       raw['expiresAt'] == null &&
       raw.containsKey('expiresAt') &&
-      raw['testOnly'] == false &&
+      raw['testOnly'] == testOnly &&
+      (!testOnly || raw['shippingEnvironment'] == 'simulation') &&
       raw['currency'] == 'THB' &&
       raw['method'] == 'buyer_selected_carrier');
   final subtotal = cents(raw['subtotal']);
@@ -55,7 +57,7 @@ Map<String, dynamic> verifyDeliveryPreview(
       require(offer is String &&
           id.hasMatch(offer) &&
           !offered.containsKey(offer) &&
-          o['testOnly'] == false &&
+          o['testOnly'] == testOnly &&
           o['carrierName'] is String &&
           o['serviceName'] is String &&
           o['minDays'] is int &&
@@ -186,7 +188,7 @@ class _DeliveryPreviewState extends State<DeliveryPreviewScreen> {
   Map<String, String> choices = {};
   Map<String, dynamic>? quote;
   String? address, error;
-  bool busy = false, ready = false, consent = false;
+  bool busy = false, ready = false, consent = false, testDelivery = false;
   String? confirmedQuote, pending;
   Map<String, dynamic>? order;
   bool get locked => pending != null || order != null;
@@ -213,7 +215,7 @@ class _DeliveryPreviewState extends State<DeliveryPreviewScreen> {
   }
 
   Future<void> pay() async {
-    if (busy || !ready || !consent) return;
+    if (busy || !ready || !consent || testDelivery) return;
     setState(() {
       busy = true;
       error = null;
@@ -345,12 +347,16 @@ class _DeliveryPreviewState extends State<DeliveryPreviewScreen> {
       };
       Map<String, dynamic> result;
       try {
-        result = await widget.api.call("deliveryReview", input);
+        result = await widget.api.call(
+            testDelivery ? "testDeliveryReview" : "deliveryReview", input);
       } on PlatformException catch (e) {
-        if (!["MARKETPLACE_NOT_READY", "NOT_FOUND", "UNAVAILABLE"].contains(e.code)) rethrow;
+        if (testDelivery ||
+            !["MARKETPLACE_NOT_READY", "NOT_FOUND", "UNAVAILABLE"]
+                .contains(e.code)) rethrow;
         result = await widget.api.call("deliveryPreview", input);
       }
-      final verified = verifyDeliveryPreview(result, choices);
+      final verified =
+          verifyDeliveryPreview(result, choices, testOnly: testDelivery);
       if (mounted)
         setState(() {
           quote = verified;
@@ -433,6 +439,24 @@ class _DeliveryPreviewState extends State<DeliveryPreviewScreen> {
         const SizedBox(height: 12),
         const Text('เลือกขนส่งด้วยตัวเอง',
             style: TextStyle(fontWeight: FontWeight.w600)),
+        CheckboxListTile(
+            value: testDelivery,
+            onChanged: busy || locked
+                ? null
+                : (v) {
+                    setState(() {
+                      testDelivery = v == true;
+                      choices = {};
+                      shops = [];
+                      quote = null;
+                      confirmedQuote = null;
+                      consent = false;
+                    });
+                    preview();
+                  },
+            title: const Text('ใช้ค่าขนส่งจำลองเพื่อทดสอบเท่านั้น')),
+        if (testDelivery)
+          const Text('ไม่มีการส่งสินค้าจริง และยังไม่เปิดชำระเงินด้วยเรตจำลอง'),
         if (error != null) ...[
           Text(error!, style: const TextStyle(color: Colors.red)),
           OutlinedButton(
@@ -504,7 +528,7 @@ class _DeliveryPreviewState extends State<DeliveryPreviewScreen> {
                         const Text('เลือกขนส่งให้ครบทุกร้าน'),
                       ]
                     ]))),
-        if (ready) ...[
+        if (ready && !testDelivery) ...[
           CheckboxListTile(
               value: consent,
               onChanged: busy

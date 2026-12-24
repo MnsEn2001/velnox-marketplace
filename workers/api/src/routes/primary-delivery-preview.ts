@@ -14,7 +14,9 @@ export function createPrimaryDeliveryPreviewRoutes({database=(env:Bindings)=>cre
  routes.use("*",bodyLimit({maxSize:16384,onError:()=>fail(413,"PAYLOAD_TOO_LARGE")}));
  routes.post("/:surface/shipping/:operation",async c=>{
   const env=c.env,surface=c.req.param("surface"),operation=c.req.param("operation");
-  if(operation!=="quote"&&operation!=="review")return fail(404,"NOT_FOUND");
+  if(operation!=="quote"&&operation!=="review"&&operation!=="test-review")return fail(404,"NOT_FOUND");
+  const isTest=operation==="test-review";
+  if(isTest&&env.PRIMARY_TEST_DELIVERY_PREVIEW_ENABLED!=="1")return fail(503,"MARKETPLACE_NOT_READY");
   if(operation==="review"&&env.PRIMARY_DELIVERY_REVIEW_ENABLED!=="1")return fail(503,"MARKETPLACE_NOT_READY");
   if(env.AUTH_PRIMARY_MARKETPLACE_ENABLED!=="1"||env.PRIMARY_DELIVERY_PREVIEW_ENABLED!=="1"||!env.AUTH_PROVISIONAL_DATABASE_URL)return fail(503,"MARKETPLACE_NOT_READY");
   if(new URL(c.req.url).origin!=="https://velnox-identity.internal"||c.req.header("X-Velnox-Primary-Buyer-Gateway")!=="1")return fail(403,"FORBIDDEN");
@@ -32,10 +34,10 @@ export function createPrimaryDeliveryPreviewRoutes({database=(env:Bindings)=>cre
   if(!checked.success)return fail(400,"VALIDATION_ERROR");
   const r=checked.data;
   try{
-   const data=(await database(env).query<{data:any}>(operation==="review"?"SELECT velnox_marketplace_auth.primary_delivery_review($1,$2,$3,$4,$5,$6,$7,$8::jsonb) AS data":"SELECT velnox_marketplace_auth.primary_delivery_preview($1,$2,$3,$4,$5,$6,$7,$8::jsonb) AS data",
+   const data=(await database(env).query<{data:any}>(isTest?"SELECT velnox_marketplace_auth.primary_test_delivery_preview($1,$2,$3,$4,$5,$6,$7,$8::jsonb) AS data":operation==="review"?"SELECT velnox_marketplace_auth.primary_delivery_review($1,$2,$3,$4,$5,$6,$7,$8::jsonb) AS data":"SELECT velnox_marketplace_auth.primary_delivery_preview($1,$2,$3,$4,$5,$6,$7,$8::jsonb) AS data",
     [await hashToken(token),surface,r.addressId,r.cartItemIds??null,r.buyNow?.productId??null,r.buyNow?.variantId??null,r.buyNow?.quantity??null,JSON.stringify(r.selections)])).rows[0]?.data;
    if(data?.error)return fail(errors[data.error]??503,errors[data.error]?data.error:"MARKETPLACE_UNAVAILABLE");
-   if(!data||data.previewOnly!==true||data.checkoutReady!==false||data.testOnly!==false||data.quoteId!==null)return fail(503,"MARKETPLACE_UNAVAILABLE");
+   if(!data||data.previewOnly!==true||data.checkoutReady!==false||data.testOnly!==isTest||(isTest&&data.shippingEnvironment!=="simulation")||data.quoteId!==null)return fail(503,"MARKETPLACE_UNAVAILABLE");
    return ok(data);
   }catch{return fail(503,"MARKETPLACE_UNAVAILABLE");}
  });

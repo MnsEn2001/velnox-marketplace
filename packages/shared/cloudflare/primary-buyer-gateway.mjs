@@ -4,11 +4,11 @@ const maxImage=5242880;
 const safe={"Cache-Control":"private, no-store","Referrer-Policy":"no-referrer","X-Content-Type-Options":"nosniff"};
 const fail=(status,code)=>Response.json({success:false,error:{code,message:"Marketplace request unavailable."}},{status,headers:safe});
 export async function primaryBuyerGateway({request,env}){
- const url=new URL(request.url),m=/^\/api\/(auth|mobile-auth)\/provisional\/commerce\/(shipping\/(?:quote|review)|cart(?:\/(?:add|remove|item\/[a-f0-9-]{36}))?|addresses(?:\/(?:create|[a-f0-9-]{36}))?|profile|upload\/(?:avatar|cover)|media\/[a-f0-9-]{36})$/.exec(url.pathname);
+ const url=new URL(request.url),m=/^\/api\/(auth|mobile-auth)\/provisional\/commerce\/(shipping\/(?:quote|review|test-review)|cart(?:\/(?:add|remove|item\/[a-f0-9-]{36}))?|addresses(?:\/(?:create|[a-f0-9-]{36}))?|profile|upload\/(?:avatar|cover)|media\/[a-f0-9-]{36})$/.exec(url.pathname);
  if(url.origin!==site||url.search||!m)return fail(404,"NOT_FOUND");
  const surface=m[1]==="auth"?"web":"mobile",path=m[2],method=request.method;
  const read=method==="GET",write=method==="POST"||method==="PUT";
- const delivery=path==="shipping/quote"||path==="shipping/review";
+ const delivery=path==="shipping/quote"||path==="shipping/review"||path==="shipping/test-review";
  const imageRead=path.startsWith("media/"),imageWrite=path.startsWith("upload/");
  const allowed=imageRead?read:imageWrite?method==="POST":path==="profile"?read||method==="PUT":path==="cart"||path==="addresses"?read:delivery||path==="cart/add"||path==="cart/remove"||path==="addresses/create"?method==="POST":path.startsWith("cart/item/")?method==="DELETE"||method==="PUT":method==="DELETE";
  if(!allowed)return fail(405,"METHOD_NOT_ALLOWED");

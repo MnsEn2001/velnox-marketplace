@@ -58,6 +58,12 @@ try{
  // Apply the additive review migration after the quote is issued. The legacy strict preview fingerprint must remain identical across migration.
  await owner.query(readFileSync(migrations+"/0050_primary_delivery_review.sql","utf8"));
  await assert.rejects(runtime.query("SELECT velnox_marketplace_auth.primary_delivery_review(null,null,null,null,null,null,null,null)"),/permission denied/);
+ await owner.query(readFileSync(migrations+"/0052_primary_test_delivery_preview.sql","utf8"));
+ const simulated=(await one("SELECT velnox_marketplace_auth.primary_test_delivery_preview($1,'web',$2,$3,null,null,null,'[]'::jsonb) data",[a.token,a.address,[i,j]])).data;
+ assert.equal(simulated.testOnly,true);
+ const simulatedChoices=simulated.shops.map((s:any)=>({shopId:s.shopId,offerId:s.options[0].offerId}));
+ assert.equal((await issue(a,[i,j],null,null,null,simulatedChoices)).error,"OFFER_UNAVAILABLE");
+ await assert.rejects(runtime.query("SELECT velnox_marketplace_auth.primary_test_delivery_preview(null,null,null,null,null,null,null,null)"),/permission denied/);
  assert.equal((await redeem(b,q.quoteId)).error,"QUOTE_INVALID");
  assert.equal((await redeem(a,q.quoteId,"mobile")).error,"UNAUTHORIZED");
  const rr=await Promise.all([redeem(a,q.quoteId),redeem(a,q.quoteId)]);
