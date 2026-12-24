@@ -1,8 +1,9 @@
 // VelCenter same-origin allowlist; never forwards marketplace cookies or bearer tokens.
+import { carrierBody,safeCarrierResult } from "./center-carrier-tariffs.mjs";
 const ORIGIN="https://velcenter.pages.dev";
 const INTERNAL="https://velnox-center-qa.internal";
 const NAME="__Host-velcenter_staff";
-const METHODS=new Map([["status","GET"],["login","POST"],["me","GET"],["overview","GET"],["product-review","GET"],["product-review/decision","POST"],["logout","POST"]]);
+const METHODS=new Map([["status","GET"],["login","POST"],["me","GET"],["overview","GET"],["product-review","GET"],["product-review/decision","POST"],["carrier-tariffs/list","POST"],["carrier-tariffs/create","POST"],["carrier-tariffs/disable","POST"],["logout","POST"]]);
 const MAX=4096;
 const HEADERS={"Cache-Control":"no-store","X-Content-Type-Options":"nosniff","Referrer-Policy":"no-referrer"};
 const fail=(status,code,message)=>Response.json({success:false,error:{code,message}},{status,headers:HEADERS});
@@ -103,7 +104,7 @@ export async function centerQaGateway({request,env}){
    if(!/^application\/json(?:\s*;|$)/i.test(request.headers.get("Content-Type")??""))return fail(415,"VALIDATION_ERROR","Expected JSON.");
    try{
     const parsed=await readBounded(request);
-    if(route==="login"?!loginBody(parsed):route==="product-review/decision"?!decisionBody(parsed):!parsed||typeof parsed!=="object"||Array.isArray(parsed)||Object.keys(parsed).length!==0)return fail(400,"VALIDATION_ERROR","Unexpected request fields.");
+    if(route==="login"?!loginBody(parsed):route==="product-review/decision"?!decisionBody(parsed):route.startsWith("carrier-tariffs/")?!carrierBody(route,parsed):!parsed||typeof parsed!=="object"||Array.isArray(parsed)||Object.keys(parsed).length!==0)return fail(400,"VALIDATION_ERROR","Unexpected request fields.");
     body=JSON.stringify(parsed);
    }catch{return fail(400,"VALIDATION_ERROR","Invalid request.");}
   }
@@ -112,24 +113,25 @@ export async function centerQaGateway({request,env}){
   const ip=request.headers.get("CF-Connecting-IP");
   if(route==="login"&&(!ip||ip.length>64||!/^[a-f0-9.:]+$/i.test(ip)))return unavailable();
   if(route==="login")headers.set("CF-Connecting-IP",ip);
-  if(route==="me"||route==="overview"||route==="product-review"||route==="product-review/decision"||route==="logout"){const own=ownCookie(request.headers.get("Cookie"));if(own)headers.set("Cookie",own);}
+  if(route==="me"||route==="overview"||route==="product-review"||route==="product-review/decision"||route.startsWith("carrier-tariffs/")||route==="logout"){const own=ownCookie(request.headers.get("Cookie"));if(own)headers.set("Cookie",own);}
   const res=await env.VELNOX_CENTER_QA.fetch(new Request(INTERNAL+url.pathname,{method,headers,body,redirect:"manual"}));
   if(res.status>=300&&res.status<400)return unavailable();
   const payload=await res.json();
   if(!res.ok||payload?.success!==true){
    if(res.status===401)return fail(401,"UNAUTHORIZED","Invalid staff credentials or session.");
    if(res.status===403)return fail(403,"FORBIDDEN","Center access is not permitted.");
-   if(res.status===409)return fail(409,"CONFLICT","Product review changed or is not eligible.");
+   if(res.status===409)return fail(409,"CONFLICT","The requested change conflicts or is not eligible.");
    if(res.status===429)return fail(429,"RATE_LIMITED","Try again later.");
    if([400,403,404,405,415].includes(res.status))return fail(res.status,"REQUEST_FAILED","Request could not be completed.");
    return unavailable();
   }
-  if(route==="status")return Response.json({success:true,data:{serviceConfigured:payload.data?.serviceConfigured===true,staffLogin:payload.data?.staffLogin===true&&payload.data?.serviceConfigured===true,...(payload.data?.productReviewScope==="primary_marketplace"?{productReviewScope:"primary_marketplace"}:{}),...(Object.hasOwn(payload.data??{},"productReview")?{productReview:payload.data?.productReview===true&&payload.data?.staffLogin===true&&payload.data?.serviceConfigured===true}:{})}},{headers:HEADERS});
+  if(route==="status")return Response.json({success:true,data:{serviceConfigured:payload.data?.serviceConfigured===true,staffLogin:payload.data?.staffLogin===true&&payload.data?.serviceConfigured===true,...(payload.data?.identityScope==="primary_marketplace"?{identityScope:"primary_marketplace"}:{}),...(Object.hasOwn(payload.data??{},"carrierTariffs")?{carrierTariffs:payload.data?.carrierTariffs===true&&payload.data?.staffLogin===true&&payload.data?.serviceConfigured===true}:{}),...(payload.data?.productReviewScope==="primary_marketplace"?{productReviewScope:"primary_marketplace"}:{}),...(Object.hasOwn(payload.data??{},"productReview")?{productReview:payload.data?.productReview===true&&payload.data?.staffLogin===true&&payload.data?.serviceConfigured===true}:{})}},{headers:HEADERS});
   const outHeaders=new Headers(HEADERS);
   if(route==="login"||route==="logout"){
    const cookie=cookieFor(route,res);if(cookie===null)return unavailable();
    outHeaders.set("Set-Cookie",cookie);
   }
+  if(route.startsWith("carrier-tariffs/")){const data=safeCarrierResult(route,payload.data);if(!data)return unavailable();return Response.json({success:true,data},{headers:outHeaders});}
   if(route==="product-review"||route==="product-review/decision"){const data=route==="product-review"?safeReviewQueue(payload.data):safeReviewDecision(payload.data);if(!data)return unavailable();return Response.json({success:true,data},{headers:outHeaders});}
   if(route==="overview"){const overview=safeOverview(payload.data);if(!overview)return unavailable();return Response.json({success:true,data:overview},{headers:outHeaders});}
   if(route==="logout")return Response.json({success:true,data:{}},{headers:outHeaders});

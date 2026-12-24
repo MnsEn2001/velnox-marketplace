@@ -5,7 +5,9 @@
  */
 import { createNeonClient, type IDatabaseClient } from "./core/database/db-client.js";
 import { centerQaProductQueue, centerQaReviewDecision } from "./modules/staff-auth/product-review-qa.js";
+import { carrierTariffList, carrierTariffCreate, carrierTariffDisable, carrierTariffRuntimeReady } from "./modules/staff-auth/carrier-tariffs.js";
 import { loadCenterQaOverview } from "./modules/staff-auth/overview.js";
+import { PrimaryStaffAuthService,readPrimaryAllowlist } from "./modules/staff-auth/primary-service.js";
 import { CENTER_ORIGIN, CENTER_SESSION_COOKIE, StaffAuthService, type StaffPrincipal, clearStaffCookie } from "./modules/staff-auth/service.js";
 
 export const CENTER_INTERNAL_ORIGIN = "https://velnox-center-qa.internal";
@@ -21,8 +23,16 @@ export interface CenterQaEnv {
   CENTER_QA_PASSWORD_KEY?: string;
   CENTER_QA_MODERATION_ENABLED?: string;
   CENTER_PRIMARY_MODERATION_ENABLED?: string;
+  CENTER_PRIMARY_CARRIER_TARIFFS_ENABLED?: string;
+  CENTER_PRIMARY_ENABLED?: string;
+  CENTER_PRIMARY_DATABASE_URL?: string;
+  CENTER_PRIMARY_DATABASE_MARKER?: string;
+  CENTER_PRIMARY_ENCRYPTION_KEY?: string;
+  CENTER_PRIMARY_RATE_LIMIT_KEY?: string;
+  CENTER_PRIMARY_PASSWORD_PEPPER?: string;
+  CENTER_PRIMARY_ALLOWED_EMAILS?: string;
 }
-const METHOD = new Map([["status","GET"],["login","POST"],["me","GET"],["overview","GET"],["product-review","GET"],["product-review/decision","POST"],["logout","POST"]]);
+const METHOD = new Map([["status","GET"],["login","POST"],["me","GET"],["overview","GET"],["product-review","GET"],["product-review/decision","POST"],["carrier-tariffs/list","POST"],["carrier-tariffs/create","POST"],["carrier-tariffs/disable","POST"],["logout","POST"]]);
 const COOKIE=/^[0-9a-f]{64}$/;
 const MAX=4096;
 const EMAIL=/^[a-z0-9._%+-]{1,64}@[a-z0-9.-]*example\.invalid$/;
@@ -70,8 +80,8 @@ function safeError(err:unknown){
   if(status===401)return denied();
   if(status===403)return failure(403,"FORBIDDEN","Center access is not permitted.");
   if(status===400)return failure(400,"VALIDATION_ERROR","Invalid request.");
-  if(status===404)return failure(404,"NOT_FOUND","Product not found.");
-  if(status===409)return failure(409,"CONFLICT","Product review changed or is not eligible.");
+  if(status===404)return failure(404,"NOT_FOUND","Requested record not found.");
+  if(status===409)return failure(409,"CONFLICT","The requested change conflicts or is not eligible.");
   if(status===429)return failure(429,"RATE_LIMITED","Try again later.");
   // Distinguish service dependencies without exposing raw errors, SQL or credentials.
   if(err instanceof Error && (err.name==="NotSupportedError" || err.name==="OperationError" || /PBKDF2|iterations/i.test(err.message)))
@@ -91,28 +101,42 @@ export function createCenterQaWorker(dbFactory:(databaseUrl:string,environment:s
       if(!method)return failure(404,"NOT_FOUND","Not found.");
       if(req.method!==method)return failure(405,"METHOD_NOT_ALLOWED","Method not allowed.");
       if(req.headers.get("Origin")!==CENTER_ORIGIN)return failure(403,"FORBIDDEN","Origin not allowed.");
-      const allow=readAllowlist(env.CENTER_QA_ALLOWED_EMAILS);
-      const configured=env.ENVIRONMENT==="qa"&&env.CENTER_QA_ENABLED==="1"&&!!env.DATABASE_URL&&allow!==null;
+      // Primary mode is exclusive: misconfigured primary mode must never fall
+      // back to QA. Separate database credential, marker, secret keys and RPCs.
+      const primaryMode=env.CENTER_PRIMARY_ENABLED==="1";
+      const carrierMode=primaryMode&&env.CENTER_PRIMARY_CARRIER_TARIFFS_ENABLED==="1";
+      const modeInvalid=env.CENTER_PRIMARY_ENABLED!==undefined&&!(["0","1"].includes(env.CENTER_PRIMARY_ENABLED));
+      const allow=primaryMode?readPrimaryAllowlist(env.CENTER_PRIMARY_ALLOWED_EMAILS):readAllowlist(env.CENTER_QA_ALLOWED_EMAILS);
+      const databaseUrl=primaryMode?env.CENTER_PRIMARY_DATABASE_URL:env.DATABASE_URL;
+      const marker=primaryMode?env.CENTER_PRIMARY_DATABASE_MARKER:env.CENTER_QA_DATABASE_MARKER;
+      const configured=!modeInvalid&&env.ENVIRONMENT==="qa"&&allow!==null&&!!databaseUrl&&
+        (primaryMode?databaseUrl!==env.DATABASE_URL:env.CENTER_QA_ENABLED==="1");
+      const primaryReview=primaryMode&&env.CENTER_PRIMARY_MODERATION_ENABLED==="1";
+      const qaReview=!primaryMode&&env.CENTER_PRIMARY_MODERATION_ENABLED!=="1"&&env.CENTER_QA_MODERATION_ENABLED==="1";
       if(!configured){
         return route==="status"?Response.json({success:true,data:{serviceConfigured:false,staffLogin:false}},{headers:HEADERS}):unavailable();
       }
-      const db=dbFactory(env.DATABASE_URL!,env.ENVIRONMENT!);
-      const service=new StaffAuthService(db,{
-        environment:env.ENVIRONMENT,enabled:env.CENTER_QA_ENABLED,databaseMarker:env.CENTER_QA_DATABASE_MARKER,
-        encryptionKey:env.CENTER_QA_ENCRYPTION_KEY,rateLimitKey:env.CENTER_QA_RATE_LIMIT_KEY,allowedEmails:allow,
+      const db=dbFactory(databaseUrl!,env.ENVIRONMENT!);
+      const service=primaryMode?new PrimaryStaffAuthService(db,{
+        enabled:env.CENTER_PRIMARY_ENABLED,marker,encryptionKey:env.CENTER_PRIMARY_ENCRYPTION_KEY,
+        rateLimitKey:env.CENTER_PRIMARY_RATE_LIMIT_KEY,passwordPepper:env.CENTER_PRIMARY_PASSWORD_PEPPER,allowedEmails:allow!,
+        qaSecrets:[env.CENTER_QA_DATABASE_MARKER,env.CENTER_QA_ENCRYPTION_KEY,env.CENTER_QA_RATE_LIMIT_KEY,env.CENTER_QA_PASSWORD_KEY],
+      }):new StaffAuthService(db,{
+        environment:env.ENVIRONMENT,enabled:env.CENTER_QA_ENABLED,databaseMarker:marker,
+        encryptionKey:env.CENTER_QA_ENCRYPTION_KEY,rateLimitKey:env.CENTER_QA_RATE_LIMIT_KEY,allowedEmails:allow!,
         machineCredentials:env.CENTER_QA_MACHINE_CREDENTIALS,machinePasswordKey:env.CENTER_QA_PASSWORD_KEY,
       });
-      const primaryReview=env.CENTER_PRIMARY_MODERATION_ENABLED==="1";
       if(route==="status"){
         const ready=await service.ready(CENTER_ORIGIN);
         let productReview=false;
-        if(ready&&(primaryReview||env.CENTER_QA_MODERATION_ENABLED==="1")){
+        if(ready&&(primaryReview||qaReview)){
           try{productReview=(await db.query<{ok:boolean}>(`SELECT
             has_function_privilege(current_user,$1,'EXECUTE')
             AND has_function_privilege(current_user,$2,'EXECUTE') AS ok`,primaryReview?['public.center_primary_product_review_queue(text,text)','public.center_primary_product_review_decide(text,text,uuid,text,text)']:['public.center_qa_product_review_queue(text,text)','public.center_qa_product_review_decide(text,text,uuid,text,text)'])).rows[0]?.ok===true;}
           catch{}
         }
-        return Response.json({success:true,data:{serviceConfigured:ready,staffLogin:ready,...((primaryReview||env.CENTER_QA_MODERATION_ENABLED==="1")?{productReview,...(primaryReview?{productReviewScope:"primary_marketplace"}:{})}:{})}},{headers:HEADERS});
+        const carrierTariffs=ready&&carrierMode&&await carrierTariffRuntimeReady(db);
+        return Response.json({success:true,data:{serviceConfigured:ready,staffLogin:ready,...(carrierMode?{carrierTariffs}:{}),...(primaryMode?{identityScope:"primary_marketplace"}:{}),...((primaryReview||qaReview)?{productReview,...(primaryReview?{productReviewScope:"primary_marketplace"}:{})}:{})}},{headers:HEADERS});
       }
       let body:unknown;
       if(method==="POST"){
@@ -129,15 +153,23 @@ export function createCenterQaWorker(dbFactory:(databaseUrl:string,environment:s
         return Response.json({success:true,data:{user:user(result.principal)}},{headers:{...HEADERS,"Set-Cookie":result.cookie}});
       }
       const token=sessionCookie(req.headers.get("Cookie"));
-      if(route==="product-review"||route==="product-review/decision"){
-        if(!primaryReview&&env.CENTER_QA_MODERATION_ENABLED!=="1")return unavailable();
+      if(route.startsWith("carrier-tariffs/")){
+        if(!carrierMode)return unavailable();
         if(!token)return denied();
         const actor=await service.authenticate(token,CENTER_ORIGIN);
-        const data=route==="product-review"?await centerQaProductQueue(db,env.CENTER_QA_DATABASE_MARKER,token,actor,primaryReview):
-          await centerQaReviewDecision(db,env.CENTER_QA_DATABASE_MARKER,token,actor,body,primaryReview);
+        const handler=route==="carrier-tariffs/list"?carrierTariffList:route==="carrier-tariffs/create"?carrierTariffCreate:carrierTariffDisable;
+        return Response.json({success:true,data:await handler(db,marker,token,actor,body)},{headers:HEADERS});
+      }
+      if(route==="product-review"||route==="product-review/decision"){
+        if(!primaryReview&&!qaReview)return unavailable();
+        if(!token)return denied();
+        const actor=await service.authenticate(token,CENTER_ORIGIN);
+        const data=route==="product-review"?await centerQaProductQueue(db,marker,token,actor,primaryReview):
+          await centerQaReviewDecision(db,marker,token,actor,body,primaryReview);
         return Response.json({success:true,data},{headers:HEADERS});
       }
       if(route==="overview"){
+        if(primaryMode)return unavailable(); // synthetic overview must not be exposed to real operators
         if(!token)return denied();
         const principal=await service.authenticate(token,CENTER_ORIGIN);
         return Response.json({success:true,data:await loadCenterQaOverview(db,env.CENTER_QA_DATABASE_MARKER,token,principal)},{headers:HEADERS});

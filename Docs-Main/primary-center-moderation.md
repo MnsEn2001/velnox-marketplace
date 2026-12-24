@@ -1,15 +1,17 @@
 # Primary marketplace product review (0040)
 
 This extends the **existing private VelCenter MFA operator** service and
-original review UI, not the legacy broad admin router. The existing portal
-still requires a preprovisioned allowlisted Center staff credential and its
-database marker. The primary queue returns actual pending products belonging
+original review UI, not the legacy broad admin router. Primary use additionally
+requires migration 0041 and the independently verified real human primary
+operator credential, marker and dedicated runtime described in
+[primary Center identity](primary-center-identity.md). QA credentials/markers
+are denied. The primary queue returns actual pending products belonging
 to a canonical marketplace credential owner, not a synthetic pilot catalog.
 Other historical paths require their own review and are intentionally excluded.
 
 ## Release and permissions
 
-- Apply 0040 in the chosen schema lineage.
+- Apply 0040 and additive correction 0041 in the chosen schema lineage.
 - Keep `CENTER_PRIMARY_MODERATION_ENABLED=1` off until explicitly authorized.
   When on, the existing `/api/center-qa/product-review` and
   `/api/center-qa/product-review/decision` choose the primary scope exclusively;
@@ -19,7 +21,8 @@ Other historical paths require their own review and are intentionally excluded.
   `public.center_primary_product_review_decide(text,text,uuid,text,text)`
   only. Do not grant helper execution, table writes or credential administration.
 - A trusted operator must explicitly enable the intended existing MFA reviewer
-  in `public.center_primary_product_review_grants`. There are no seeded grants.
+  in `public.center_primary_product_reviewer_grants` (0041). Old QA-linked
+  candidate grants are not used. There are no seeded grants.
   Existing admin/owner/center-admin/center-superadmin review roles remain
   necessary, but their role alone is insufficient. Grant changes are checked
   against current MFA session, live credentials and database role on each call.

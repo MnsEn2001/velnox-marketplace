@@ -1,0 +1,146 @@
+// Disposable loopback PostgreSQL only. No external email, live account or cloud credentials.
+import assert from "node:assert/strict";
+import {readdirSync,readFileSync} from "node:fs";
+import {createRequire} from "node:module";
+import {hashPassword,hashToken} from "../src/core/security/password.js";
+import {primaryStaffPasswordPrehash} from "../src/modules/staff-auth/primary-service.js";
+import {encryptStaffTotpSeed,staffTotpCode} from "../src/modules/staff-auth/totp.js";
+import {CENTER_SESSION_COOKIE} from "../src/modules/staff-auth/service.js";
+import {createCenterQaWorker,type CenterQaEnv} from "../src/center-qa.js";
+import type {IDatabaseClient} from "../src/core/database/db-client.js";
+// @ts-ignore actual deployed Pages gateway.
+import {centerQaGateway} from "../../../packages/shared/cloudflare/center-qa-gateway.mjs";
+assert.equal(process.env.VELNOX_QA_DISPOSABLE_CLUSTER,"1");
+const port=Number(process.env.VELNOX_QA_LOCAL_PG_PORT);
+assert(Number.isInteger(port)&&port>1024&&port<65536);
+const require=createRequire(import.meta.url),{Pool}=require(process.env.VELNOX_QA_PG_MODULE!);
+const owner=new Pool({host:"127.0.0.1",port,user:"velnox_qa",database:"postgres",ssl:false});
+const pools:any[]=[];
+function adapter(conn:any):IDatabaseClient{return {
+ async query<T>(text:string,params?:unknown[]){const r=await conn.query(text,params);return {rows:r.rows as T[],rowCount:r.rowCount??r.rows.length};},
+ async transaction<T>(cb:(db:IDatabaseClient)=>Promise<T>){const c=await conn.connect();try{await c.query("BEGIN");const v=await cb(adapter(c));await c.query("COMMIT");return v;}catch(e){await c.query("ROLLBACK");throw e;}finally{c.release();}},
+};}
+const password="disposable-real-style-staff-phrase-123",seed=new TextEncoder().encode("12345678901234567890123456789012");
+const key="1".repeat(64),rate="2".repeat(64),marker="3".repeat(64),pepper="4".repeat(64);
+const qaKey="5".repeat(64),qaRate="6".repeat(64),qaMarker="7".repeat(64);
+const origin="https://velcenter.pages.dev",path="/api/center-qa/";
+const realEmail="fixture-reviewer@staff.velnox.live",real2="fixture-owner@staff.velnox.live",qaEmail="fixture-admin@example.invalid";
+const env:CenterQaEnv={ENVIRONMENT:"qa",CENTER_PRIMARY_ENABLED:"1",CENTER_PRIMARY_DATABASE_URL:"fixture:primary",CENTER_PRIMARY_DATABASE_MARKER:marker,
+ CENTER_PRIMARY_ENCRYPTION_KEY:key,CENTER_PRIMARY_RATE_LIMIT_KEY:rate,CENTER_PRIMARY_PASSWORD_PEPPER:pepper,CENTER_PRIMARY_ALLOWED_EMAILS:[realEmail,real2].join(","),
+ CENTER_PRIMARY_MODERATION_ENABLED:"1",CENTER_QA_ENABLED:"1",CENTER_QA_MODERATION_ENABLED:"1",DATABASE_URL:"fixture:qa",CENTER_QA_DATABASE_MARKER:qaMarker,
+ CENTER_QA_ENCRYPTION_KEY:qaKey,CENTER_QA_RATE_LIMIT_KEY:qaRate,CENTER_QA_ALLOWED_EMAILS:qaEmail};
+const migrations=process.env.VELNOX_QA_MIGRATION_LINEAGE??"database/clean-migrations";
+assert(["database/clean-migrations","workers/api/migrations"].includes(migrations));
+try{
+ for(const file of readdirSync(migrations).filter(x=>x.endsWith(".sql")).sort())await owner.query(readFileSync(migrations+"/"+file,"utf8"));
+ await owner.query("CREATE TABLE public.velnox_qa_environment(marker text PRIMARY KEY)");
+ await owner.query("INSERT INTO public.velnox_qa_environment VALUES($1)",[qaMarker]);
+ await owner.query("CREATE ROLE velnox_center_primary_runtime LOGIN; CREATE ROLE center_qa_fixture_runtime LOGIN");
+ const grants=["center_primary_staff_ready(text,text[])","center_primary_staff_begin(text,text,text,text,text)","center_primary_staff_finish(text,uuid,bigint,text)","center_primary_staff_principal(text,text)","center_primary_staff_logout(text,text)","center_primary_product_review_queue(text,text)","center_primary_product_review_decide(text,text,uuid,text,text)"];
+ for(const f of grants)await owner.query("GRANT EXECUTE ON FUNCTION public."+f+" TO velnox_center_primary_runtime");
+ await owner.query("GRANT USAGE ON SCHEMA public TO velnox_center_primary_runtime, center_qa_fixture_runtime");
+ await owner.query("GRANT SELECT(id,email,name,status,role) ON users TO center_qa_fixture_runtime; GRANT EXECUTE ON FUNCTION center_staff_login_user(text) TO center_qa_fixture_runtime; GRANT SELECT,UPDATE(last_totp_counter) ON center_staff_credentials TO center_qa_fixture_runtime; GRANT SELECT,INSERT,UPDATE(revoked_at) ON center_staff_sessions TO center_qa_fixture_runtime; GRANT SELECT,INSERT,UPDATE ON center_staff_login_windows TO center_qa_fixture_runtime; GRANT SELECT ON velnox_qa_environment TO center_qa_fixture_runtime; GRANT EXECUTE ON FUNCTION center_qa_product_review_queue(text,text),center_qa_product_review_decide(text,text,uuid,text,text) TO center_qa_fixture_runtime");
+ const primaryPool=new Pool({host:"127.0.0.1",port,user:"velnox_center_primary_runtime",database:"postgres",ssl:false});pools.push(primaryPool);
+ const qaPool=new Pool({host:"127.0.0.1",port,user:"center_qa_fixture_runtime",database:"postgres",ssl:false});pools.push(qaPool);
+ const worker=createCenterQaWorker(url=>{assert(["fixture:primary","fixture:qa"].includes(url));return adapter(url==="fixture:primary"?primaryPool:qaPool);});
+ const req=(route:string,method="GET",body?:unknown,headers:Record<string,string>={},over:CenterQaEnv={}):Promise<Response>=>centerQaGateway({request:new Request(origin+path+route,{method,headers:{Origin:origin,"Sec-Fetch-Site":"same-origin","CF-Connecting-IP":"192.0.2.31",...(method==="POST"?{"Content-Type":"application/json"}:{}),...headers},...(body===undefined?{}:{body:JSON.stringify(body)})}),env:{VELNOX_CENTER_QA:{fetch:(request:Request)=>worker.fetch(request,{...env,...over})}}});
+ const json=async(r:Response)=>await r.json() as any;
+ assert.equal((await json(await req("status"))).data.staffLogin,false);
+ await owner.query("INSERT INTO public.center_primary_environment VALUES($1)",[marker]);
+ const prehash=await primaryStaffPasswordPrehash(password,pepper);
+ const pHash=(await owner.query("SELECT public.crypt($1,public.gen_salt('bf',12)) hash",[prehash])).rows[0].hash;
+ async function person(email:string,role:string,verified=true,enabled=true){
+  const id=(await owner.query("INSERT INTO users(email,name,role,email_verified_at) VALUES($1,'Local fixture',$2,CASE WHEN $3 THEN now() ELSE NULL END) RETURNING id",[email,role,verified])).rows[0].id;
+  await owner.query("INSERT INTO public.center_primary_operator_grants(user_id,enabled) VALUES($1,$2)",[id,enabled]);
+  await owner.query("INSERT INTO public.center_primary_staff_credentials(user_id,assigned_role,password_hash,totp_secret_box,enabled) VALUES($1,$2,$3,$4,true)",[id,role,pHash,await encryptStaffTotpSeed(seed,id,key)]);
+  return id;
+ }
+ const admin=await person(realEmail,"center_admin"),lead=await person(real2,"owner");
+ const invalid=await person(qaEmail,"center_admin"); // intentionally invalid cannot authenticate despite explicit accidental grants
+ await person("unverified-operator@staff.velnox.live","center_admin",false);
+ await person("disabled-operator@staff.velnox.live","center_admin",true,false);
+ await owner.query("INSERT INTO public.center_staff_credentials(user_id,assigned_role,password_hash,totp_secret_box,enabled) VALUES($1,'center_admin',$2,$3,true)",[invalid,await hashPassword(password),await encryptStaffTotpSeed(seed,invalid,qaKey)]);
+ await owner.query("INSERT INTO public.center_primary_product_review_grants(user_id,enabled) VALUES($1,true)",[invalid]);
+ assert.deepEqual((await json(await req("status"))).data,{serviceConfigured:true,staffLogin:true,identityScope:"primary_marketplace",productReviewScope:"primary_marketplace",productReview:true});
+ const code=await staffTotpCode(seed,Math.floor(Date.now()/30000)),login=(email:string,pw=password,totp=code)=>({email,password:pw,totp});
+ // Explicitly reject overprivileged or wrong-role connection even when marker
+ // and operator are configured; the role must retain only RPC grants.
+ await owner.query("GRANT SELECT(id) ON public.users TO velnox_center_primary_runtime");
+ assert.equal((await json(await req("status"))).data.staffLogin,false);
+ assert.equal((await req("login","POST",login(realEmail))).status,503);
+ await owner.query("REVOKE SELECT(id) ON public.users FROM velnox_center_primary_runtime");
+ assert.equal((await req("login","POST",login(realEmail),{}, {CENTER_PRIMARY_DATABASE_URL:"fixture:qa",DATABASE_URL:"fixture:primary"})).status,503);
+
+ assert.equal((await req("login","POST",login(realEmail),{Origin:"https://velshop.pages.dev"})).status,403);
+ assert.equal((await req("login","POST",login(realEmail),{}, {CENTER_PRIMARY_DATABASE_URL:undefined})).status,503);
+ assert.equal((await req("login","POST",login(realEmail),{}, {CENTER_PRIMARY_DATABASE_MARKER:qaMarker})).status,503);
+ assert.equal((await req("login","POST",login(realEmail),{}, {CENTER_PRIMARY_ENCRYPTION_KEY:qaKey})).status,503);
+ assert.equal((await req("login","POST",login(realEmail),{}, {CENTER_PRIMARY_ALLOWED_EMAILS:qaEmail})).status,503);
+ assert.equal((await req("login","POST",login(qaEmail))).status,401);
+ assert.equal((await req("login","POST",login("unverified-operator@staff.velnox.live"),{}, {CENTER_PRIMARY_ALLOWED_EMAILS:"unverified-operator@staff.velnox.live"})).status,401);
+ assert.equal((await req("login","POST",login("disabled-operator@staff.velnox.live"),{}, {CENTER_PRIMARY_ALLOWED_EMAILS:"disabled-operator@staff.velnox.live"})).status,401);
+ const qaLogin=await req("login","POST",login(qaEmail),{}, {CENTER_PRIMARY_ENABLED:"0",CENTER_PRIMARY_MODERATION_ENABLED:"0"});
+ assert.equal(qaLogin.status,200);
+ const qaCookie=qaLogin.headers.get("Set-Cookie")!.split(";")[0]!;
+ assert.equal((await req("me","GET",undefined,{Cookie:qaCookie})).status,401);
+ assert.equal((await req("product-review","GET",undefined,{Cookie:qaCookie})).status,401);
+ await assert.rejects(qaPool.query("SELECT * FROM public.center_primary_product_review_queue($1,$2)",[marker,await hashToken(qaCookie.split("=")[1]!) ]),{code:"42501"});
+ await assert.rejects(qaPool.query("SELECT public.center_primary_staff_ready($1,$2)",[marker,[realEmail]]),{code:"42501"});
+ // Verify slow password comparison occurs in Postgres, not Worker PBKDF2.
+ const subtle=crypto.subtle,derive=subtle.deriveBits;
+ Object.defineProperty(subtle,"deriveBits",{configurable:true,value:()=>{throw Error("Workers PBKDF2 cap fixture");}});
+ assert.equal((await req("login","POST",login(realEmail,"incorrect-password-000"))).status,401);
+ const wrongCode=String((Number(code)+111111)%1000000).padStart(6,"0");
+ assert.equal((await req("login","POST",login(realEmail,password,wrongCode))).status,401);
+ const races=await Promise.all([req("login","POST",login(realEmail)),req("login","POST",login(realEmail))]);
+ assert.deepEqual(races.map(x=>x.status).sort(),[200,401]);
+ const ok=races.find(x=>x.status===200)!;const cookie=ok.headers.get("Set-Cookie")!.split(";")[0]!;
+ assert.match(cookie,new RegExp("^"+CENTER_SESSION_COOKIE+"=[a-f0-9]{64}$"));
+ const payload=await json(ok);assert.deepEqual(Object.keys(payload.data),["user"]);assert.equal(payload.data.user.id,admin);
+ assert.equal((await req("login","POST",login(realEmail))).status,401);
+ assert.equal((await req("me","GET",undefined,{Cookie:cookie})).status,200);
+ assert.equal((await req("me","GET",undefined,{Cookie:cookie},{CENTER_PRIMARY_ENABLED:"0",CENTER_PRIMARY_MODERATION_ENABLED:"0"})).status,401);
+ assert.equal((await req("overview","GET",undefined,{Cookie:cookie})).status,503);
+ assert.equal((await req("product-review","GET",undefined,{Cookie:cookie})).status,403);
+ await owner.query("INSERT INTO public.center_primary_product_reviewer_grants(user_id,enabled) VALUES($1,true)",[admin]);
+ async function draft(email:string,verified:boolean){
+  const stored="$velnox-bcrypt12-hmac-v1$$2a$12$"+".".repeat(53);
+  const web=crypto.randomUUID().replaceAll("-","").repeat(2),seller=crypto.randomUUID().replaceAll("-","").repeat(2);
+  const id=(await owner.query("SELECT velnox_marketplace_auth.register_buyer($1,'Fixture',$2) id",[email,stored])).rows[0].id;
+  assert((await owner.query("SELECT velnox_marketplace_auth.issue_session($1,$2,$3,'web') ok",[id,stored,await hashToken(web)])).rows[0].ok);
+  const shop=(await owner.query("SELECT velnox_marketplace_auth.enroll_shop($1,'Local fixture shop') shop",[await hashToken(web)])).rows[0].shop;
+  assert((await owner.query("SELECT velnox_marketplace_auth.issue_session($1,$2,$3,'seller-web') ok",[id,stored,await hashToken(seller)])).rows[0].ok);
+  const p=(await owner.query("SELECT velnox_marketplace_auth.seller_product_draft($1,$2,'00000000-0000-0000-0000-000000000001','Fixture primary product','',17900,NULL,10) product",[await hashToken(seller),shop.id])).rows[0].product;
+  await owner.query("SELECT velnox_marketplace_auth.seller_product_change($1,$2,'submit',NULL)",[await hashToken(seller),p.id]);
+  if(verified)await owner.query("UPDATE public.sellers SET verification_status='verified' WHERE user_id=$1",[id]);
+  return {id:p.id,user:id};
+ }
+ const yes=await draft("fixture-primary-seller@example.test",true),no=await draft("fixture-unverified-seller@example.test",false);
+ const q=(await json(await req("product-review","GET",undefined,{Cookie:cookie}))).data;
+ assert.equal(q.scope,"primary_marketplace");assert.equal(q.products.length,2);
+ assert.equal(q.products.find((x:any)=>x.id===yes.id).publishEligible,true);
+ assert.equal(q.products.find((x:any)=>x.id===no.id).blockedReason,"SELLER_NOT_VERIFIED");
+ const decide=(productId:string,status:string,reason?:string)=>req("product-review/decision","POST",{productId,status,...(reason===undefined?{}:{reason})},{Cookie:cookie});
+ assert.equal((await decide(no.id,"published")).status,409);
+ assert.equal((await decide(no.id,"delisted","Not verified")).status,200);
+ assert.deepEqual((await Promise.all([decide(yes.id,"published"),decide(yes.id,"published")])).map(x=>x.status).sort(),[200,409]);
+ assert.equal((await owner.query("SELECT count(*)::int n FROM product_moderation_events WHERE actor_user_id=$1 AND product_id IN ($2,$3)",[admin,yes.id,no.id])).rows[0].n,2);
+ await assert.rejects(primaryPool.query("SELECT * FROM users"),{code:"42501"});
+ await assert.rejects(primaryPool.query("SELECT * FROM center_primary_staff_credentials"),{code:"42501"});
+ await assert.rejects(primaryPool.query("INSERT INTO center_primary_operator_grants(user_id,enabled) VALUES($1,true)",[invalid]),{code:"42501"});
+ await assert.rejects(primaryPool.query("SELECT public.center_primary_operator_actor($1,$2)",[marker,await hashToken(cookie.split("=")[1]!) ]),{code:"42501"});
+ await assert.rejects(primaryPool.query("UPDATE products SET status='published'"),{code:"42501"});
+ await owner.query("UPDATE public.center_primary_product_reviewer_grants SET enabled=false WHERE user_id=$1",[admin]);
+ assert.equal((await req("product-review","GET",undefined,{Cookie:cookie})).status,403);
+ assert.equal((await req("me","GET",undefined,{Cookie:cookie})).status,200);
+ await owner.query("UPDATE public.center_primary_operator_grants SET enabled=false WHERE user_id=$1",[admin]);
+ await owner.query("UPDATE public.center_primary_operator_grants SET enabled=true WHERE user_id=$1",[admin]);
+ assert.equal((await req("me","GET",undefined,{Cookie:cookie})).status,401);
+ const leadLogin=await req("login","POST",login(real2));
+ assert.equal(leadLogin.status,200);const leadCookie=leadLogin.headers.get("Set-Cookie")!.split(";")[0]!;
+ await owner.query("UPDATE users SET status='suspended' WHERE id=$1",[lead]);await owner.query("UPDATE users SET status='active' WHERE id=$1",[lead]);
+ assert.equal((await req("me","GET",undefined,{Cookie:leadCookie})).status,401);
+ assert.equal((await req("logout","POST",{},{Cookie:leadCookie})).status,200);
+ Object.defineProperty(subtle,"deriveBits",{configurable:true,value:derive});
+ console.log("PASS real primary Center human MFA via actual Pages gateway + private Worker + disposable PostgreSQL: separate marker/keys/runtime, bcrypt12, challenge and TOTP replay race, verified email and explicit grants, QA denied, moderation KYC and audit, revocation and no raw tables ("+migrations+")");
+}finally{for(const p of pools)await p.end();await owner.end();}

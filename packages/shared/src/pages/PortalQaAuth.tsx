@@ -1,6 +1,7 @@
 import SellerQaSubmitReview from "./SellerQaSubmitReview";
 import SellerQaOrders from "./SellerQaOrders";
 import CenterQaProductReview from "./CenterQaProductReview";
+import CenterPrimaryCarrierTariffs from "./CenterPrimaryCarrierTariffs";
 import CenterQaOverviewPanel from "./CenterQaOverview";
 import SellerQaDraftForm from "./SellerQaDraftForm";
 import { Button } from "@velnox/shared/components/ui/button";
@@ -49,6 +50,8 @@ export default function PortalQaAuth({ portal }: { portal: RolePortal }) {
   const [ready, setReady] = useState(false);
   const [centerProductReview,setCenterProductReview]=useState(false);
   const [primaryReview,setPrimaryReview]=useState(false);
+  const [primaryIdentity,setPrimaryIdentity]=useState(false);
+  const [carrierTariffs,setCarrierTariffs]=useState(false);
   const [centerOverviewRevision,setCenterOverviewRevision]=useState(0);
   const [loading, setLoading] = useState(true);
   const [session, setSession] = useState<PilotUser | null>(null);
@@ -83,6 +86,8 @@ export default function PortalQaAuth({ portal }: { portal: RolePortal }) {
         setReady(available);
         setCenterProductReview(!seller&&available&&d?.productReview===true);
         setPrimaryReview(!seller&&d?.productReviewScope==="primary_marketplace");
+        setPrimaryIdentity(!seller&&d?.identityScope==="primary_marketplace");
+        setCarrierTariffs(!seller&&available&&d?.carrierTariffs===true);
         if (!available) return;
         const me = await request(portal, "me");
         if (active && me.ok) setSession(userFrom((me.data as { user?: unknown })?.user, portal));
@@ -149,7 +154,7 @@ export default function PortalQaAuth({ portal }: { portal: RolePortal }) {
         <CardDescription className="text-center">{seller?txt("บัญชีผู้ขายที่ได้รับอนุญาต","Approved seller accounts"):t("auth.centerLoginDesc")}</CardDescription>
       </CardHeader>
       <CardContent className="grid gap-2.5 px-4 pb-3 pt-2.5">
-        <div role="status" className="rounded-squircle-sm bg-amber-50 px-3 py-2 text-xs text-amber-900">{txt("ทดสอบก่อนเปิดตัวบนฐานข้อมูลหลัก เฉพาะบัญชีที่ได้รับอนุญาต ยังไม่เปิดฟังก์ชันทั้งหมด","Prelaunch testing on the primary database, approved accounts only. Not all features are enabled.")}</div>
+        <div role="status" className="rounded-squircle-sm bg-amber-50 px-3 py-2 text-xs text-amber-900">{primaryIdentity?txt("บัญชีผู้ปฏิบัติงานจริงที่ได้รับอนุญาตและยืนยันตัวตนหลายขั้นตอน (MFA)","Authorized real operators only. Multi-factor authentication required."):txt("ทดสอบก่อนเปิดตัวบนฐานข้อมูลหลัก เฉพาะบัญชีที่ได้รับอนุญาต ยังไม่เปิดฟังก์ชันทั้งหมด","Prelaunch testing on the primary database, approved accounts only. Not all features are enabled.")}</div>
         {loading?<div className="flex justify-center py-3"><Loader2 className="size-5 animate-spin"/></div>:session?
           <>
             <div className="flex items-center gap-2 text-sm font-medium text-brand"><ShieldCheck className="size-5"/>{txt("ยืนยันเซสชันจริงแล้ว","Live session verified")}</div>
@@ -157,9 +162,10 @@ export default function PortalQaAuth({ portal }: { portal: RolePortal }) {
             {seller&&(dataError?<p role="alert" className="text-xs text-red-700">{txt("ข้อมูลร้านค้ายังไม่พร้อม","Shop data unavailable")}</p>:sellerDataOwner===session.id&&shops&&products?<div className="rounded-squircle-sm border p-3 text-sm"><p className="font-medium">{txt("ร้านค้าของบัญชีนี้","Your shops")}</p>{(shops.shops??[]).map(x=><p key={x.id}>{x.name}</p>)}<p className="mt-2">{txt("จำนวนสินค้าที่อ่านได้","Products returned")}: {products.length}</p><ul className="mt-1 max-h-40 overflow-y-auto text-xs">{products.map(p=><li key={p.id} className="border-b py-1 last:border-b-0">{p.name} · {p.status}{p.status==="draft"&&<SellerQaSubmitReview productId={p.id} thai={th} onExpired={()=>{setSession(null);setSellerDataOwner(null);setShops(null);setProducts(null)}} onSubmitted={()=>setSellerRevision(n=>n+1)}/>}</li>)}</ul></div>:<Loader2 className="size-4 animate-spin"/>)}
             {seller&&sellerDataOwner===session.id&&shops?.shops?.length&&products?<SellerQaDraftForm key={session.id} shops={shops.shops} th={th} onExpired={()=>{setSession(null);setSellerDataOwner(null);setShops(null);setProducts(null)}} onSaved={()=>setSellerRevision(n=>n+1)}/>:null}
             {seller&&sellerDataOwner===session.id&&shops?.shops?.length?<SellerQaOrders key={session.id} sessionId={session.id} shops={shops.shops} thai={th} onExpired={()=>{setSession(null);setSellerDataOwner(null);setShops(null);setProducts(null)}}/>:null}
-            {!seller&&<CenterQaOverviewPanel key={centerOverviewRevision} role={session.role} sessionId={session.id} thai={th} onExpired={setSession}/>}
+            {!seller&&!primaryIdentity&&<CenterQaOverviewPanel key={centerOverviewRevision} role={session.role} sessionId={session.id} thai={th} onExpired={setSession}/>}
+            {!seller&&primaryIdentity&&carrierTariffs&&<CenterPrimaryCarrierTariffs key={session.id} role={session.role} sessionId={session.id} thai={th} onExpired={setSession}/>}
             {!seller&&centerProductReview&&<CenterQaProductReview primary={primaryReview} role={session.role} sessionId={session.id} thai={th} onExpired={setSession} onChanged={()=>setCenterOverviewRevision(n=>n+1)}/>}
-            {!seller&&<p className="text-xs text-slate-500">{txt("ยืนยันสิทธิ์และ MFA แล้ว ส่วนเมนูจัดการจะเปิดเมื่อผ่านการทดสอบ API แต่ละส่วน","Session and MFA verified. Management features await dedicated API validation.")}</p>}
+            {!seller&&<p className="text-xs text-slate-500">{primaryIdentity?txt("แสดงเฉพาะฟังก์ชันที่เปิดใช้งานและได้รับสิทธิ์ การจัดการระบบส่วนอื่นยังไม่เปิด","Only provisioned capabilities are available. Other management functions are not yet enabled."):txt("ยืนยันสิทธิ์และ MFA แล้ว ส่วนเมนูจัดการจะเปิดเมื่อผ่านการทดสอบ API แต่ละส่วน","Session and MFA verified. Management features await dedicated API validation.")}</p>}
             <Button variant="outline" disabled={busy} onClick={logout}>{txt("ออกจากระบบ","Sign out")}</Button>
           </>:
           <form className="grid gap-2.5" onSubmit={login}>
