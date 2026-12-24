@@ -16,15 +16,17 @@ const errors:Record<string,number>={FORBIDDEN:403,UNAUTHORIZED:401,NOT_FOUND:404
 async function scoped(db:IDatabaseClient){
  try{
   const r=await db.query<{ok:boolean}>(`WITH fns AS (
-    SELECT p.oid,p.proname,replace(n.nspname||'.'||p.proname||'('||oidvectortypes(p.proargtypes)||')',' ','') signature
-    FROM pg_catalog.pg_proc p JOIN pg_catalog.pg_namespace n ON n.oid=p.pronamespace WHERE n.nspname='velnox_marketplace_auth')
+    SELECT p.oid,p.proname,p.prosecdef,n.nspname,replace(n.nspname||'.'||p.proname||'('||oidvectortypes(p.proargtypes)||')',' ','') signature
+    FROM pg_catalog.pg_proc p JOIN pg_catalog.pg_namespace n ON n.oid=p.pronamespace WHERE n.nspname IN ('public','velnox_marketplace_auth','velnox_provisional','velnox_sandbox'))
     SELECT current_user='velnox_primary_seller_fulfillment_runtime'
     AND NOT EXISTS(SELECT 1 FROM pg_catalog.pg_roles WHERE rolname=current_user AND (rolsuper OR rolcreaterole OR rolcreatedb OR rolbypassrls OR rolreplication OR rolinherit))
     AND NOT EXISTS(SELECT 1 FROM pg_catalog.pg_auth_members m JOIN pg_catalog.pg_roles r ON m.member=r.oid WHERE r.rolname=current_user)
-    AND NOT EXISTS(SELECT 1 FROM unnest($1::text[]) x(f) WHERE NOT EXISTS(SELECT 1 FROM fns p WHERE p.signature=x.f AND has_function_privilege(p.oid,'EXECUTE')))
-    AND NOT EXISTS(SELECT 1 FROM fns p WHERE NOT(p.signature=ANY($1::text[])) AND has_function_privilege(p.oid,'EXECUTE'))
-    AND NOT EXISTS(SELECT 1 FROM pg_catalog.pg_class c JOIN pg_catalog.pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname IN ('public','velnox_marketplace_auth','velnox_provisional','velnox_sandbox') AND c.relkind IN ('r','p','v','m','f')
-      AND (has_table_privilege(c.oid,'SELECT,INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER') OR has_any_column_privilege(c.oid,'SELECT,INSERT,UPDATE,REFERENCES'))) AS ok`,[required]);return r.rows[0]?.ok===true;
+    AND NOT EXISTS(SELECT 1 FROM unnest($1::text[]) x(f) WHERE NOT EXISTS(SELECT 1 FROM fns p WHERE p.signature=x.f AND p.prosecdef AND has_function_privilege(p.oid,'EXECUTE')))
+    AND NOT EXISTS(SELECT 1 FROM fns p WHERE NOT(p.signature=ANY($1::text[])) AND (p.nspname='velnox_marketplace_auth' OR p.prosecdef) AND has_function_privilege(p.oid,'EXECUTE'))
+    AND NOT EXISTS(SELECT 1 FROM pg_catalog.pg_class c JOIN pg_catalog.pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname IN ('public','velnox_marketplace_auth','velnox_provisional','velnox_sandbox') AND c.relkind IN ('r','p','v','m','f','S')
+      AND CASE WHEN c.relkind='S' THEN has_sequence_privilege(c.oid,'USAGE,SELECT,UPDATE')
+      ELSE has_table_privilege(c.oid,'SELECT,INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER') OR has_any_column_privilege(c.oid,'SELECT,INSERT,UPDATE,REFERENCES') END)
+    AND NOT EXISTS(SELECT 1 FROM pg_catalog.pg_namespace n WHERE n.nspname IN ('public','velnox_marketplace_auth','velnox_provisional','velnox_sandbox') AND has_schema_privilege(n.oid,'CREATE')) AS ok`,[required]);return r.rows[0]?.ok===true;
  }catch{return false}
 }
 export function createPrimarySellerFulfillmentRoutes(deps:{database?:(e:Bindings)=>IDatabaseClient}={}){

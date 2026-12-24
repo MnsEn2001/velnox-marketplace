@@ -61,6 +61,20 @@ const hash='$velnox-bcrypt12-hmac-v1$$2a$12$'+'a'.repeat(53);
  assert.equal(await q(owner,"SELECT reserved_quantity value FROM products WHERE id=$1",[a.product]),0);
  await assert.rejects(scoped.query("SELECT * FROM velnox_marketplace_auth.seller_fulfillment_origins"),{code:"42501"});
  await assert.rejects(scoped.query("SELECT velnox_marketplace_auth.seller_fulfillment_actor($1,$2)",[digest(a.raw),a.shop]),{code:"42501"});
+ // Broader permissions must fail closed even if the required RPCs remain granted.
+ const role="velnox_primary_seller_fulfillment_runtime";
+ await owner.query("CREATE SEQUENCE public.fulfillment_scope_fixture; CREATE FUNCTION public.fulfillment_scope_fixture() RETURNS int LANGUAGE sql SECURITY DEFINER SET search_path=pg_catalog AS 'SELECT 1'; REVOKE ALL ON FUNCTION public.fulfillment_scope_fixture() FROM PUBLIC");
+ for(const [grant,revoke] of [
+  ["GRANT USAGE ON SEQUENCE public.fulfillment_scope_fixture TO "+role,"REVOKE USAGE ON SEQUENCE public.fulfillment_scope_fixture FROM "+role],
+  ["GRANT EXECUTE ON FUNCTION public.fulfillment_scope_fixture() TO "+role,"REVOKE EXECUTE ON FUNCTION public.fulfillment_scope_fixture() FROM "+role],
+  ["GRANT CREATE ON SCHEMA public TO "+role,"REVOKE CREATE ON SCHEMA public FROM "+role],
+  ["GRANT SELECT ON public.products TO "+role,"REVOKE SELECT ON public.products FROM "+role]
+ ]){
+  await owner.query(grant);
+  assert.equal((await data(await call(a,a.shop,"origin"),503)).code,"MARKETPLACE_NOT_READY");
+  await owner.query(revoke);
+  assert.equal((await data(await call(a,a.shop,"origin"))).origin.postcode,"10100");
+ }
  await owner.query("UPDATE sellers SET verification_status='unverified' WHERE user_id=$1",[a.id]);
  assert.equal((await data(await call(a,a.shop,"origin"),403)).code,"FORBIDDEN");
  await owner.query("UPDATE sellers SET verification_status='verified' WHERE user_id=$1",[a.id]);

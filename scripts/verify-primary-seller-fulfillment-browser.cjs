@@ -45,14 +45,17 @@ const date="2026-12-24T09:15:00Z",origin="https://velseller.pages.dev",prefix="/
  const dialog=page.getByRole("dialog");const retry=dialog.getByRole("button",{name:/ลองใหม่|Retry/});await retry.waitFor();
  unavailable=false;await retry.click();
  for(const [label,value] of [[/รหัสไปรษณีย์ต้นทาง|Origin postcode/,"10100"],[/จังหวัด|Province/,"Bangkok"],[/อำเภอ\/เขต|District/,"Pathum Wan"],[/ตำบล\/แขวง|Subdistrict/,"Lumphini"]])await dialog.getByLabel(label).fill(value);
- const save=dialog.getByRole("button",{name:/บันทึกข้อมูล|Save profile/});ambiguous=true;await save.click();await retry.waitFor();assert.equal(writes,1);
+ const save=dialog.getByRole("button",{name:/บันทึกข้อมูล|Save profile/});
+ await dialog.getByLabel(/รหัสไปรษณีย์ต้นทาง|Origin postcode/).fill("00000");assert(await save.isDisabled());
+ await dialog.getByLabel(/รหัสไปรษณีย์ต้นทาง|Origin postcode/).fill("10100");
+ ambiguous=true;await save.click();await retry.waitFor();assert.equal(writes,1);
  await retry.click();await dialog.getByLabel(/รหัสไปรษณีย์ต้นทาง|Origin postcode/).waitFor();assert.equal(await dialog.getByLabel(/รหัสไปรษณีย์ต้นทาง|Origin postcode/).inputValue(),"10100");
  assert.equal(writes,1);
  for(const width of [320,390,768,1440]){await page.setViewportSize({width,height:844});assert(await page.locator("html").evaluate(el=>el.scrollWidth<=el.clientWidth+1),"overflow "+width)}
  await dialog.getByRole("button",{name:/Close|ปิด/}).click();await page.setViewportSize({width:390,height:844});
  await page.getByRole("button",{name:/ข้อมูลพัสดุ|Parcel profile/}).first().click();
  const weight=dialog.getByLabel(/น้ำหนักรวมบรรจุภัณฑ์|Packed weight/);
- await weight.waitFor();await weight.fill("250");
+ await weight.waitFor();await weight.fill("0");assert(await save.isDisabled());await weight.fill("250");
  await dialog.getByLabel(/ความยาวกล่อง|Packed length/).fill("120");await dialog.getByLabel(/ความกว้างกล่อง|Packed width/).fill("80");await dialog.getByLabel(/ความสูงกล่อง|Packed height/).fill("40");
  await save.click();await dialog.getByText(/บันทึกข้อมูลแล้ว|Profile saved/).waitFor();
  assert.equal(baseParcel.weightGrams,250);assert.equal(variantParcel,null);
@@ -60,7 +63,11 @@ const date="2026-12-24T09:15:00Z",origin="https://velseller.pages.dev",prefix="/
  assert.equal(await weight.inputValue(),"");
  await weight.fill("400");await dialog.getByLabel(/ความยาวกล่อง|Packed length/).fill("130");await dialog.getByLabel(/ความกว้างกล่อง|Packed width/).fill("90");await dialog.getByLabel(/ความสูงกล่อง|Packed height/).fill("50");await save.click();await dialog.getByText(/บันทึกข้อมูลแล้ว|Profile saved/).waitFor();
  assert.equal(baseParcel.weightGrams,250);assert.equal(variantParcel.weightGrams,400);
+ await weight.fill("450");active=other;
+ await page.evaluate(()=>window.dispatchEvent(new Event('focus')));
+ await retry.waitFor();assert.equal(await weight.count(),0);assert.equal(writes,3);
+ active=shop;await retry.click();await weight.waitFor();assert.equal(await weight.inputValue(),"400");
  swapBeforeWrite=true;await weight.fill("500");await save.click();await retry.waitFor();assert.equal(variantParcel.weightGrams,400);assert.equal(rejected,1);assert.equal(writes,3);
- console.log("PASS original seller shipping profile dialog: error/retry, explicit no-default fields, persisted origin, independent base/variant package, account switch denied, 4 widths; no shipment or rate writes");
+ console.log("PASS original seller shipping profile dialog: error/retry, explicit no-default fields, persisted origin, independent base/variant package, invalid inputs disabled, passive account switch clears private form, atomic account switch denied, 4 widths; no shipment or rate writes");
  }finally{await browser.close()}
 })().catch(e=>{console.error(e);process.exitCode=1});
