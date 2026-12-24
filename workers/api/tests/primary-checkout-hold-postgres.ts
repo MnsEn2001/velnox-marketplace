@@ -226,8 +226,9 @@ try{
     ...(mobile?{Authorization:"Bearer "+raw}:{Origin:site,Cookie:(seller?"velnox_provisional_seller":"velnox_provisional")+"="+raw}),
     "X-Velnox-Support-Owner":expected,...(body?{"Content-Type":"application/json"}:{})},body:body?JSON.stringify(body):undefined}),env:gatewayEnv});
   };
+  const supportData=async(r:Response)=>(await r.json() as {data:{canCancel:boolean;requestOnly:boolean;items:{id:string;status:string}[]}}).data;
   const before=(await one("SELECT status,payment_status,total_amount FROM public.orders WHERE id=$1",[order]));
-  const read=await callSupport("web",a.raw,a.id);assert.equal(read.status,200);assert.equal((await read.json()).data.canCancel,true);
+  const read=await callSupport("web",a.raw,a.id);assert.equal(read.status,200);assert.equal((await supportData(read)).canCancel,true);
   assert.equal((await callSupport("web",b.raw,b.id)).status,404);
   assert.equal((await callSupport("web",b.raw,a.id)).status,403);
   assert.equal((await callSupport("seller-web",seller2Raw,second.shop)).status,404);
@@ -237,16 +238,16 @@ try{
   assert.equal((await callSupport("seller-web",sellerRaw,first.shop,order,payload)).status,403);
   const [c1,c2]=await Promise.all([callSupport("web",a.raw,a.id,order,payload),callSupport("mobile",mRaw,a.id,order,payload)]);
   assert.equal(c1.status,200);assert.equal(c2.status,200);
-  const case1=(await c1.json()).data,case2=(await c2.json()).data;
+  const case1=(await supportData(c1)),case2=(await supportData(c2));
   assert.equal(case1.items[0].id,case2.items[0].id);assert.equal(case1.requestOnly,true);assert.equal(case1.canCancel,false);
   const requestId=case1.items[0].id;
   assert.equal((await callSupport("web",a.raw,a.id,order,{...payload,reason:"other"})).status,409);
   assert.equal((await callSupport("seller-web",sellerRaw,first.shop,secondOrder,{action:"acknowledge",requestId})).status,404);
   assert.equal((await callSupport("web",a.raw,a.id,order,{action:"acknowledge",requestId})).status,403);
   const ack=await callSupport("seller-web",sellerRaw,first.shop,order,{action:"acknowledge",requestId});assert.equal(ack.status,200);
-  assert.equal((await ack.json()).data.items[0].status,"acknowledged");
+  assert.equal((await supportData(ack)).items[0].status,"acknowledged");
   assert.equal((await callSupport("seller-web",sellerRaw,first.shop,order,{action:"acknowledge",requestId})).status,200);
-  const withdraw=await callSupport("mobile",mRaw,a.id,order,{action:"withdraw",requestId});assert.equal(withdraw.status,200);assert.equal((await withdraw.json()).data.items[0].status,"withdrawn");
+  const withdraw=await callSupport("mobile",mRaw,a.id,order,{action:"withdraw",requestId});assert.equal(withdraw.status,200);assert.equal((await supportData(withdraw)).items[0].status,"withdrawn");
   assert.equal((await callSupport("seller-web",sellerRaw,first.shop,order,{action:"acknowledge",requestId})).status,409);
   assert.equal((await callSupport("web",a.raw,a.id,order,payload)).status,409);
   assert.equal(Number((await one("SELECT count(*) FROM velnox_marketplace_auth.primary_order_support_events WHERE request_id=$1",[requestId])).count),3);

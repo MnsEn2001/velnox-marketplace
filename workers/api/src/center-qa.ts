@@ -8,6 +8,7 @@ import { centerQaProductQueue, centerQaReviewDecision } from "./modules/staff-au
 import { centerProductMedia,centerProductMediaReady } from "./modules/staff-auth/product-media-review.js";
 import type { ProductMediaBucket } from "./routes/primary-product-media.js";
 import { carrierTariffList, carrierTariffCreate, carrierTariffDisable, carrierTariffRuntimeReady } from "./modules/staff-auth/carrier-tariffs.js";
+import {centerOrderSupportReady,loadCenterOrderSupport} from "./modules/staff-auth/order-support.js";
 import { loadCenterQaOverview,loadPrimaryOverview,primaryOverviewReady } from "./modules/staff-auth/overview.js";
 import { PrimaryStaffAuthService,readPrimaryAllowlist } from "./modules/staff-auth/primary-service.js";
 import { CENTER_ORIGIN, CENTER_SESSION_COOKIE, StaffAuthService, type StaffPrincipal, clearStaffCookie } from "./modules/staff-auth/service.js";
@@ -38,7 +39,7 @@ export interface CenterQaEnv {
   CENTER_PRIMARY_PASSWORD_PEPPER?: string;
   CENTER_PRIMARY_ALLOWED_EMAILS?: string;
 }
-const METHOD = new Map([["status","GET"],["owner-invite/info","POST"],["owner-invite/finish","POST"],["login","POST"],["me","GET"],["overview","GET"],["product-review","GET"],["product-review/decision","POST"],["product-review/media/list","POST"],["product-review/media/read","POST"],["carrier-tariffs/list","POST"],["carrier-tariffs/create","POST"],["carrier-tariffs/disable","POST"],["logout","POST"]]);
+const METHOD = new Map([["status","GET"],["owner-invite/info","POST"],["owner-invite/finish","POST"],["login","POST"],["me","GET"],["overview","GET"],["order-support","GET"],["product-review","GET"],["product-review/decision","POST"],["product-review/media/list","POST"],["product-review/media/read","POST"],["carrier-tariffs/list","POST"],["carrier-tariffs/create","POST"],["carrier-tariffs/disable","POST"],["logout","POST"]]);
 const COOKIE=/^[0-9a-f]{64}$/;
 const MAX=4096;
 const EMAIL=/^[a-z0-9._%+-]{1,64}@[a-z0-9.-]*example\.invalid$/;
@@ -145,7 +146,7 @@ export function createCenterQaWorker(dbFactory:(databaseUrl:string,environment:s
         }
         const carrierTariffs=ready&&carrierMode&&await carrierTariffRuntimeReady(db);
         const productMediaReview=ready&&productReview&&mediaMode&&!!env.CENTER_PRIMARY_PRODUCT_MEDIA_BUCKET&&await centerProductMediaReady(db);
-        return Response.json({success:true,data:{serviceConfigured:ready,staffLogin:ready,...(overviewMode?{primaryOverview:ready&&await primaryOverviewReady(db)}:{}),...(carrierMode?{carrierTariffs}:{}),...(mediaMode?{productMediaReview}:{}),...(primaryMode?{identityScope:"primary_marketplace"}:{}),...((primaryReview||qaReview)?{productReview,...(primaryReview?{productReviewScope:"primary_marketplace"}:{})}:{})}},{headers:HEADERS});
+        return Response.json({success:true,data:{serviceConfigured:ready,staffLogin:ready,...(overviewMode?{primaryOverview:ready&&await primaryOverviewReady(db),orderSupport:ready&&await centerOrderSupportReady(db)}:{}),...(carrierMode?{carrierTariffs}:{}),...(mediaMode?{productMediaReview}:{}),...(primaryMode?{identityScope:"primary_marketplace"}:{}),...((primaryReview||qaReview)?{productReview,...(primaryReview?{productReviewScope:"primary_marketplace"}:{})}:{})}},{headers:HEADERS});
       }
       let body:unknown;
       if(method==="POST"){
@@ -169,7 +170,7 @@ export function createCenterQaWorker(dbFactory:(databaseUrl:string,environment:s
       const token=sessionCookie(req.headers.get("Cookie"));
       // A staff session can change in another tab. Bind business requests to
       // the operator who reviewed the rendered data, while /me discovers identity.
-      const guarded=route==="overview"||route==="product-review"||route==="product-review/decision"||route.startsWith("product-review/media/")||route.startsWith("carrier-tariffs/");
+      const guarded=route==="overview"||route==="order-support"||route==="product-review"||route==="product-review/decision"||route.startsWith("product-review/media/")||route.startsWith("carrier-tariffs/");
       const expected=req.headers.get("X-Velnox-Center-Actor");
       const authenticateExpected=async()=>{
         const actor=await service.authenticate(token!,CENTER_ORIGIN);
@@ -199,6 +200,11 @@ export function createCenterQaWorker(dbFactory:(databaseUrl:string,environment:s
         const data=route==="product-review"?await centerQaProductQueue(db,marker,token,actor,primaryReview):
           await centerQaReviewDecision(db,marker,token,actor,body,primaryReview,mediaMode);
         return Response.json({success:true,data},{headers:HEADERS});
+      }
+      if(route==="order-support"){
+        if(!overviewMode)return unavailable();
+        if(!token)return denied();
+        return Response.json({success:true,data:await loadCenterOrderSupport(db,marker,token,await authenticateExpected())},{headers:HEADERS});
       }
       if(route==="overview"){
         if(primaryMode&&!overviewMode)return unavailable(); // never fall back to synthetic data
