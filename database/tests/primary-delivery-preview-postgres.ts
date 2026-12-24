@@ -18,8 +18,8 @@ const client=new pg.Client({host:"127.0.0.1",port,user:"velnox_qa",database:"pos
 await client.connect();
 try{
  for(const sql of ["0001_identity.sql","0002_marketplace_core.sql","0003_commerce_core.sql","0004_payment_ledger.sql",
- "0010_identity_verification_limits.sql","0011_buyer_shipping.sql","0024_provisional_buyer_accounts.sql","0033_primary_marketplace_accounts.sql","0039_primary_delivery_preview.sql","0050_primary_delivery_review.sql","0052_primary_test_delivery_preview.sql"])
-  await client.query(readFileSync("database/clean-migrations/"+sql,"utf8"));
+ "0010_identity_verification_limits.sql","0011_buyer_shipping.sql","0024_provisional_buyer_accounts.sql","0033_primary_marketplace_accounts.sql","0039_primary_delivery_preview.sql","0050_primary_delivery_review.sql","0052_primary_test_delivery_preview.sql","0060_primary_delivery_expected_owner.sql"])
+  await client.query(readFileSync((process.env.LINEAGE==="worker"?"workers/api/migrations/":"database/clean-migrations/")+sql,"utf8"));
  const db:IDatabaseClient={async query<T>(sql:string,params?:unknown[]){
   const r=await client.query(sql,params);return {rows:r.rows as T[],rowCount:r.rowCount??0};
  },async transaction(){throw new Error("No commerce transaction permitted here");}};
@@ -43,9 +43,9 @@ try{
  await client.query("INSERT INTO public.products(id,shop_id,category_id,name,slug,price,status,total_quantity) VALUES($1,$2,'00000000-0000-0000-0000-000000000001','Fixture product',$1::uuid::text,10035,'published',10)",[product,shop]);
  const cart=(await client.query("INSERT INTO public.carts(user_id) VALUES($1) RETURNING id",[a.id])).rows[0].id;
  const item=(await client.query("INSERT INTO public.cart_items(cart_id,product_id,quantity) VALUES($1,$2,2) RETURNING id",[cart,product])).rows[0].id;
- const call=(body:unknown,token=a.web,mobile=false,base=origin,review=false,test=false)=>primaryBuyerGateway({request:new Request(base+
+ const call=(body:unknown,token=a.web,mobile=false,base=origin,review=false,test=false,expected:string|undefined=mobile?undefined:token===b.web?b.id:a.id)=>primaryBuyerGateway({request:new Request(base+
   "/api/"+(mobile?"mobile-auth":"auth")+"/provisional/commerce/shipping/"+(test?"test-review":review?"review":"quote"),{method:"POST",
-  headers:{"Content-Type":"application/json",...(mobile?{Authorization:"Bearer "+token}:{Origin:base,Cookie:"velnox_provisional="+token})},
+  headers:{"Content-Type":"application/json",...(expected!==undefined?{"X-Velnox-Commerce-Owner":expected}:{}),...(mobile?{Authorization:"Bearer "+token}:{Origin:base,Cookie:"velnox_provisional="+token})},
   body:JSON.stringify(body)}),env:gatewayEnv});
  const liveApp=createApplication();
  const liveEnv={ENVIRONMENT:"production",AUTH_PRIMARY_MARKETPLACE_ENABLED:"1",PRIMARY_DELIVERY_PREVIEW_ENABLED:"1",PRIMARY_DELIVERY_REVIEW_ENABLED:"0",AUTH_PROVISIONAL_DATABASE_URL:"unused-no-db"};
@@ -65,8 +65,13 @@ try{
  assert.equal(noOffers.status,422);assert.equal((await noOffers.json()).error.code,"NO_DELIVERY_OFFERS");
  assert.equal((await call(request,a.web,false,origin,true)).status,503);
  environment.PRIMARY_DELIVERY_REVIEW_ENABLED="1";
+ assert.equal((await call(request,b.web,false,origin,true,false,a.id)).status,403);
+ assert.equal((await call(request,a.web,false,origin,true,false,b.id)).status,403);
+ assert.equal((await call(request,a.web,false,origin,true,false,"missing")).status,400);
+ assert.equal((await call(request,a.mobile,true,origin,true,false,b.id)).status,403);
+ assert.equal((await call(request,a.mobile,true,origin,true,false,a.id)).status,200);
  const missing=await call(request,a.web,false,origin,true);assert.equal(missing.status,200);const review=(await missing.json()).data;
- assert.equal(review.subtotal,"200.70");assert.equal(review.shippingTotal,null);assert.equal(review.total,null);assert.equal(review.discount,null);
+ assert.equal(review.owner,a.id);assert.equal(review.subtotal,"200.70");assert.equal(review.shippingTotal,null);assert.equal(review.total,null);assert.equal(review.discount,null);
  assert.equal(review.shops[0].deliveryAvailable,false);assert.deepEqual(review.shops[0].options,[]);
  assert.equal(review.checkoutReady,false);assert.equal(review.quoteId,null);
  assert.equal((await call({...request,addressId:b.address},a.web,false,origin,true)).status,404);
@@ -76,6 +81,7 @@ try{
  assert.equal((await testCall(request)).status,503);
  environment.PRIMARY_TEST_DELIVERY_PREVIEW_ENABLED="1";
  const simulation=(await (await testCall(request)).json()).data;
+ assert.equal(simulation.owner,a.id);assert.equal((await call(request,b.web,false,origin,false,true,a.id)).status,403);
  assert.equal(simulation.testOnly,true);assert.equal(simulation.shippingEnvironment,"simulation");
  assert.equal(simulation.quoteId,null);assert.equal(simulation.checkoutReady,false);assert.equal(simulation.total,null);
  assert.equal(simulation.shops[0].options.length,2);assert(simulation.shops[0].options.every((o:any)=>o.testOnly===true));
@@ -127,7 +133,7 @@ try{
  assert.equal(comparison.total,selected.total);assert.equal(comparison.discount,selected.discount);
  await client.query("CREATE ROLE delivery_preview_api");
  await client.query("GRANT USAGE ON SCHEMA velnox_marketplace_auth TO delivery_preview_api");
- await client.query("GRANT EXECUTE ON FUNCTION velnox_marketplace_auth.primary_delivery_preview(text,text,uuid,uuid[],uuid,uuid,int,jsonb),velnox_marketplace_auth.primary_delivery_review(text,text,uuid,uuid[],uuid,uuid,int,jsonb),velnox_marketplace_auth.primary_test_delivery_preview(text,text,uuid,uuid[],uuid,uuid,int,jsonb) TO delivery_preview_api");
+ await client.query("GRANT EXECUTE ON FUNCTION velnox_marketplace_auth.primary_delivery_preview(text,text,uuid,uuid[],uuid,uuid,int,jsonb),velnox_marketplace_auth.primary_delivery_review(text,text,uuid,uuid[],uuid,uuid,int,jsonb),velnox_marketplace_auth.primary_test_delivery_preview(text,text,uuid,uuid[],uuid,uuid,int,jsonb),velnox_marketplace_auth.primary_delivery_preview_owned(text,text,uuid,text,uuid,uuid[],uuid,uuid,int,jsonb) TO delivery_preview_api");
  await client.query("SET ROLE delivery_preview_api");
  try{
   assert.equal((await call(selection)).status,200);

@@ -8,18 +8,19 @@ const u="30000000-0000-4000-8000-000000000001",ad="30000000-0000-4000-8000-00000
 async function main(){
  const browser=await chromium.launch({executablePath:process.env.CHROMIUM_EXECUTABLE||undefined,args:["--no-sandbox"]});
  const context=await browser.newContext({viewport:{width:390,height:844},serviceWorkers:"block"});
- let requests=[],unexpected=[],noOffers=false,buyNow=false,reviewEnabled=false,testPaymentReady=false,testIssues=[],testStarts=[],testReceipts=[],failIssue=true;
+ let requests=[],unexpected=[],wrongOwner=false,noOffers=false,buyNow=false,reviewEnabled=false,testPaymentReady=false,testIssues=[],testStarts=[],testReceipts=[],failIssue=true;
  const batch="30000000-0000-4000-8000-000000000009",batchData={id:batch,amountSatang:23600,expiresAt:"2030-01-01T00:00:00Z",status:"reserved",testOnly:true,shippingEnvironment:"simulation",paymentEnvironment:"stripe_sandbox",currency:"THB",fulfillable:false};
  try{
   await context.route("**/*",async route=>{
    const req=route.request(),url=new URL(req.url());
    if(url.origin!==origin)return route.abort();
-   const json=(data,status=200)=>route.fulfill({status,json:{success:status===200,data}});
+   const json=(data,status=200)=>route.fulfill({status,json:{success:status===200,data:url.pathname.includes("/commerce/shipping/")?{...data,owner:wrongOwner?"30000000-0000-4000-8000-000000000099":u}:data}});
    if(url.pathname==="/api/auth/provisional/me")return json({user:{accountType:"marketplace",accountId:u,name:"Fixture",email:"fixture@example.invalid",emailVerified:false,scope:"provisional-browse"}});
    if(url.pathname==="/api/auth/provisional/commerce/cart"||url.pathname==="/api/auth/provisional/commerce/addresses")assert.equal(req.headers()["x-velnox-commerce-owner"],u);
    if(url.pathname==="/api/auth/provisional/commerce/cart")return json({items:[{id:item,productId:product,productName:"Fixture product",quantity:2,priceSnapshot:100.35,availableStock:10,shopId:shop,shopName:"Fixture shop"}]});
    if(url.pathname==="/api/auth/provisional/commerce/addresses")return json({items:[{id:ad,label:"Home",recipientName:"Fixture",phone:"000000000",line1:"Fixture street",postalCode:"10100",province:"Bangkok",country:"TH",isDefault:true}]});
    if(url.pathname==="/api/auth/provisional/commerce/shipping/quote"||url.pathname==="/api/auth/provisional/commerce/shipping/review"||url.pathname==="/api/auth/provisional/commerce/shipping/test-review"){
+    assert.equal(req.headers()["x-velnox-commerce-owner"],u);
     const review=url.pathname.endsWith("/review");
     if(review&&!reviewEnabled)return route.fulfill({status:503,json:{success:false,error:{code:"UNAVAILABLE"}}});
     const input=req.postDataJSON();requests.push(input);
@@ -75,6 +76,8 @@ async function main(){
    assert(await page.locator("html").evaluate(el=>el.scrollWidth<=el.clientWidth+1),"overflow at "+width);
   }
   assert(requests.length>=2);
+  wrongOwner=true;await page.reload();await page.getByText("ยังไม่สามารถตรวจสอบค่าจัดส่งได้ กรุณาลองอีกครั้ง",{exact:true}).waitFor();
+  assert.equal(await page.getByText("฿230",{exact:true}).count(),0);assert.equal(await page.getByRole("button",{name:"ระบบชำระเงินยังไม่พร้อม",exact:true}).isDisabled(),true);wrongOwner=false;
   noOffers=true;buyNow=true;
   await page.evaluate(({product})=>history.replaceState({usr:{buyNow:true,buyNowProductId:product,buyNowVariantId:null,buyNowQty:2,buyNowItem:{id:"buy-now-fixture",productId:product,variantId:null,name:"Original buy now item",unit:"piece",price:100.35,qty:2,stock:10,shopName:"Fixture shop"}},key:"buy-now-fixture",idx:0},"","/checkout"),{product});
   await page.reload();

@@ -420,7 +420,7 @@ function PrimaryCheckoutPreview({owner}:{owner:string}){
   const controller=new AbortController();
   setBusy(true);setFailure("");
   const timer=setTimeout(()=>{
-   const request={method:"POST",headers:{"Content-Type":"application/json"},credentials:"same-origin" as const,cache:"no-store" as const,redirect:"error" as const,
+   const request={method:"POST",headers:{"Content-Type":"application/json","X-Velnox-Commerce-Owner":owner},credentials:"same-origin" as const,cache:"no-store" as const,redirect:"error" as const,
     signal:controller.signal,body:JSON.stringify({...payload,selections:Object.entries(choices).map(([shopId,offerId])=>({shopId,offerId}))})};
    fetch("/api/auth/provisional/commerce/shipping/"+(testDelivery?"test-review":"review"),request)
     .then(async initial=>{
@@ -434,7 +434,7 @@ function PrimaryCheckoutPreview({owner}:{owner:string}){
       return {response:initial,body:first};
     })
     .then(({response,body})=>{
-      const preview=response.ok?primaryDeliveryPreview(body,choices,testDelivery):null;
+      const preview=response.ok&&body?.data?.owner===owner?primaryDeliveryPreview(body,choices,testDelivery):null;
       if(controller.signal.aborted)return;
       if(!preview){setAnswer(null);setFailure(primaryPreviewMessage(response.status,body?.error?.code));if(body?.error?.code==="OFFER_UNAVAILABLE")setChoice(null);return;}
       setAnswer({key,signature,preview});
