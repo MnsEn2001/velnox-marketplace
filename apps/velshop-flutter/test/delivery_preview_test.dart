@@ -13,6 +13,7 @@ Map<String, dynamic> response(bool selected) => {
       'checkoutReady': false,
       'quoteId': null,
       'expiresAt': null,
+      'ownerId': id,
       'testOnly': false,
       'currency': 'THB',
       'subtotal': '123.45',
@@ -46,6 +47,7 @@ void main() {
   test('only canonical Sandbox whole-baht batch status accepted', () {
     final batch = {
       'id': id,
+      'ownerId': id,
       'testOnly': true,
       'amountSatang': 14300,
       'currency': 'THB',
@@ -135,13 +137,17 @@ void main() {
         () => verifyDeliveryPreview(simulated, {shop: offer}, testOnly: true),
         throwsFormatException);
   });
-  testWidgets('chooses real carrier before total, cannot pay', (tester) async {
+  testWidgets('replacement owner cannot display delivery offers or pay',
+      (tester) async {
     final ops = <String>[];
-    messenger.setMockMethodCallHandler(MobileAuth.channel, (c) async {
-      final args = Map<String, dynamic>.from(c.arguments as Map);
-      ops.add(args['operation'] as String);
-      if (args['operation'] == 'addresses')
+    messenger.setMockMethodCallHandler(MobileAuth.channel, (call) async {
+      final args = Map<String, dynamic>.from(call.arguments as Map);
+      expect(args['ownerId'], id);
+      final op = args['operation'] as String;
+      ops.add(op);
+      if (op == 'addresses')
         return {
+          'ownerId': id,
           'testOnly': false,
           'items': [
             {
@@ -152,12 +158,57 @@ void main() {
             }
           ]
         };
-      if (args['operation'] == 'checkoutStatus') return {'testOnly': false};
+      if (op == 'deliveryReview') return {...response(false), 'ownerId': shop};
+      if (op == 'checkoutStatus')
+        return {
+          'ownerId': shop,
+          'testOnly': true,
+          'enabled': true,
+          'currency': 'THB',
+          'paymentEnvironment': 'stripe_sandbox',
+          'realRatesAvailable': true
+        };
+      throw StateError(op);
+    });
+    await tester.pumpWidget(const MaterialApp(
+        home: DeliveryPreviewScreen(ownerId: id, cartIds: [id])));
+    await tester.pumpAndSettle();
+    expect(ops, ['addresses', 'deliveryReview', 'checkoutStatus']);
+    expect(find.text('Carrier · Standard'), findsNothing);
+    expect(find.text('ยังไม่สามารถตรวจสอบค่าจัดส่งได้ กรุณาลองใหม่'),
+        findsOneWidget);
+    expect(
+        tester
+            .widget<FilledButton>(
+                find.widgetWithText(FilledButton, 'ยังไม่เปิดชำระเงิน'))
+            .onPressed,
+        isNull);
+  });
+  testWidgets('chooses real carrier before total, cannot pay', (tester) async {
+    final ops = <String>[];
+    messenger.setMockMethodCallHandler(MobileAuth.channel, (c) async {
+      final args = Map<String, dynamic>.from(c.arguments as Map);
+      ops.add(args['operation'] as String);
+      if (args['operation'] == 'addresses')
+        return {
+          'ownerId': id,
+          'testOnly': false,
+          'items': [
+            {
+              'id': id,
+              'recipientName': 'Buyer',
+              'line1': 'Test',
+              'province': 'Bangkok'
+            }
+          ]
+        };
+      if (args['operation'] == 'checkoutStatus')
+        return {'ownerId': id, 'testOnly': false};
       final choices = args['selections'] as List;
       return response(choices.isNotEmpty);
     });
-    await tester.pumpWidget(
-        const MaterialApp(home: DeliveryPreviewScreen(cartIds: [id])));
+    await tester.pumpWidget(const MaterialApp(
+        home: DeliveryPreviewScreen(ownerId: id, cartIds: [id])));
     await tester.pumpAndSettle();
     expect(find.text('Carrier · Standard'), findsOneWidget);
     expect(find.text('ยอดรวมโดยประมาณ ฿143.00'), findsNothing);
@@ -195,6 +246,7 @@ void main() {
       calls.add(op);
       if (op == 'addresses')
         return {
+          'ownerId': id,
           'testOnly': false,
           'items': [
             {
@@ -237,8 +289,8 @@ void main() {
       if (op == 'testPurchaseReceipt') return {...testBatch, 'status': 'paid'};
       throw StateError(op);
     });
-    await tester.pumpWidget(
-        const MaterialApp(home: DeliveryPreviewScreen(cartIds: [id])));
+    await tester.pumpWidget(const MaterialApp(
+        home: DeliveryPreviewScreen(ownerId: id, cartIds: [id])));
     await tester.pumpAndSettle();
     final toggle = find.widgetWithText(
         CheckboxListTile, 'ใช้ค่าขนส่งจำลองเพื่อทดสอบเท่านั้น');
@@ -302,6 +354,7 @@ void main() {
       calls.add(op);
       if (op == 'addresses')
         return {
+          'ownerId': id,
           'testOnly': false,
           'items': [
             {
@@ -317,6 +370,7 @@ void main() {
         throw PlatformException(code: 'NO_DELIVERY_OFFERS');
       if (op == 'checkoutStatus')
         return {
+          'ownerId': id,
           'testOnly': true,
           'paymentEnvironment': 'stripe_sandbox',
           'currency': 'THB',
@@ -325,8 +379,8 @@ void main() {
         };
       throw StateError('unexpected operation');
     });
-    await tester.pumpWidget(
-        const MaterialApp(home: DeliveryPreviewScreen(cartIds: [id])));
+    await tester.pumpWidget(const MaterialApp(
+        home: DeliveryPreviewScreen(ownerId: id, cartIds: [id])));
     await tester.pumpAndSettle();
     expect(calls,
         ['addresses', 'deliveryReview', 'deliveryPreview', 'checkoutStatus']);
@@ -339,6 +393,7 @@ void main() {
       final args = Map<String, dynamic>.from(c.arguments as Map);
       if (args['operation'] == 'addresses')
         return {
+          'ownerId': id,
           'testOnly': false,
           'items': [
             {
@@ -358,6 +413,7 @@ void main() {
       }
       if (args['operation'] == 'checkoutStatus')
         return {
+          'ownerId': id,
           'testOnly': true,
           'paymentEnvironment': 'stripe_sandbox',
           'currency': 'THB',
@@ -367,7 +423,7 @@ void main() {
       throw StateError('unexpected operation');
     });
     await tester.pumpWidget(const MaterialApp(
-        home: DeliveryPreviewScreen(cartIds: [
+        home: DeliveryPreviewScreen(ownerId: id, cartIds: [
       id
     ], displayLines: [
       CheckoutReviewLine(
@@ -401,6 +457,7 @@ void main() {
         switch (op) {
           case 'addresses':
             return {
+              'ownerId': id,
               'testOnly': false,
               'items': [
                 {
@@ -413,6 +470,7 @@ void main() {
             };
           case 'checkoutStatus':
             return {
+              'ownerId': id,
               'testOnly': true,
               'paymentEnvironment': 'stripe_sandbox',
               'currency': 'THB',
@@ -441,6 +499,7 @@ void main() {
             final starts = ops.where((x) => x == 'checkoutStart').length;
             expect(args['expectedBatchId'], starts == 1 ? null : shop);
             return {
+              'ownerId': id,
               'testOnly': true,
               'paymentEnvironment': 'stripe_sandbox',
               'currency': 'THB',
@@ -456,6 +515,7 @@ void main() {
             expect(args['batchId'], shop);
             expect(args['expectedAmountSatang'], 14300);
             return {
+              'ownerId': id,
               'testOnly': true,
               'paymentEnvironment': 'stripe_sandbox',
               'currency': 'THB',
@@ -470,8 +530,8 @@ void main() {
         inFlight = false;
       }
     });
-    await tester.pumpWidget(
-        const MaterialApp(home: DeliveryPreviewScreen(cartIds: [id])));
+    await tester.pumpWidget(const MaterialApp(
+        home: DeliveryPreviewScreen(ownerId: id, cartIds: [id])));
     await tester.pumpAndSettle();
     expect(ops.take(3).toList(),
         ['addresses', 'deliveryReview', 'checkoutStatus']);

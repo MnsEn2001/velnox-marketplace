@@ -6,6 +6,12 @@ class PrimaryCommerce {
   const PrimaryCommerce();
   Future<Map<String, dynamic>> call(String operation,
       [Map<String, dynamic> args = const {}]) async {
+    final owner = args['ownerId'];
+    if (owner is! String ||
+        !RegExp(r'^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$')
+            .hasMatch(owner)) {
+      throw const FormatException('Primary commerce account required');
+    }
     final r = await MobileAuth.channel.invokeMapMethod<String, dynamic>(
         'commerce', {...args, 'operation': operation});
     final testPurchase = operation.startsWith('testPurchase');
@@ -13,6 +19,7 @@ class PrimaryCommerce {
         ['checkoutStatus', 'checkoutStart', 'checkoutOrder']
             .contains(operation);
     if (r == null ||
+        r['ownerId'] != owner ||
         r['testOnly'] != (payment || operation == 'testDeliveryReview') ||
         ((testPurchase || operation == 'testDeliveryReview') &&
             r['shippingEnvironment'] != 'simulation') ||
@@ -25,8 +32,12 @@ class PrimaryCommerce {
 
 class PrimaryCommerceScreen extends StatefulWidget {
   const PrimaryCommerceScreen(
-      {super.key, required this.addresses, this.api = const PrimaryCommerce()});
+      {super.key,
+      required this.addresses,
+      required this.ownerId,
+      this.api = const PrimaryCommerce()});
   final bool addresses;
+  final String ownerId;
   final PrimaryCommerce api;
   @override
   State<PrimaryCommerceScreen> createState() => _PrimaryCommerceState();
@@ -36,6 +47,10 @@ class _PrimaryCommerceState extends State<PrimaryCommerceScreen> {
   List<Map<String, dynamic>> rows = [];
   bool busy = false;
   String? error;
+  late final String owner = widget.ownerId;
+  Future<Map<String, dynamic>> call(String op,
+          [Map<String, dynamic> args = const {}]) =>
+      widget.api.call(op, {...args, 'ownerId': owner});
   @override
   void initState() {
     super.initState();
@@ -49,7 +64,7 @@ class _PrimaryCommerceState extends State<PrimaryCommerceScreen> {
       error = null;
     });
     try {
-      final r = await widget.api.call(widget.addresses ? 'addresses' : 'cart');
+      final r = await call(widget.addresses ? 'addresses' : 'cart');
       final items = r['items'];
       if (items is! List) throw const FormatException('Missing items');
       if (mounted)
@@ -73,9 +88,13 @@ class _PrimaryCommerceState extends State<PrimaryCommerceScreen> {
       error = null;
     });
     try {
-      await widget.api.call(op, args);
+      await call(op, args);
     } catch (_) {
-      if (mounted) setState(() => error = 'บันทึกไม่สำเร็จ กรุณาลองใหม่');
+      if (mounted)
+        setState(() {
+          rows = [];
+          error = 'บันทึกไม่สำเร็จ กรุณาลองใหม่';
+        });
     } finally {
       if (mounted) setState(() => busy = false);
     }
@@ -186,6 +205,7 @@ class _PrimaryCommerceState extends State<PrimaryCommerceScreen> {
                       ? null
                       : () => Navigator.of(context).push(MaterialPageRoute(
                           builder: (_) => DeliveryPreviewScreen(
+                              ownerId: owner,
                               displayLines: rows
                                   .map(CheckoutReviewLine.fromCart)
                                   .whereType<CheckoutReviewLine>()

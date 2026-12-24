@@ -114,20 +114,48 @@ class _MarketState extends State<Market> {
                               : PublicCatalogImage(url: products[i].imageUrl!),
                           title: Text(products[i].name),
                           onTap: Platform.isIOS && products[i].available == true
-                              ? () {
-                                  Navigator.of(context).push(MaterialPageRoute(
-                                      builder: (_) =>
-                                          DeliveryPreviewScreen(displayLines: [
-                                            CheckoutReviewLine(
-                                                name: products[i].name,
-                                                quantity: 1,
-                                                priceSatang: products[i].satang,
-                                                shopName: products[i].shopName,
-                                                imageUrl: products[i].imageUrl)
-                                          ], buyNow: {
-                                            'productId': products[i].id,
-                                            'quantity': 1
-                                          })));
+                              ? () async {
+                                  final product = products[i];
+                                  try {
+                                    final account =
+                                        await const MobileAuth().account();
+                                    if (!context.mounted) return;
+                                    if (account?['accountType'] !=
+                                            'marketplace' ||
+                                        !primaryChatId(account?['id'])) {
+                                      ScaffoldMessenger.of(context)
+                                          .showSnackBar(const SnackBar(
+                                              content: Text(
+                                                  'กรุณาเข้าสู่ระบบก่อน')));
+                                      return;
+                                    }
+                                    Navigator.of(context).push(
+                                        MaterialPageRoute(
+                                            builder: (_) =>
+                                                DeliveryPreviewScreen(
+                                                    ownerId: account!['id']!,
+                                                    displayLines: [
+                                                      CheckoutReviewLine(
+                                                          name: product.name,
+                                                          quantity: 1,
+                                                          priceSatang:
+                                                              product.satang,
+                                                          shopName:
+                                                              product.shopName,
+                                                          imageUrl:
+                                                              product.imageUrl)
+                                                    ],
+                                                    buyNow: {
+                                                      'productId': product.id,
+                                                      'quantity': 1
+                                                    })));
+                                  } catch (_) {
+                                    if (context.mounted)
+                                      ScaffoldMessenger.of(context)
+                                          .showSnackBar(const SnackBar(
+                                              content: Text(
+                                                  'ไม่สามารถยืนยันบัญชีได้ กรุณาลองใหม่')));
+                                  }
                                 }
                               : null,
                           subtitle: Text([
@@ -212,9 +240,20 @@ class _MarketState extends State<Market> {
                                   icon: const Icon(Icons.add_shopping_cart),
                                   onPressed: () async {
                                     try {
+                                      final productId = products[i].id;
+                                      final account =
+                                          await const MobileAuth().account();
+                                      if (!context.mounted) return;
+                                      if (account?['accountType'] !=
+                                              'marketplace' ||
+                                          !primaryChatId(account?['id'])) {
+                                        throw const FormatException(
+                                            'Buyer account required');
+                                      }
                                       await const PrimaryCommerce().call(
                                           'add', {
-                                        'productId': products[i].id,
+                                        'ownerId': account!['id']!,
+                                        'productId': productId,
                                         'quantity': 1
                                       });
                                       if (context.mounted)
@@ -316,16 +355,16 @@ class _MobileAccountButtonState extends State<MobileAccountButton> {
                   onPressed: () {
                     Navigator.pop(dialog, false);
                     Navigator.of(context).push(MaterialPageRoute(
-                        builder: (_) =>
-                            const PrimaryCommerceScreen(addresses: false)));
+                        builder: (_) => PrimaryCommerceScreen(
+                            addresses: false, ownerId: signedUser['id']!)));
                   },
                   child: const Text('รถเข็น')),
               TextButton(
                   onPressed: () {
                     Navigator.pop(dialog, false);
                     Navigator.of(context).push(MaterialPageRoute(
-                        builder: (_) =>
-                            const PrimaryCommerceScreen(addresses: true)));
+                        builder: (_) => PrimaryCommerceScreen(
+                            addresses: true, ownerId: signedUser['id']!)));
                   },
                   child: const Text('ที่อยู่จัดส่ง')),
             ],
