@@ -1,3 +1,4 @@
+import {useWishlist} from "@/lib/primary-wishlist";
 import { publicOnly } from "@velnox/shared/lib/public-catalog";
 import { loadPublicProducts } from "@velnox/shared/lib/public-catalog";
 import { ProductCard } from "@/components/shop/ProductCard";
@@ -140,11 +141,9 @@ export default function ShopHome() {
     useCallback(() => publicOnly ? loadPublicProducts().then(x=>x.items) : apiGet<any[]>("/api/products/catalog?status=published&limit=100"), []),
   );
 
-  const toggleWishlist = useAction(api.customer.toggleWishlistAction);
-  const myWishlist = useAction(api.customer.myWishlist);
   const categoryTree = useAction(api.customer.categoryTreeAction);
-  const [wishlistIds, setWishlistIds] = useState<Set<string>>(new Set());
-  const [wishTogglingId, setWishTogglingId] = useState<string | null>(null);
+  const wishlist=useWishlist();
+  const wishlistIds=wishlist.ids, wishTogglingId=wishlist.busyId;
 
   // Localized category name map (slug → display_name)
   const [catNameMap, setCatNameMap] = useState<Map<string, string>>(new Map());
@@ -177,15 +176,6 @@ export default function ShopHome() {
     return () => { alive = false; };
   }, [categoryTree, lang]);
 
-  // Load wishlist on mount if authenticated
-  useEffect(() => {
-    if (!isAuthenticated) return;
-    let alive = true;
-    myWishlist()
-      .then((wl: any[]) => { if (alive) setWishlistIds(new Set((wl ?? []).map((i: any) => i.productId))); })
-      .catch(() => {});
-    return () => { alive = false; };
-  }, [isAuthenticated, myWishlist]);
 
   // The catalog API returns a paginated { items, total } envelope; the
   // legacy endpoint can also return an array. Never iterate the envelope.
@@ -305,21 +295,12 @@ export default function ShopHome() {
       navigate("/auth?returnTo=" + encodeURIComponent("/"));
       return;
     }
-    setWishTogglingId(product.id);
+    if(!wishlist.rows){void wishlist.retry();toast.error(t("productDetail.wishlistFailed"));return;}
+    if(wishlist.busyId)return;
     try {
-      const res = await toggleWishlist({ productId: product.id });
-      setWishlistIds((prev) => {
-        const next = new Set(prev);
-        if (res.added) next.add(product.id); else next.delete(product.id);
-        return next;
-      });
-      toast.success(res.added ? t("productDetail.wishlistAdded") : t("productDetail.wishlistRemoved"));
-    } catch (err) {
-      console.error("Wishlist error:", err);
-      toast.error(t("productDetail.wishlistFailed"));
-    } finally {
-      setWishTogglingId(null);
-    }
+      const saved=await wishlist.change(product.id,!wishlistIds.has(product.id));
+      toast.success(saved ? t("productDetail.wishlistAdded") : t("productDetail.wishlistRemoved"));
+    } catch {toast.error(t("productDetail.wishlistFailed"));}
   };
 
   useEffect(() => { setSeo({ title: t("home.seoTitle", { shop: "VelShop" }), description: t("home.seoDesc", { tagline: "ซื้อขายของจริง ปลีกและส่ง ในที่เดียว" }) }); }, [t]);
@@ -381,7 +362,7 @@ export default function ShopHome() {
         >
           {popularProducts.slice(0, 10).map((product) => (
             <RailCard key={product.id}>
-              <ProductCard product={product} onOpen={(p) => openProduct(p, "home-trending")} onAdd={handleAdd} wishlisted={wishlistIds.has(product.id)} onWishlist={handleWishlist} wishToggling={wishTogglingId === product.id} />
+              <ProductCard product={product} onOpen={(p) => openProduct(p, "home-trending")} onAdd={handleAdd} wishlisted={wishlistIds.has(product.id)} onWishlist={handleWishlist} wishToggling={wishTogglingId === product.id} wishlistDisabled={wishlist.loading||!!wishlist.busyId} wishlistUnknown={isAuthenticated&&!wishlist.rows} />
             </RailCard>
           ))}
         </HorizontalRail>
@@ -409,7 +390,7 @@ export default function ShopHome() {
           onAddToCart={handleAdd}
           wishlistIds={wishlistIds}
           onWishlistToggle={handleWishlist}
-          wishTogglingId={wishTogglingId}
+          wishTogglingId={wishTogglingId} wishlistDisabled={wishlist.loading||!!wishlist.busyId} wishlistUnknown={isAuthenticated&&!wishlist.rows}
         />
       </main>
 

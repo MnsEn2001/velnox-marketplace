@@ -1,3 +1,4 @@
+import {useWishlist} from "@/lib/primary-wishlist";
 import { ShopHeader } from "@/components/shop/ShopHeader";
 import { SandboxCheckoutLink } from "@/components/shop/SandboxCheckoutLink";
 import { ShopFooter } from "@/components/shop/ShopFooter";
@@ -224,8 +225,6 @@ export default function ShopProductDetail() {
   const deleteReview = useAction(api.customer.deleteReviewAction);
   const createConversation = useAction(api.customer.createConversationAction);
   const catalogProducts = useAction(api.commerce.catalogProductsAction);
-  const toggleWishlist = useAction(api.customer.toggleWishlistAction);
-  const myWishlist = useAction(api.customer.myWishlist);
   const { add } = useCart();
   const { track } = useTracking();
   const { fly } = useCartFlyAnimation();
@@ -255,8 +254,8 @@ export default function ShopProductDetail() {
   const [reviewDraft, setReviewDraft] = useState({ rating: 5, comment: "" });
   const [editingReview, setEditingReview] = useState(false);
   const [reviewBusy, setReviewBusy] = useState(false);
-  const [wishlisted, setWishlisted] = useState(false);
-  const [wishToggling, setWishToggling] = useState(false);
+  const wishlist=useWishlist();
+  const wishlisted=wishlist.ids.has(productId??""), wishToggling=wishlist.busyId===productId;
   const [activeTab, setActiveTab] = useState<TabKey>("recommend");
 
   /* ── Variant state ──────────────────────────────────────────────── */
@@ -341,11 +340,7 @@ export default function ShopProductDetail() {
         const autoVariant = pAny.featuredVariant ?? pAny.variants[0];
         setSelectedVariant(autoVariant);
       }
-      const [, wl] = await Promise.all([
-        loadReviews(),
-        isAuthenticated&&user?.accountType!=="marketplace" ? myWishlist().catch(()=>[]) : Promise.resolve([]),
-      ]);
-      setWishlisted((wl ?? []).some((i: { productId: string }) => i.productId === productId));
+      await loadReviews();
 
       const fetches: Promise<void>[] = [];
       if (p.category) {
@@ -369,7 +364,7 @@ export default function ShopProductDetail() {
     } finally {
       setLoading(false);
     }
-  }, [productId, getProduct, loadReviews, isAuthenticated, user?.accountType, myWishlist, catalogProducts]);
+  }, [productId, getProduct, loadReviews, isAuthenticated, user?.accountType, catalogProducts]);
 
   useEffect(() => { void load(); }, [load]);
 
@@ -1047,14 +1042,12 @@ export default function ShopProductDetail() {
   const handleWishlist = async () => {
     if (!product) return;
     if (!isAuthenticated) { navigate("/auth?returnTo=" + encodeURIComponent(`/products/${product.id}`)); return; }
-    if(user?.accountType==="marketplace"){toast.error(lang==="th"?"รายการโปรดยังไม่พร้อมใช้งาน":"Wishlist is not available yet.");return;}
-    setWishToggling(true);
-    try {
-      const res = await toggleWishlist({ productId: product.id });
-      setWishlisted(res.added);
-      toast.success(res.added ? t("productDetail.wishlistAdded") : t("productDetail.wishlistRemoved"));
-    } catch { toast.error(t("productDetail.wishlistFailed")); }
-    finally { setWishToggling(false); }
+    if(!wishlist.rows){void wishlist.retry();toast.error(t("productDetail.wishlistFailed"));return;}
+    if(wishlist.busyId)return;
+    try{
+      const saved=await wishlist.change(product.id,!wishlisted);
+      toast.success(saved?t("productDetail.wishlistAdded"):t("productDetail.wishlistRemoved"));
+    }catch{toast.error(t("productDetail.wishlistFailed"));}
   };
 
   const handleShare = () => {
@@ -1150,6 +1143,9 @@ export default function ShopProductDetail() {
             </div>
             <div className="mt-3 flex flex-wrap items-center gap-2">
               <ProductTitle name={product.name} t={t} />
+              <button type="button" aria-label={t("product.ariaWishlist")} aria-pressed={isAuthenticated&&!wishlist.rows?undefined:wishlisted} disabled={wishToggling||wishlist.loading||!!wishlist.busyId} onClick={handleWishlist} className="ml-auto flex size-9 shrink-0 items-center justify-center rounded-full border border-slate-200 bg-white hover:bg-slate-50">
+                <Heart className={"size-5 "+(wishlisted?"fill-rose-500 text-rose-500":"text-slate-500")} />
+              </button>
             </div>
 
             {/* Price + Rating */}

@@ -1,3 +1,4 @@
+import {useWishlist} from "@/lib/primary-wishlist";
 import { publicOnly } from "@velnox/shared/lib/public-catalog";
 import { ProductCard } from "@/components/shop/ProductCard";
 import { ShopHeader } from "@/components/shop/ShopHeader";
@@ -122,40 +123,20 @@ export default function ShopProducts() {
   const [shops, setShops] = useState<ShopRow[]>([]);
   const [queryInput, setQueryInput] = useState(q);
   const { isAuthenticated } = useAuth();
-  const toggleWishlist = useAction(api.customer.toggleWishlistAction);
-  const myWishlist = useAction(api.customer.myWishlist);
-  const [wishlistIds, setWishlistIds] = useState<Set<string>>(new Set());
-  const [wishTogglingId, setWishTogglingId] = useState<string | null>(null);
-  // Load wishlist on mount if authenticated
-  useEffect(() => {
-    if (!isAuthenticated) return;
-    let alive = true;
-    myWishlist()
-      .then((wl: any[]) => { if (alive) setWishlistIds(new Set((wl ?? []).map((i: any) => i.productId))); })
-      .catch(() => {});
-    return () => { alive = false; };
-  }, [isAuthenticated, myWishlist]);
+  const wishlist=useWishlist();
+  const wishlistIds=wishlist.ids, wishTogglingId=wishlist.busyId;
 
   const handleWishlist = async (product: StoreProduct) => {
     if (!isAuthenticated) {
       navigate("/auth?returnTo=" + encodeURIComponent("/products"));
       return;
     }
-    setWishTogglingId(product.id);
+    if(!wishlist.rows){void wishlist.retry();toast.error(t("productDetail.wishlistFailed"));return;}
+    if(wishlist.busyId)return;
     try {
-      const res = await toggleWishlist({ productId: product.id });
-      setWishlistIds((prev) => {
-        const next = new Set(prev);
-        if (res.added) next.add(product.id); else next.delete(product.id);
-        return next;
-      });
-      toast.success(res.added ? t("productDetail.wishlistAdded") : t("productDetail.wishlistRemoved"));
-    } catch (err) {
-      console.error("Wishlist error:", err);
-      toast.error(t("productDetail.wishlistFailed"));
-    } finally {
-      setWishTogglingId(null);
-    }
+      const saved=await wishlist.change(product.id,!wishlistIds.has(product.id));
+      toast.success(saved ? t("productDetail.wishlistAdded") : t("productDetail.wishlistRemoved"));
+    } catch {toast.error(t("productDetail.wishlistFailed"));}
   };
 
   // live search box → URL param (debounced)
@@ -799,7 +780,7 @@ export default function ShopProducts() {
                 }}
                 wishlistIds={wishlistIds}
                 onWishlistToggle={handleWishlist}
-                wishTogglingId={wishTogglingId}
+                wishTogglingId={wishTogglingId} wishlistDisabled={wishlist.loading||!!wishlist.busyId} wishlistUnknown={isAuthenticated&&!wishlist.rows}
               />
             </div>
           </div>

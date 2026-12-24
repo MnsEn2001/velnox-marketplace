@@ -52,6 +52,8 @@ interface ProductGridProps {
   onWishlistToggle?: (product: StoreProduct) => void;
   /** Currently toggling wishlist ID */
   wishTogglingId?: string | null;
+  wishlistDisabled?: boolean;
+  wishlistUnknown?: boolean;
   /** Badge label (e.g., "Recommended") */
   badgeLabel?: string;
   /** CSS class for the grid container */
@@ -88,6 +90,8 @@ export function ProductGrid({
   wishlistIds = new Set(),
   onWishlistToggle,
   wishTogglingId,
+  wishlistDisabled,
+  wishlistUnknown,
   badgeLabel,
   gridClassName,
   showHeader = true,
@@ -184,9 +188,11 @@ export function ProductGrid({
       wishlisted={wishlistIds.has(product.id)}
       onWishlist={onWishlistToggle}
       wishToggling={wishTogglingId === product.id}
+      wishlistDisabled={wishlistDisabled}
+      wishlistUnknown={wishlistUnknown}
       badgeLabel={badgeLabel}
     />
-  ), [onProductClick, onAddToCart, wishlistIds, onWishlistToggle, wishTogglingId, badgeLabel]);
+  ), [onProductClick, onAddToCart, wishlistIds, onWishlistToggle, wishTogglingId, wishlistDisabled, wishlistUnknown, badgeLabel]);
 
   const content = (
     <>

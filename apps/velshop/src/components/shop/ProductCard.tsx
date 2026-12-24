@@ -17,6 +17,8 @@ interface ProductCardProps {
   wishlisted?: boolean;
   onWishlist?: (product: StoreProduct) => void;
   wishToggling?: boolean;
+  wishlistDisabled?: boolean;
+  wishlistUnknown?: boolean;
   compact?: boolean;
   showShop?: boolean;
 }
@@ -31,7 +33,7 @@ function fmtSold(n: number): string {
  * VelShop product card — image → name → price → rating+sold.
  * Tap card navigates to Product Detail (no selection sheet, no ATC on card).
  */
-export function ProductCard({ product, onOpen: _onOpen, onAdd: _onAdd, badgeLabel, wishlisted, onWishlist, wishToggling, compact = false, catalogOnly = publicOnly }: ProductCardProps) {
+export function ProductCard({ product, onOpen: _onOpen, onAdd: _onAdd, badgeLabel, wishlisted, onWishlist, wishToggling, wishlistDisabled, wishlistUnknown, compact = false, catalogOnly = publicOnly }: ProductCardProps) {
   const { t } = useLanguage();
   const available = product.inventory?.available ?? product.inventory?.quantity ?? 0;
   const outOfStock = available <= 0;
@@ -102,7 +104,9 @@ export function ProductCard({ product, onOpen: _onOpen, onAdd: _onAdd, badgeLabe
           <button
             type="button"
             onClick={(e) => { e.preventDefault(); e.stopPropagation(); onWishlist(product); }}
-            disabled={wishToggling}
+            disabled={wishToggling||wishlistDisabled}
+            aria-pressed={wishlistUnknown?undefined:!!wishlisted}
+            aria-busy={wishlistDisabled&&!wishlistUnknown?true:undefined}
             className={`absolute right-1 top-1 flex items-center justify-center rounded-squircle-sm bg-white/80 backdrop-blur-sm transition-colors hover:bg-white ${compact ? "size-7" : "right-2 top-2 size-8"}`}
             aria-label={t("product.ariaWishlist")}
           >
