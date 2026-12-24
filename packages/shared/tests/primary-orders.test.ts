@@ -1,0 +1,10 @@
+import {describe,expect,test} from "bun:test";
+import {decodeOrders,decodeDetail,decodeCredits,thb} from "../src/lib/primary-orders";
+const id="1b5bd620-713a-44c9-927f-0cf99c1a97ed",shop="cb76edb7-47b3-4bee-8956-b1d27710ce03",product="1fe762f5-bd68-4671-a260-dd6d7bae77a2";
+const order={id,shopId:shop,shopName:"Shop",orderNumber:"VL-order",status:"paid",paymentStatus:"paid",paymentEnvironment:"stripe_sandbox",currency:"THB",totalSatang:13000,shippingSatang:3000,discountSatang:0,createdAt:"2026-12-24T00:00:00Z",carrierName:"Carrier",serviceName:"Standard",items:[{id,productId:product,productName:"Product",variantName:null,quantity:1,unitPriceSatang:10000,subtotalSatang:10000,imageUrl:null}]};
+const wrap=(data:unknown)=>({success:true,data});
+describe("primary orders read-only decoder",()=>{
+ test("owned server response and cursor",()=>{expect(decodeOrders(wrap({items:[order],nextCursor:id}))?.items[0]?.totalSatang).toBe("13000");expect(decodeDetail(wrap({order}),id)?.carrierName).toBe("Carrier");expect(decodeDetail(wrap({order}),shop)).toBeNull();expect(decodeOrders(wrap({items:[order],nextCursor:shop}))).toBeNull();});
+ test("reject mixed payment env, malformed amounts, duplicate IDs",()=>{for(const patch of [{paymentEnvironment:"stripe_live"},{currency:"USD"},{totalSatang:1.2},{carrierName:null},{paymentStatus:"unknown"}])expect(decodeOrders(wrap({items:[{...order,...patch}],nextCursor:null}))).toBeNull();expect(decodeOrders(wrap({items:[order,order],nextCursor:null}))).toBeNull();expect(decodeOrders({success:false,data:{items:[],nextCursor:null}})).toBeNull();});
+ test("credits explicitly nonwithdrawable, no lossy sums",()=>{const data={currency:"THB",testOnly:true,withdrawable:false,totalSatang:"900719925474099199",items:[{orderId:id,shopId:shop,shopName:"Shop",creditedSatang:10000,creditedAt:order.createdAt}],nextCursor:id};expect(decodeCredits(wrap(data))?.totalSatang).toBe(data.totalSatang);expect(decodeCredits(wrap({...data,withdrawable:true}))).toBeNull();expect(decodeCredits(wrap({...data,testOnly:false}))).toBeNull();expect(thb("13000")).toBe("฿130");expect(thb("13001")).toBe("฿130.01");});
+});
