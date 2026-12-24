@@ -10,6 +10,7 @@ async function check(path:string,headers:Record<string,string>,method="GET",stat
  assert.equal(r.status,expected,path+" "+JSON.stringify(await r.json()));
 }
 await check("/api/primary-seller/products/"+id+"/details",seller,"PATCH");
+await check("/api/primary-seller/products/"+id+"/variants",seller,"PATCH");
 await check("/api/primary-seller/products/"+id+"/details",seller,"PATCH",{...env,PRIMARY_SELLER_PRODUCTS_ENABLED:"0"},503);
 for(const action of ["","/read","/dismiss","/read-all","/dismiss-all"]){
  const method=action?"POST":"GET";
