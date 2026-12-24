@@ -2,12 +2,18 @@ import { z } from "@velnox/validation";
 import type { IDatabaseClient } from "../../core/database/db-client.js";
 
 const id=z.string().uuid().transform(s=>s.toLowerCase());
-const requestSchema=z.object({
+const requestSchemaFor=(offerId:typeof id)=>z.object({
   addressId:id,
   cartItemIds:z.array(id).min(1).max(100).optional(),
   buyNow:z.object({productId:id,variantId:id.nullable().optional(),quantity:z.number().int().min(1).max(99)}).strict().optional(),
-  selections:z.array(z.object({shopId:id,offerId:id}).strict()).max(100).default([]),
+  selections:z.array(z.object({shopId:id,offerId}).strict()).max(100).default([]),
 }).strict().refine(x=>!(x.cartItemIds&&x.buyNow),"Choose either cart or buy now");
+const requestSchema=requestSchemaFor(id);
+// Simulated offer IDs are opaque, deterministic MD5 UUID-shaped identifiers;
+// unlike real entity IDs, their version/variant bits need not be RFC UUID bits.
+const testOfferId=z.string().regex(/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i).transform(s=>s.toLowerCase());
+const testRequestSchema=requestSchemaFor(testOfferId);
+export const parseTestQuoteRequest=(input:unknown)=>testRequestSchema.safeParse(input);
 export type QuoteRequest=z.infer<typeof requestSchema>;
 export const parseQuoteRequest=(input:unknown)=>requestSchema.safeParse(input);
 export class BuyerShippingError extends Error {
