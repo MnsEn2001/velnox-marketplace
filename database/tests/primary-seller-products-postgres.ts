@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import {readFileSync} from "node:fs";
+import {readdirSync,readFileSync} from "node:fs";
 import {randomBytes} from "node:crypto";
 import {createRequire} from "node:module";
 import {Hono} from "hono";
@@ -15,9 +15,9 @@ const pg=require(process.env.VELNOX_PROVISIONAL_PG_MODULE||"pg");
 const pgClient=new pg.Client({host:"127.0.0.1",port,user:"velnox_qa",database:"postgres",ssl:false});
 await pgClient.connect();
 try{
- for(const sql of ["0001_identity.sql","0002_marketplace_core.sql","0010_identity_verification_limits.sql",
- "0013_center_product_moderation.sql","0024_provisional_buyer_accounts.sql","0033_primary_marketplace_accounts.sql","0038_primary_seller_products.sql"])
-  await pgClient.query(readFileSync("database/clean-migrations/"+sql,"utf8"));
+ const lineage=process.env.MIGRATION_DIR??"database/clean-migrations";
+ assert(["database/clean-migrations","workers/api/migrations"].includes(lineage));
+ for(const sql of readdirSync(lineage).filter(f=>f.endsWith(".sql")).sort())await pgClient.query(readFileSync(lineage+"/"+sql,"utf8"));
  const db:IDatabaseClient={async query<T>(sql:string,params?:unknown[]){
   const r=await pgClient.query(sql,params);return {rows:r.rows as T[],rowCount:r.rowCount??0};
  },async transaction(){throw new Error("Expected database RPC only");}};
@@ -26,9 +26,10 @@ try{
   PRIMARY_SELLER_PRODUCTS_ENABLED:"0",AUTH_PROVISIONAL_DATABASE_URL:"injected-loopback"};
  const gatewayEnv={VELNOX_API:{fetch:(request:Request)=>api.fetch(request,environment)}};
  const origin="https://velseller.pages.dev";
- const call=(path:string,token?:string,method="GET",body?:unknown,base=origin,surface="velnox_provisional_seller")=>
+ const shopsByToken=new Map<string,string>();
+ const call=(path:string,token?:string,method="GET",body?:unknown,base=origin,surface="velnox_provisional_seller",expectedShop:string|null=token?shopsByToken.get(token)??null:null)=>
   provisionalSellerGateway({request:new Request(base+"/api/auth/provisional-seller/"+path,{method,headers:{Origin:base,
-   ...(token?{Cookie:surface+"="+token}:{}),...(body===undefined?{}:{"Content-Type":"application/json"})},
+   ...(token?{Cookie:surface+"="+token}:{}),...(expectedShop?{"X-Velnox-Seller-Product-Shop":expectedShop}:{}),...(body===undefined?{}:{"Content-Type":"application/json"})},
    body:body===undefined?undefined:JSON.stringify(body)}),env:gatewayEnv});
  async function seller(email:string){
   const passwordHash="$velnox-bcrypt12-hmac-v1$$2a$12$"+".".repeat(53);
@@ -40,6 +41,7 @@ try{
   const shop=(await pgClient.query("SELECT velnox_marketplace_auth.enroll_shop($1,$2) shop",[await hashToken(web),"Primary Shop"])).rows[0].shop;
   assert.equal(shop.verificationStatus,"unverified");
   assert(await issue(seller,"seller-web"));assert(await issue(mobile,"mobile"));
+  for(const token of [seller,web,mobile])shopsByToken.set(token,shop.id);
   return {user,shop:shop.id,seller,web,mobile};
  }
  const a=await seller("one@example.invalid"),b=await seller("two@example.invalid");
@@ -49,6 +51,9 @@ try{
  assert.equal((await call("products",a.seller,"GET",undefined,"https://velshop.pages.dev")).status,404);
  assert.equal((await call("products",a.web)).status,401);
  assert.equal((await call("products",a.mobile)).status,401);
+ assert.equal((await call("products",a.seller,"GET",undefined,origin,"velnox_provisional_seller",null)).status,400);
+ assert.equal((await call("products",b.seller,"GET",undefined,origin,"velnox_provisional_seller",a.shop)).status,404);
+ assert.equal((await call("categories",b.seller,"GET",undefined,origin,"velnox_provisional_seller",a.shop)).status,404);
  const categories=(await (await call("categories",a.seller)).json()).data;
  assert(Array.isArray(categories)&&categories.length>0);
  const draft=(shop:string)=>"shops/"+shop+"/drafts";
@@ -59,6 +64,15 @@ try{
  const created=await call(draft(a.shop),a.seller,"POST",payload);
  assert.equal(created.status,201);
  const item=(await created.json()).data,id=item.id;
+ const secondShop=(await pgClient.query("INSERT INTO public.shops(seller_id,name,slug,status) SELECT seller_id,'Second fixture shop','second-seller-products-fixture','active' FROM public.shops WHERE id=$1 RETURNING id",[a.shop])).rows[0].id;
+ const altCreate=await call(draft(secondShop),a.seller,"POST",payload,origin,"velnox_provisional_seller",secondShop);
+ assert.equal(altCreate.status,201);const alt=(await altCreate.json()).data;
+ const aList=(await (await call("products",a.seller)).json()).data;
+ assert.deepEqual(aList.map((p:any)=>p.id),[id]);
+ const secondList=(await (await call("products",a.seller,"GET",undefined,origin,"velnox_provisional_seller",secondShop)).json()).data;
+ assert.deepEqual(secondList.map((p:any)=>p.id),[alt.id]);
+ assert.equal((await call("products/"+id+"/stock",a.seller,"PATCH",{totalQuantity:5},origin,"velnox_provisional_seller",secondShop)).status,404);
+ assert.equal((await call("products/"+id+"/submit-review",a.seller,"POST",undefined,origin,"velnox_provisional_seller",secondShop)).status,404);
  assert.equal(item.status,"draft");assert.equal(item.price,179);assert.equal(item.inventory.quantity,10);
  assert.equal((await (await call("products",b.seller)).json()).data.length,0);
  assert.equal((await call("products/"+id+"/stock",b.seller,"PATCH",{totalQuantity:15})).status,404);
@@ -79,7 +93,7 @@ try{
  assert.equal((await pgClient.query("SELECT count(*)::int count FROM public.products WHERE status='published'")).rows[0].count,0);
  await pgClient.query("CREATE ROLE primary_seller_api");
  await pgClient.query("GRANT USAGE ON SCHEMA velnox_marketplace_auth TO primary_seller_api");
- await pgClient.query("GRANT EXECUTE ON FUNCTION velnox_marketplace_auth.seller_products(text) TO primary_seller_api");
+ await pgClient.query("GRANT EXECUTE ON FUNCTION velnox_marketplace_auth.seller_products_owned(text,uuid) TO primary_seller_api");
  await pgClient.query("SET ROLE primary_seller_api");
  try{
   assert.equal((await call("products",a.seller)).status,200);
@@ -87,5 +101,5 @@ try{
  }finally{await pgClient.query("RESET ROLE");}
  await pgClient.query("SELECT velnox_marketplace_auth.revoke_session($1,'seller-web')",[await hashToken(a.seller)]);
  assert.equal((await call("products",a.seller)).status,401);
- console.log("PASS VelSeller Pages -> Hono -> disposable PostgreSQL: primary draft, owner boundaries, reserved and variant stock protection, review only, EXECUTE-only access and revocation");
+ console.log("PASS "+lineage+": VelSeller Pages -> Hono -> disposable PostgreSQL: primary draft, owner boundaries, reserved and variant stock protection, review only, EXECUTE-only access and revocation");
 }finally{await pgClient.end();}

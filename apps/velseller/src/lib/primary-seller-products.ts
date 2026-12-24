@@ -21,8 +21,8 @@ export function draftPayload(d:{categoryId:string;name:string;description:string
  if(!id(d.categoryId)||!d.name.trim()||d.name.trim().length>160||/[\u0000-\u001f\u007f]/.test(d.name)||d.description.length>4000||!integer(priceBaht,1,100000000)||originalPriceBaht!==null&&!integer(originalPriceBaht,priceBaht,100000000)||!integer(totalQuantity,0,1000000))return null;
  return {categoryId:d.categoryId,name:d.name.trim(),description:d.description,priceBaht,originalPriceBaht,totalQuantity};
 }
-export async function primarySellerRequest(path:string,method:"GET"|"POST"|"PATCH"|"PUT"="GET",body?:Record<string,unknown>,signal?:AbortSignal){
+export async function primarySellerRequest(path:string,method:"GET"|"POST"|"PATCH"|"PUT"="GET",body?:Record<string,unknown>,signal?:AbortSignal,expectedShop?:string){
  if(!canonicalSeller())throw Error("unavailable");
- const r=await fetch(prefix+"/"+path,{method,credentials:"same-origin",cache:"no-store",redirect:"error",headers:body?{"Content-Type":"application/json"}:undefined,body:body?JSON.stringify(body):undefined,signal:signal?AbortSignal.any([signal,AbortSignal.timeout(15000)]):AbortSignal.timeout(15000)});
+ const r=await fetch(prefix+"/"+path,{method,credentials:"same-origin",cache:"no-store",redirect:"error",headers:{...(body?{"Content-Type":"application/json"}:{}),...(expectedShop?{"X-Velnox-Seller-Product-Shop":expectedShop}:{})},body:body?JSON.stringify(body):undefined,signal:signal?AbortSignal.any([signal,AbortSignal.timeout(15000)]):AbortSignal.timeout(15000)});
  const payload=await r.json().catch(()=>null);return {ok:r.ok,status:r.status,payload,code:typeof payload?.error?.code==="string"?payload.error.code:""};
 }

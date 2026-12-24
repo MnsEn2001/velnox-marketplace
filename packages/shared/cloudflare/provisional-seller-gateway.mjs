@@ -1,6 +1,6 @@
 const origin="https://velseller.pages.dev",upstream="https://velnox-identity.internal";
 const safe={"Cache-Control":"private, no-store","Referrer-Policy":"no-referrer","X-Content-Type-Options":"nosniff"};
-const fail=(status,code)=>Response.json({success:false,error:{code,message:"Sandbox seller unavailable."}},{status,headers:safe});
+const fail=(status,code)=>Response.json({success:false,error:{code,message:"Seller request unavailable."}},{status,headers:safe});
 const session=/^velnox_provisional_seller=(?:[0-9a-f]{64})?; Path=\/api\/auth\/provisional-seller; HttpOnly; Secure; SameSite=Strict; Max-Age=(?:0|86400)$/;
 export async function provisionalSellerGateway({request,env}){
  const url=new URL(request.url),operation=/^\/api\/auth\/provisional-seller\/(status|login|me|logout|categories|products(?:\/[a-f0-9-]{36}\/(?:stock|submit-review))?|shops\/[a-f0-9-]{36}\/drafts)$/.exec(url.pathname)?.[1];
@@ -15,6 +15,11 @@ export async function provisionalSellerGateway({request,env}){
   const cookies=(request.headers.get("Cookie")??"").split(";").map(v=>v.trim()).filter(v=>/^velnox_provisional_seller=[a-f0-9]{64}$/.test(v));
   if(cookies.length>1)return fail(403,"FORBIDDEN");
   if(cookies[0])headers.set("Cookie",cookies[0]);
+  if(products&&cookies[0]){
+    const shop=request.headers.get("X-Velnox-Seller-Product-Shop");
+    if(!/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(shop??""))return fail(400,"VALIDATION_ERROR");
+    headers.set("X-Velnox-Seller-Product-Shop",shop);
+  }
  }
  const ip=request.headers.get("CF-Connecting-IP");if(ip&&/^[0-9a-f:.]{3,45}$/i.test(ip))headers.set("CF-Connecting-IP",ip);
  let body;

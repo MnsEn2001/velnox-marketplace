@@ -17,7 +17,7 @@ const draft=z.object({categoryId:U,name:z.string().trim().min(1).max(160),descri
  .refine(x=>x.originalPriceBaht==null||x.originalPriceBaht>=x.priceBaht);
 const stock=z.object({totalQuantity:qty}).strict();
 const conflict=new Set(["DRAFT_LIMIT","PRODUCT_NOT_EDITABLE","STOCK_RESERVED","VARIANTS_REQUIRED","PRODUCT_NOT_READY"]);
-type Scope={Bindings:Bindings;Variables:Variables&{productDigest:string}};
+type Scope={Bindings:Bindings;Variables:Variables&{productDigest:string;productShop:string}};
 export function createPrimarySellerProductRoutes({database=(env:Bindings)=>createNeonClient(env.AUTH_PROVISIONAL_DATABASE_URL!,env.ENVIRONMENT)}:{database?:(env:Bindings)=>IDatabaseClient}={}){
  const routes=new Hono<Scope>();
  routes.use("*",async(c,next)=>{
@@ -28,6 +28,9 @@ export function createPrimarySellerProductRoutes({database=(env:Bindings)=>creat
     c.req.header("Origin")!==site||c.req.header("Authorization"))return err(403,"FORBIDDEN");
   const token=/^velnox_provisional_seller=([a-f0-9]{64})$/.exec(c.req.header("Cookie")??"")?.[1];
   if(!token)return err(401,"UNAUTHORIZED");
+  const shop=c.req.header("X-Velnox-Seller-Product-Shop"),expected=U.safeParse(shop);
+  if(!expected.success||shop!==expected.data)return err(400,"VALIDATION_ERROR");
+  c.set("productShop",expected.data);
   c.set("productDigest",await hashToken(token));
   return next();
  },bodyLimit({maxSize:20000,onError:()=>err(413,"PAYLOAD_TOO_LARGE")}));
@@ -44,12 +47,13 @@ export function createPrimarySellerProductRoutes({database=(env:Bindings)=>creat
   }catch{return err(503,"MARKETPLACE_UNAVAILABLE");}
  }
  function media(c:any){return /^application\/json(?:\s*;|$)/i.test(c.req.header("Content-Type")??"");}
- routes.get("/categories",c=>rpc(c,"SELECT velnox_marketplace_auth.seller_product_categories($1) AS data"));
- routes.get("/products",c=>rpc(c,"SELECT velnox_marketplace_auth.seller_products($1) AS data"));
+ routes.get("/categories",c=>rpc(c,"SELECT velnox_marketplace_auth.seller_product_categories_owned($1,$2) AS data",[c.get("productShop")]));
+ routes.get("/products",c=>rpc(c,"SELECT velnox_marketplace_auth.seller_products_owned($1,$2) AS data",[c.get("productShop")]));
  routes.post("/shops/:id/drafts",async c=>{
   if(!media(c))return err(415,"VALIDATION_ERROR");
   const id=U.safeParse(c.req.param("id")),body=draft.safeParse(await c.req.json().catch(()=>null));
   if(!id.success||!body.success)return err(400,"VALIDATION_ERROR");
+  if(id.data!==c.get("productShop"))return err(404,"NOT_FOUND");
   const d=body.data;
   return rpc(c,"SELECT velnox_marketplace_auth.seller_product_draft($1,$2,$3,$4,$5,$6,$7,$8) AS data",
    [id.data,d.categoryId,d.name,d.description,d.priceBaht*100,d.originalPriceBaht==null?null:d.originalPriceBaht*100,d.totalQuantity],201);
@@ -57,13 +61,13 @@ export function createPrimarySellerProductRoutes({database=(env:Bindings)=>creat
  routes.patch("/products/:id/stock",async c=>{
   if(!media(c))return err(415,"VALIDATION_ERROR");
   const id=U.safeParse(c.req.param("id")),body=stock.safeParse(await c.req.json().catch(()=>null));
-  return id.success&&body.success?rpc(c,"SELECT velnox_marketplace_auth.seller_product_change($1,$2,'stock',$3) AS data",
-   [id.data,body.data.totalQuantity]):err(400,"VALIDATION_ERROR");
+  return id.success&&body.success?rpc(c,"SELECT velnox_marketplace_auth.seller_product_change_owned($1,$2,$3,'stock',$4) AS data",
+   [c.get("productShop"),id.data,body.data.totalQuantity]):err(400,"VALIDATION_ERROR");
  });
  routes.post("/products/:id/submit-review",async c=>{
   const id=U.safeParse(c.req.param("id"));
   if(await c.req.text())return err(400,"VALIDATION_ERROR");
-  return id.success?rpc(c,"SELECT velnox_marketplace_auth.seller_product_change($1,$2,'submit',NULL) AS data",[id.data]):err(404,"NOT_FOUND");
+  return id.success?rpc(c,"SELECT velnox_marketplace_auth.seller_product_change_owned($1,$2,$3,'submit',NULL) AS data",[c.get("productShop"),id.data]):err(404,"NOT_FOUND");
  });
  return routes;
 }

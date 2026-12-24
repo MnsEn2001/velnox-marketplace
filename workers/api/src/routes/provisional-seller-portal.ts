@@ -14,7 +14,7 @@ const inside="https://velnox-identity.internal";
 const cookieName="velnox_provisional_seller";
 const cookie=(value:string,maxAge:number)=>`${cookieName}=${value}; Path=/api/auth/provisional-seller; HttpOnly; Secure; SameSite=Strict; Max-Age=${maxAge}`;
 const headers={"Cache-Control":"private, no-store","Referrer-Policy":"no-referrer","X-Content-Type-Options":"nosniff"};
-const reject=(status:number,code:string)=>Response.json({success:false,error:{code,message:"Sandbox seller request could not be completed."}},{status,headers});
+const reject=(status:number,code:string)=>Response.json({success:false,error:{code,message:"Seller request could not be completed."}},{status,headers});
 const ok=(data:unknown,extra:Record<string,string>={})=>Response.json({success:true,data},{headers:{...headers,...extra}});
 const opaque=/^[0-9a-f]{64}$/;
 
