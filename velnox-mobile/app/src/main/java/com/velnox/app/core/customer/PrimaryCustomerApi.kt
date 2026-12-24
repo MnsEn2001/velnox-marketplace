@@ -142,7 +142,7 @@ class PrimaryCustomerApi(client: OkHttpClient, private val ownerId: () -> String
         try {
             val request = Request.Builder().url("https://velshop.pages.dev/api/mobile-auth/provisional/commerce/$path")
                 .header("Authorization","Bearer $token").header("Accept","application/json")
-                .header("Cache-Control","no-store").method(method,body).build()
+                .header("X-Velnox-Profile-Owner",owner).header("Cache-Control","no-store").method(method,body).build()
             client.newCall(request).execute().use { res ->
                 if (!res.isSuccessful) return@withContext CustomerResult.Failed(when(res.code) {
                     401 -> CustomerError.Unauthorized
@@ -177,7 +177,7 @@ class PrimaryCustomerApi(client: OkHttpClient, private val ownerId: () -> String
         if(!mediaPath.matches(path) || !token.matches(tokenFormat))return@withContext rejected()
         try{
             val req=Request.Builder().url("https://velshop.pages.dev$path").header("Authorization","Bearer $token")
-                .header("Cache-Control","no-store").header("Accept","image/png,image/jpeg,image/webp").build()
+                .header("X-Velnox-Profile-Owner",owner).header("Cache-Control","no-store").header("Accept","image/png,image/jpeg,image/webp").build()
             client.newCall(req).execute().use { res ->
                 if(!res.isSuccessful)return@withContext CustomerResult.Failed(when(res.code){401->CustomerError.Unauthorized;404->CustomerError.NotFound;else->CustomerError.Server})
                 val body=res.body ?: return@withContext unavailable()

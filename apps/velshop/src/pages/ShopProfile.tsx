@@ -101,6 +101,10 @@ interface NotificationRow {
 }
 
 export default function ShopProfile() {
+  const {user}=useAuth();
+  return <ShopProfileOwner key={user?.id??"guest"}/>;
+}
+function ShopProfileOwner() {
   const { t } = useLanguage();
   const { user, isLoading, isAuthenticated, signOut } = useAuth();
   const myProfile = useAction(api.customer.myProfile);
@@ -123,7 +127,7 @@ export default function ShopProfile() {
   useEffect(() => {
     if (!isAuthenticated) return;
     let alive = true;
-    Promise.allSettled([myProfile(), myNotifications()])
+    Promise.allSettled([myProfile(user?.accountType==="marketplace"?{expectedOwner:user.id}:undefined), myNotifications()])
       .then(([profileRes, notifRes]) => {
         if (!alive) return;
         if (profileRes.status === "fulfilled") {
@@ -157,7 +161,7 @@ export default function ShopProfile() {
     return () => {
       alive = false;
     };
-  }, [myProfile, myNotifications, isAuthenticated, location.pathname]);
+  }, [myProfile, myNotifications, isAuthenticated, location.pathname,user?.id,user?.accountType]);
 
   const handleSignOut = async () => {
     setSigningOut(true);

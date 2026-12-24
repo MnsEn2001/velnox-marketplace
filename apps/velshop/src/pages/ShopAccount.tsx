@@ -21,6 +21,7 @@ import {
   UserRound,
 } from "lucide-react";
 import { useEffect, useState } from "react";
+import {useAuth} from "@velnox/shared/hooks/use-auth";
 import { Link } from "react-router";
 import { toast } from "@velnox/shared/lib/flash-toast";
 
@@ -34,6 +35,10 @@ interface ProfileData {
 }
 
 export default function ShopAccount() {
+  const {user}=useAuth();
+  return <ShopAccountOwner key={user?.id??"guest"} expectedOwner={user?.accountType==="marketplace"?user.id:undefined}/>;
+}
+function ShopAccountOwner({expectedOwner}:{expectedOwner?:string}) {
   const { t } = useLanguage();
   const myProfile = useAction(api.customer.myProfile);
   const updateProfile = useAction(api.customer.updateProfileAction);
@@ -51,7 +56,7 @@ export default function ShopAccount() {
 
   useEffect(() => {
     let alive = true;
-    myProfile()
+    myProfile(expectedOwner?{expectedOwner}:undefined)
       .then((res) => {
         if (!alive) return;
         const data = res as {
@@ -81,7 +86,7 @@ export default function ShopAccount() {
     return () => {
       alive = false;
     };
-  }, [myProfile]);
+  }, [myProfile,expectedOwner]);
 
   const dirty = name.trim() !== (profile?.name ?? "") || phone.trim() !== (profile?.phone ?? "");
 
@@ -98,6 +103,7 @@ export default function ShopAccount() {
     setSaving(true);
     try {
       const res = (await updateProfile({
+        expectedOwner,
         name: trimmedName !== (profile?.name ?? "") ? trimmedName : undefined,
         phone: phone.trim() !== (profile?.phone ?? "") ? phone.trim() : undefined,
       })) as {
@@ -178,7 +184,7 @@ export default function ShopAccount() {
 
                 <div className="absolute bottom-3 right-3">
                   <ProfileImageUpload
-                    kind="cover"
+                    kind="cover" expectedOwner={expectedOwner}
                     onUploaded={handleCoverUploaded}
                     onUploadingChange={setCoverUploading}
                   >
@@ -208,7 +214,7 @@ export default function ShopAccount() {
 
                   <span className="absolute -bottom-1 -right-1">
                     <ProfileImageUpload
-                      kind="avatar"
+                      kind="avatar" expectedOwner={expectedOwner}
                       onUploaded={handleAvatarUploaded}
                       onUploadingChange={setAvatarUploading}
                     >

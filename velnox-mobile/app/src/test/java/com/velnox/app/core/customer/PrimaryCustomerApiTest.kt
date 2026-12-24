@@ -83,6 +83,7 @@ class PrimaryCustomerApiTest {
             assertEquals("velshop.pages.dev",r.url.host)
             assertNull(r.url.query);assertNull(r.header("Cookie"));assertNull(r.header("Origin"))
             assertEquals("Bearer $token",r.header("Authorization"))
+            assertEquals(owner,r.header("X-Velnox-Profile-Owner"))
             val media=r.url.encodedPath==path
             if(r.url.encodedPath.endsWith("/upload/avatar")){
                 assertEquals("POST",r.method);assertEquals("image/png",r.body!!.contentType().toString())
