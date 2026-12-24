@@ -1,67 +1,24 @@
+import {useWishlist,exactWishlistPrice,type WishlistRow} from "@/lib/primary-wishlist";
 import { ShopFooter } from "@/components/shop/ShopFooter";
 import { ShopHeader } from "@/components/shop/ShopHeader";
 import { useLanguage } from "@/lib/i18n";
 import { Button } from "@velnox/shared/components/ui/button";
 import { Skeleton } from "@velnox/shared/components/ui/skeleton";
-import { api } from "@velnox/shared/lib/api-routes";
 import { useCart } from "@/lib/cart";
 import { formatBaht } from "@velnox/shared/lib/commerce";
-import { useAction } from "@velnox/shared/lib/api-routes";
 import { Heart, ImageOff, Loader2, Plus, ShoppingBag, Star, Trash2 } from "lucide-react";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useState } from "react";
 import { Link, useNavigate } from "react-router";
 import { toast } from "@velnox/shared/lib/flash-toast";
 
-/**
- * Wishlist row — the backend already joins product data into the wishlist
- * response (name, price, unit, shop, primary image, rating, sold count, live
- * stock, variant flag), so the page never loads the full product catalog.
- */
-interface WishlistRow {
-  id: string;
-  productId: string;
-  productName: string;
-  price: number;
-  unit: string;
-  currency?: string;
-  shopName?: string | null;
-  productImageUrl?: string | null;
-  rating?: number | null;
-  reviewCount?: number | null;
-  soldCount?: number | null;
-  availableStock?: number | null;
-  hasVariants?: boolean;
-  createdAt?: number | string;
-}
-
 export default function ShopWishlist() {
-  const { t } = useLanguage();
-  const myWishlist = useAction(api.customer.myWishlist);
-  const toggleWishlist = useAction(api.customer.toggleWishlistAction);
+  const { t,lang } = useLanguage();
   const { add } = useCart();
   const navigate = useNavigate();
 
-  const [items, setItems] = useState<WishlistRow[] | null>(null);
-  const [error, setError] = useState(false);
-  const [busyId, setBusyId] = useState<string | null>(null);
-  // Broken-image set — a failed URL is filtered out permanently (no retry loop).
+  const wishlist=useWishlist();
+  const items=wishlist.rows,error=wishlist.error,busyId=wishlist.busyId,load=wishlist.retry;
   const [failedImages, setFailedImages] = useState<Set<string>>(new Set());
-
-  const load = useCallback(async () => {
-    setError(false);
-    try {
-      const wl = await myWishlist();
-      setItems((wl ?? []) as WishlistRow[]);
-    } catch (err) {
-      console.error("Load wishlist error:", err);
-      setError(true);
-      setItems(null);
-    }
-  }, [myWishlist]);
-
-  useEffect(() => {
-    void load();
-  }, [load]);
 
   const handleImageError = useCallback((url: string) => {
     setFailedImages((prev) => {
@@ -73,17 +30,11 @@ export default function ShopWishlist() {
   }, []);
 
   const handleRemove = async (row: WishlistRow) => {
-    setBusyId(row.productId);
+    if(busyId)return;
     try {
-      await toggleWishlist({ productId: row.productId });
-      setItems((prev) => prev?.filter((i) => i.productId !== row.productId) ?? null);
+      await wishlist.change(row.productId,false);
       toast.success(t("wishlist.removed"));
-    } catch (err) {
-      console.error("Wishlist remove error:", err);
-      toast.error(t("wishlist.failed"));
-    } finally {
-      setBusyId(null);
-    }
+    }catch{toast.error(t("wishlist.failed"));}
   };
 
   /**
@@ -94,7 +45,7 @@ export default function ShopWishlist() {
    * - Out-of-stock products are disabled.
    */
   const handleAdd = (row: WishlistRow) => {
-    if (row.hasVariants) {
+    if (wishlist.primary||row.hasVariants) {
       navigate(`/products/${row.productId}`);
       return;
     }
@@ -172,11 +123,18 @@ export default function ShopWishlist() {
         ) : (
           <div className={gridClass}>
             {items!.map((row) => {
+              if(row.unavailable)return (
+                <div key={row.id} className="flex flex-col justify-between rounded-xl border border-slate-200 bg-white p-3">
+                  <span className="flex aspect-square items-center justify-center bg-slate-50"><ImageOff className="size-7 text-slate-300"/></span>
+                  <p className="mt-2 text-sm font-medium">{lang==="th"?"สินค้าไม่พร้อมใช้งาน":"Product unavailable"}</p>
+                  <Button variant="ghost" size="icon" className="mt-2 size-7 text-slate-500" disabled={!!busyId} aria-label={lang==="th"?"ลบสินค้าที่ไม่พร้อมใช้งาน":"Remove unavailable item"} onClick={()=>void handleRemove(row)}><Trash2 className="size-4"/></Button>
+                </div>
+              );
               const imageUrl = row.productImageUrl && !failedImages.has(row.productImageUrl)
                 ? row.productImageUrl
                 : null;
               const stock = row.availableStock ?? 0;
-              const outOfStock = stock <= 0;
+              const outOfStock = wishlist.primary?row.inStock!==true:stock <= 0;
               return (
                 <div
                   key={row.id}
@@ -234,7 +192,7 @@ export default function ShopWishlist() {
 
                     <div className="mt-2 flex items-center justify-between gap-2 border-t border-slate-100 pt-2.5">
                       <p className="text-sm font-bold tabular-nums tracking-tight text-slate-900">
-                        {formatBaht(row.price)}
+                        {row.priceSatang!==undefined?exactWishlistPrice(row.priceSatang):formatBaht(row.price)}
                         {row.unit && (
                           <span className="ml-0.5 text-2xs font-normal text-slate-400">/{row.unit}</span>
                         )}
@@ -245,7 +203,7 @@ export default function ShopWishlist() {
                           size="icon"
                           className="size-7 rounded-sm text-slate-400 hover:bg-rose-50 hover:text-rose-500"
                           onClick={() => void handleRemove(row)}
-                          disabled={busyId === row.productId}
+                          disabled={!!busyId}
                           aria-label={t("wishlist.ariaRemove", { name: row.productName })}
                         >
                           {busyId === row.productId ? (
@@ -260,12 +218,12 @@ export default function ShopWishlist() {
                           disabled={outOfStock}
                           onClick={() => handleAdd(row)}
                           aria-label={
-                            row.hasVariants
+                            wishlist.primary? (lang==="th"?"ดูสินค้า "+row.productName:"View product "+row.productName) : row.hasVariants
                               ? t("wishlist.ariaChooseVariant", { name: row.productName })
                               : t("wishlist.ariaAdd", { name: row.productName })
                           }
                         >
-                          {row.hasVariants ? (
+                          {wishlist.primary||row.hasVariants ? (
                             <ShoppingBag className="size-3.5" />
                           ) : (
                             <Plus className="size-4" />

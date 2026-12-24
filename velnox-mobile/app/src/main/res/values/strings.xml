@@ -747,4 +747,7 @@
     <string name="delivery_select_each_shop">เลือกขนส่งให้ครบทุกร้าน</string>
     <string name="delivery_payment_unavailable">ยังไม่เปิดชำระเงิน</string>
     <string name="primary_chat_older">โหลดข้อความก่อนหน้า</string>
+    <string name="checkout_choose_carrier">เลือกบริษัทขนส่ง</string>
+    <string name="checkout_estimated_items">ราคาสินค้าจากหน้าสินค้า ยังไม่รวมค่าจัดส่งและยังไม่ใช่ยอดชำระ</string>
+    <string name="checkout_test_payment">Stripe Sandbox เท่านั้น ไม่ตัดเงินจริง</string>
 </resources>

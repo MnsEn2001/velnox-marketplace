@@ -363,10 +363,10 @@ function PriceSummary({
 export default function ShopCheckout(){
  const {user,isLoading}=useAuth();
  if(isLoading)return <div className="min-h-screen bg-background"><ShopHeader/><main className="mx-auto max-w-5xl p-6"><Skeleton className="h-24 rounded-xl"/></main></div>;
- return user?.accountType==="marketplace"?<PrimaryCheckoutPreview/>:<LegacyShopCheckout/>;
+ return user?.accountType==="marketplace"?<PrimaryCheckoutPreview key={user.id} owner={user.id}/>:<LegacyShopCheckout/>;
 }
 
-function PrimaryCheckoutPreview(){
+function PrimaryCheckoutPreview({owner}:{owner:string}){
  const {t}=useLanguage(),{lines,syncing,error:cartError}=useCart();
  const location=useLocation();
  const nav=(location.state??{}) as {selectedCartItems?:string[];buyNow?:boolean;buyNowProductId?:string;buyNowVariantId?:string|null;buyNowQty?:number;buyNowItem?:BuyNowItem};
@@ -379,7 +379,7 @@ function PrimaryCheckoutPreview(){
  const [quote,setQuote]=useState<{signature:string;value:PrimaryQuote}|null>(null);
  const [payError,setPayError]=useState(""),[payBusy,setPayBusy]=useState(false);
  const payRef=useRef(false);
- const pendingKey="velnox.primary.checkout.pendingQuote";
+ const pendingKey="velnox.primary.checkout.pendingQuote."+owner;
  const [pending,setPending]=useState<string|null>(()=>{try{const id=sessionStorage.getItem(pendingKey);return id&&/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(id)?id:null;}catch{return null;}});
  const remember=(id:string|null)=>{setPending(id);try{if(id)sessionStorage.setItem(pendingKey,id);else sessionStorage.removeItem(pendingKey);}catch{}};
 
@@ -454,6 +454,13 @@ function PrimaryCheckoutPreview(){
   finally{payRef.current=false;setPayBusy(false);}
  };
  const displayed=payable?.preview??total;
+ // Keep the original order review visible even when the server has no delivery offer.
+ // This snapshot is display-only; the server still owns purchase quantity/price/stock.
+ const snapshot=nav.buyNowItem;
+ const displayLines=buy?(snapshot&&snapshot.productId===nav.buyNowProductId&&(snapshot.variantId??null)===(nav.buyNowVariantId??null)&&Number.isFinite(snapshot.price)&&snapshot.price>=0&&snapshot.qty===quantity?[snapshot]:[]):selected;
+ const groups=new Map<string,typeof displayLines>();
+ for(const line of displayLines){const shopName=line.shopName||t("checkout.shopPending");groups.set(shopName,[...(groups.get(shopName)??[]),line] as typeof displayLines);}
+ const shownSubtotal=displayed?Number(displayed.subtotal):options&&!failure?Number(options.subtotal):displayLines.length?displayLines.reduce((sum,line)=>sum+line.price*line.qty,0):null;
 
  return <div className="min-h-screen bg-background text-slate-900"><ShopHeader/>
   <main className="mx-auto w-full max-w-6xl space-y-4 px-4 py-5 sm:px-6 sm:py-10">
@@ -467,7 +474,13 @@ function PrimaryCheckoutPreview(){
        <fieldset className="space-y-2">{addresses.map(a=><label key={a.id} className="flex cursor-pointer items-start gap-3 rounded-lg border p-3"><input className="mt-1" type="radio" name="primary-address" checked={a.id===address} disabled={payBusy||!!pending} onChange={()=>{setQuote(null);setAddress(a.id);}}/><span className="min-w-0 break-words"><span className="block font-medium">{a.recipientName} · {a.phone}</span><span className="text-sm text-slate-600">{formatAddress(a)}</span></span></label>)}</fieldset>}
      </section>
      <section className="rounded-xl border border-slate-200 bg-white p-4"><h2 className="mb-3 font-semibold"><ShoppingBag className="mr-2 inline size-4"/>รายการสินค้า</h2>
-      {buy?<p className="text-sm">{nav.buyNowItem?.name??"สินค้าที่เลือกซื้อ"} × {quantity}</p>:syncing?<p>กำลังตรวจสอบตะกร้า…</p>:!validCart?<Link className="text-brand underline" to="/cart">กลับไปตรวจสอบสินค้าในตะกร้า</Link>:<ul className="space-y-2 text-sm">{selected.map(line=><li key={line.id} className="flex justify-between gap-3"><span className="min-w-0 break-words">{line.name}</span><span className="shrink-0">× {line.qty}</span></li>)}</ul>}
+      {syncing&&!buy?<Skeleton className="h-20 rounded-lg"/>:!validCart?<Link className="text-brand underline" to="/cart">กลับไปตรวจสอบสินค้าในตะกร้า</Link>:displayLines.length? <div className="space-y-4">{[...groups].map(([shopName,group])=><div key={shopName} className="rounded-lg border border-slate-200">
+        <div className="flex items-center gap-2 border-b border-slate-100 px-3 py-2 text-sm font-semibold"><Store className="size-4 shrink-0 text-brand"/><span className="min-w-0 break-words">{shopName}</span></div>
+        {group.map(line=><div key={line.id} className="flex min-w-0 items-start gap-3 border-b border-slate-100 p-3 last:border-0">
+          {line.imageUrl?<img src={line.imageUrl} alt={line.name} className="size-12 shrink-0 rounded-md border border-slate-100 object-cover" loading="lazy"/>:<span className="flex size-12 shrink-0 items-center justify-center rounded-md bg-slate-50"><ShoppingBag className="size-4 text-slate-400"/></span>}
+          <div className="min-w-0 flex-1"><p className="break-words text-sm font-medium">{line.name}</p>{line.variantOptionLabels&&<p className="mt-1 break-words text-xs text-slate-500">{line.variantOptionLabels}</p>}<div className="mt-1 flex flex-wrap items-center justify-between gap-2 text-sm"><span>{formatBaht(line.price)}</span><span className="text-slate-500">× {line.qty}</span></div></div>
+        </div>)}
+       </div>)}</div>:<p className="text-sm text-slate-500">{buy?"สินค้าที่เลือกซื้อ × "+quantity:t("checkout.emptyTitle")}</p>}
      </section>
      <section className="min-w-0 rounded-xl border border-slate-200 bg-white p-4">
       {options?<BuyerDeliverySelector shops={options.shops} choices={choices} onChoose={(shopId,offerId)=>{setQuote(null);setChoice({key,map:{...choices,[shopId]:offerId}})}} t={t} disabled={busy||payBusy||!!pending} testOnly={false}/>:<h2 className="font-semibold">{t("checkout.chooseCarrier")}</h2>}
@@ -476,8 +489,15 @@ function PrimaryCheckoutPreview(){
       {!payload&&!failure&&<p className="mt-2 text-sm text-slate-500">เลือกที่อยู่และสินค้าที่ต้องการก่อนตรวจสอบค่าจัดส่ง</p>}
      </section>
     </div>
-    <section className="self-start rounded-xl border border-slate-200 bg-white p-4"><h2 className="mb-3 font-semibold">สรุปยอดจากระบบ</h2>
-     {displayed?<dl className="space-y-2 text-sm"><div className="flex justify-between"><dt>ค่าสินค้า</dt><dd>฿{displayed.subtotal}</dd></div><div className="flex justify-between"><dt>ค่าส่ง</dt><dd>฿{displayed.shippingTotal}</dd></div><div className="flex justify-between"><dt>ส่วนลดจากการปัดเศษ</dt><dd>฿{displayed.discount}</dd></div><div className="flex justify-between border-t pt-2 text-base font-bold"><dt>ยอดรวม</dt><dd>฿{displayed.total}</dd></div></dl>:<p className="text-sm text-slate-500">เลือกขนส่งครบทุกร้านเพื่อดูยอดรวม</p>}
+    <section className="self-start rounded-xl border border-slate-200 bg-white p-4"><h2 className="mb-3 font-semibold">{t("checkout.orderSummary")}</h2>
+     <dl className="space-y-2 text-sm">
+      <div className="flex justify-between gap-3"><dt>{t("checkout.subtotal")}</dt><dd>{shownSubtotal===null?"—":formatBaht(shownSubtotal)}</dd></div>
+      {!displayed&&<p className="text-xs text-slate-500">{options&&!failure?"ยอดสินค้าจากระบบ ยังไม่ได้เลือกขนส่งครบ":"ราคาสินค้าเบื้องต้นจากหน้าสินค้า ยังไม่ใช่ยอดชำระจริง"}</p>}
+      <div className="flex justify-between gap-3"><dt>ค่าส่ง</dt><dd>{displayed?formatBaht(Number(displayed.shippingTotal)):"—"}</dd></div>
+      {displayed&&<div className="flex justify-between gap-3"><dt>ส่วนลดจากการปัดเศษ</dt><dd>{formatBaht(Number(displayed.discount))}</dd></div>}
+      <div className="flex justify-between gap-3 border-t pt-2 text-base font-bold"><dt>{t("checkout.total")}</dt><dd>{displayed?formatBaht(Number(displayed.total)):"—"}</dd></div>
+     </dl>
+     {!displayed&&<p className="mt-2 text-sm text-slate-500">เลือกขนส่งครบทุกร้านเพื่อดูยอดรวม</p>}
      {payReady?<><p className="my-4 rounded-lg bg-amber-50 p-3 text-sm text-amber-900">จำลองการชำระเงินด้วย Stripe Sandbox เท่านั้น ไม่ตัดเงินจริง</p>
       <label className="flex items-start gap-2 text-sm mb-3"><input type="checkbox" checked={acceptTest} disabled={payBusy} onChange={e=>setAcceptTest(e.target.checked)}/>ฉันเข้าใจว่าเป็นการชำระเงินทดสอบ</label>
       {(pending||payable)?<><p className="text-sm mb-2">{pending?"มีรายการที่ยังรอตรวจสอบ กรุณาดำเนินการรายการเดิม":"ตรวจสอบยอดรวมจากระบบก่อนยืนยันคำสั่งซื้อ"}</p><Button className="w-full" disabled={payBusy||!acceptTest} onClick={startPay}>{pending?"ดำเนินการรายการเดิม":"ยืนยันและชำระเงินทดสอบ"}</Button></>:<Button className="w-full" disabled={payBusy||!acceptTest||!total} onClick={makeQuote}>ตรวจสอบยอดก่อนสั่งซื้อ</Button>}

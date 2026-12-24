@@ -15,11 +15,29 @@ import androidx.compose.ui.unit.dp
 import com.velnox.app.R
 import com.velnox.app.core.customer.*
 import com.velnox.app.feature.profile.AddressBookState
-import com.velnox.app.ui.components.TopBar
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.text.font.FontWeight
+import com.velnox.app.core.catalog.PriceFormat
+import com.velnox.app.feature.cart.CartItem
+import com.velnox.app.ui.components.StandaloneScreen
+import com.velnox.app.ui.components.PageGutter
+import com.velnox.app.ui.components.PrimaryPill
+import com.velnox.app.ui.components.SectionCard
+import com.velnox.app.ui.theme.VelnoxBrand
+import com.velnox.app.ui.theme.Text2xs
+import com.velnox.app.ui.theme.TextXs
 
 @Composable
-fun PrimaryDeliveryPreviewScreen(cartIds: List<String>?, buyNow: CheckoutLine?, onBack:()->Unit, onManageAddresses:()->Unit) {
+fun PrimaryDeliveryPreviewScreen(cartIds: List<String>?, buyNow: CheckoutLine?, onBack:()->Unit, onManageAddresses:()->Unit, displayItems:List<CartItem> = emptyList()) {
     val repository = rememberCustomerRepository()
+    val locale=LocalConfiguration.current.locales[0]
+    val defaultShop=stringResource(R.string.cart_default_shop)
+    val groups=displayItems.groupBy{it.storeName?.takeIf(String::isNotBlank)?:defaultShop}.map{ShopOrderGroup(it.key,it.value)}
+    var showAddressPicker by remember{mutableStateOf(false)}
     var addressId by remember { mutableStateOf<String?>(null) }
     var choices by remember { mutableStateOf<Map<String,String>>(emptyMap()) }
     var preview by remember { mutableStateOf<DeliveryPreview?>(null) }
@@ -60,60 +78,24 @@ fun PrimaryDeliveryPreviewScreen(cartIds: List<String>?, buyNow: CheckoutLine?, 
         }finally{busy=false}
     }
     val current=finalQuote?.preview?:preview
-    Column(Modifier.fillMaxSize()) {
-        TopBar(title=stringResource(R.string.delivery_preview_title),onBack=onBack)
-        Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(16.dp),verticalArrangement=Arrangement.spacedBy(12.dp)){
-            if(cartIds.isNullOrEmpty()&&buyNow==null) Text(stringResource(R.string.delivery_cart_changed),color=MaterialTheme.colorScheme.error)
-            Text(stringResource(R.string.delivery_preview_notice),style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
-            Text(stringResource(R.string.settings_addresses),style=MaterialTheme.typography.titleMedium)
-            if(addresses.isEmpty()) Text(stringResource(R.string.delivery_choose_address))
-            addresses.forEach { a->
-                OutlinedCard(onClick={ if(!locked&&addressId!=a.id){addressId=a.id;choices=emptyMap();preview=null;shops=emptyList()} },modifier=Modifier.fillMaxWidth()){
-                    Row(Modifier.padding(12.dp),verticalAlignment=Alignment.CenterVertically){
-                        RadioButton(selected=addressId==a.id,onClick={if(!locked&&addressId!=a.id){addressId=a.id;choices=emptyMap();preview=null;shops=emptyList()}})
-                        Text(a.shortSummary,style=MaterialTheme.typography.bodyMedium)
-                    }
+    val review=primaryCheckoutReview(displayItems,current,busy,error)
+    val validTotal=review.total
+    val selectedAddress=addresses.firstOrNull{it.id==addressId}
+    val errorText=error?.let { code->stringResource(when(code){
+        "NO_DELIVERY_OFFERS","DESTINATION_UNSUPPORTED"->R.string.delivery_no_offers
+        "OFFER_UNAVAILABLE"->R.string.delivery_offer_changed
+        "CART_CHANGED","STOCK_UNAVAILABLE"->R.string.delivery_cart_changed
+        "UNAUTHORIZED"->R.string.customer_error_unauthorized
+        else->R.string.delivery_unavailable
+    }) }
+    StandaloneScreen(title=stringResource(R.string.checkout_title),onBack=onBack,scrollable=false,horizontalPadding=0.dp,modifier=Modifier.fillMaxSize(),bottomBar={
+        Column(Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surface).border(1.dp,MaterialTheme.colorScheme.outlineVariant).navigationBarsPadding().padding(horizontal=PageGutter,vertical=12.dp),verticalArrangement=Arrangement.spacedBy(6.dp)){
+            Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){
+                Column(Modifier.weight(1f)){
+                    Text(stringResource(R.string.checkout_total_payment),style=Text2xs,color=MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text(validTotal?.let{PriceFormat.format(it,"THB",locale)}?:stringResource(R.string.common_value_placeholder),style=MaterialTheme.typography.titleLarge.copy(fontWeight=FontWeight.Bold),color=VelnoxBrand)
                 }
             }
-            OutlinedButton(onClick=onManageAddresses,enabled=!locked){Text(stringResource(R.string.settings_addresses))}
-            if(busy)LinearProgressIndicator(Modifier.fillMaxWidth())
-            error?.let { code->
-                Text(stringResource(when(code){
-                    "NO_DELIVERY_OFFERS","DESTINATION_UNSUPPORTED"->R.string.delivery_no_offers
-                    "OFFER_UNAVAILABLE"->R.string.delivery_offer_changed
-                    "CART_CHANGED","STOCK_UNAVAILABLE"->R.string.delivery_cart_changed
-                    "UNAUTHORIZED"->R.string.customer_error_unauthorized
-                    else->R.string.delivery_unavailable
-                }),color=MaterialTheme.colorScheme.error)
-                OutlinedButton(onClick={choices=emptyMap();preview=null;shops=emptyList();retry++},enabled=!locked){Text(stringResource(R.string.common_retry))}
-            }
-            shops.forEach { shop->
-                Text(shop.name,style=MaterialTheme.typography.titleMedium)
-                shop.offers.forEach { offer->
-                    val select={if(!busy&&!locked){preview=null;choices=choices+(shop.id to offer.id)}}
-                    OutlinedCard(onClick=select,modifier=Modifier.fillMaxWidth(),enabled=!busy&&!locked){
-                        Row(Modifier.padding(12.dp),verticalAlignment=Alignment.CenterVertically){
-                            RadioButton(selected=choices[shop.id]==offer.id,onClick=select,enabled=!busy&&!locked)
-                            Column(Modifier.weight(1f)){
-                                Text(offer.carrierName+" · "+offer.serviceName)
-                                Text(stringResource(R.string.delivery_days,offer.minDays,offer.maxDays),style=MaterialTheme.typography.bodySmall)
-                            }
-                            Text("฿"+offer.fee)
-                        }
-                    }
-                }
-            }
-            if(current!=null&&!busy&&error==null){
-                HorizontalDivider()
-                Text(stringResource(R.string.delivery_subtotal)+" ฿"+current.subtotal)
-                if(current.total!=null){
-                    Text(stringResource(R.string.delivery_shipping)+" ฿"+current.shippingTotal)
-                    Text(stringResource(R.string.delivery_rounding)+" ฿"+current.discount)
-                    Text(stringResource(R.string.delivery_total)+" ฿"+current.total,style=MaterialTheme.typography.titleLarge)
-                }else Text(stringResource(R.string.delivery_select_each_shop),color=MaterialTheme.colorScheme.onSurfaceVariant)
-            }
-        }
-        Column(Modifier.fillMaxWidth().navigationBarsPadding().padding(16.dp),verticalArrangement=Arrangement.spacedBy(6.dp)){
             if(checkoutReady){
                 Row(verticalAlignment=Alignment.CenterVertically){Checkbox(checked=consent,onCheckedChange={consent=it},enabled=!paymentBusy);Text("Stripe Sandbox เท่านั้น ไม่ตัดเงินจริง")}
                 order?.let{Text("สถานะคำสั่งซื้อ: "+it.status+" · ฿"+it.amountSatang/100)}
@@ -148,10 +130,67 @@ fun PrimaryDeliveryPreviewScreen(cartIds: List<String>?, buyNow: CheckoutLine?, 
                             }
                         }finally{paymentBusy=false}
                     }
-                },enabled=!busy&&!paymentBusy&&consent&&(order!=null||pending!=null||current?.total!=null),modifier=Modifier.fillMaxWidth()){
+                },enabled=!busy&&!paymentBusy&&consent&&(order!=null||pending!=null||validTotal!=null),modifier=Modifier.fillMaxWidth()){
                     Text(if(order?.status=="open")"เปิดการชำระเงินเดิมอีกครั้ง" else if(order!=null)"ตรวจสอบสถานะ" else if(pending!=null)"ดำเนินการรายการเดิม" else if(finalQuote!=null)"ยืนยันและชำระเงินทดสอบ" else "ตรวจสอบยอดก่อนสั่งซื้อ")
                 }
-            }else Button(onClick={},enabled=false,modifier=Modifier.fillMaxWidth()){Text(stringResource(R.string.delivery_payment_unavailable))}
+            }else PrimaryPill(label=stringResource(R.string.checkout_place_order),onClick={},enabled=false,modifier=Modifier.fillMaxWidth())
         }
+    }){
+        LazyColumn(Modifier.fillMaxWidth().weight(1f),contentPadding=PaddingValues(horizontal=PageGutter,vertical=12.dp),verticalArrangement=Arrangement.spacedBy(12.dp)){
+            item{
+                if(selectedAddress==null)MissingAddressCard(onAddAddress=onManageAddresses)
+                else AddressCard(address=selectedAddress,onChange={if(!locked)showAddressPicker=true})
+            }
+            items(groups,key={it.shopName}){group->ShopItemsSection(group=group,shopShippingFee=null,currency="THB",locale=locale)}
+            item{
+                SectionCard(modifier=Modifier.fillMaxWidth()){
+                    Column(Modifier.padding(14.dp),verticalArrangement=Arrangement.spacedBy(8.dp)){
+                        Text(stringResource(R.string.checkout_choose_carrier),style=TextXs.copy(fontWeight=FontWeight.SemiBold))
+                        Text(stringResource(R.string.delivery_preview_notice),style=Text2xs,color=MaterialTheme.colorScheme.onSurfaceVariant)
+                        if(busy)LinearProgressIndicator(Modifier.fillMaxWidth())
+                        if(errorText!=null)Text(errorText,style=TextXs,color=MaterialTheme.colorScheme.error)
+                        if(selectedAddress==null)Text(stringResource(R.string.delivery_choose_address),style=TextXs)
+                        if(cartIds.isNullOrEmpty()&&buyNow==null)Text(stringResource(R.string.delivery_cart_changed),color=MaterialTheme.colorScheme.error)
+                        shops.forEach { shop->
+                            Text(shop.name,style=TextXs.copy(fontWeight=FontWeight.SemiBold))
+                            shop.offers.forEach{offer->
+                                val select={if(!busy&&!locked){preview=null;choices=choices+(shop.id to offer.id)}}
+                                OutlinedCard(onClick=select,modifier=Modifier.fillMaxWidth(),enabled=!busy&&!locked){
+                                    Row(Modifier.padding(10.dp),verticalAlignment=Alignment.CenterVertically){
+                                        RadioButton(selected=choices[shop.id]==offer.id,onClick=select,enabled=!busy&&!locked)
+                                        Column(Modifier.weight(1f)){Text(offer.carrierName+" · "+offer.serviceName,style=TextXs);Text(stringResource(R.string.delivery_days,offer.minDays,offer.maxDays),style=Text2xs)}
+                                        Text("฿"+offer.fee,style=TextXs)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            item{
+                SectionCard(modifier=Modifier.fillMaxWidth()){
+                    Column(Modifier.padding(14.dp),verticalArrangement=Arrangement.spacedBy(8.dp)){
+                        Text(stringResource(R.string.checkout_payment_method),style=TextXs.copy(fontWeight=FontWeight.SemiBold))
+                        Text(stringResource(if(checkoutReady)R.string.checkout_test_payment else R.string.delivery_payment_unavailable),style=TextXs,color=MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                }
+            }
+            item{
+                OrderSummarySection(itemCount=displayItems.sumOf{it.quantity},itemsSubtotal=review.subtotal,shippingTotal=review.shipping,
+                    shippingLoading=busy,discount=review.discount,grandTotal=validTotal,currency="THB",quoteError=errorText,
+                    onRetryQuote={if(!locked){choices=emptyMap();preview=null;shops=emptyList();retry++}},locale=locale,estimatedSubtotal=review.estimated)
+            }
+        }
+    }
+    if(showAddressPicker){
+        AlertDialog(onDismissRequest={showAddressPicker=false},title={Text(stringResource(R.string.address_select_title))},text={
+            LazyColumn(verticalArrangement=Arrangement.spacedBy(8.dp)){
+                items(addresses,key={it.id}){a->
+                    OutlinedCard(onClick={if(!locked){addressId=a.id;choices=emptyMap();preview=null;shops=emptyList();showAddressPicker=false}},modifier=Modifier.fillMaxWidth()){
+                        Row(Modifier.padding(10.dp),verticalAlignment=Alignment.CenterVertically){RadioButton(selected=addressId==a.id,onClick=null);Text(a.shortSummary)}
+                    }
+                }
+            }
+        },confirmButton={TextButton(onClick={showAddressPicker=false;onManageAddresses()},enabled=!locked){Text(stringResource(R.string.checkout_change_address))}},dismissButton={TextButton(onClick={showAddressPicker=false}){Text(stringResource(R.string.common_cancel))}})
     }
 }

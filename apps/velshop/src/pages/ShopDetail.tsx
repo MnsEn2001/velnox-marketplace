@@ -1,3 +1,4 @@
+import {useWishlist} from "@/lib/primary-wishlist";
 import { ShopFooter } from "@/components/shop/ShopFooter";
 import { ShopHeader } from "@/components/shop/ShopHeader";
 import { ProductCard } from "@/components/shop/ProductCard";
@@ -46,15 +47,13 @@ export default function ShopDetail() {
   const { track } = useTracking();
   const navigate = useNavigate();
   const { isAuthenticated,user } = useAuth();
-  const toggleWishlist = useAction(api.customer.toggleWishlistAction);
-  const myWishlist = useAction(api.customer.myWishlist);
   const createConversation = useAction(api.customer.createConversationAction);
   const [shop, setShop] = useState<ShopRow | null>(null);
   const [products, setProducts] = useState<StoreProduct[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
-  const [wishlistIds, setWishlistIds] = useState<Set<string>>(new Set());
-  const [wishTogglingId, setWishTogglingId] = useState<string | null>(null);
+  const wishlist=useWishlist();
+  const wishlistIds=wishlist.ids, wishTogglingId=wishlist.busyId;
   const [descExpanded, setDescExpanded] = useState(false);
   const [searchQuery, setSearchQuery] = useState("");
   const [sortBy, setSortBy] = useState<string>("newest");
@@ -63,15 +62,6 @@ export default function ShopDetail() {
   const chatStartRef=useRef<AbortController|null>(null);
   useEffect(()=>{setChatStarting(false);return()=>{chatStartRef.current?.abort();chatStartRef.current=null}},[user?.id,shopId]);
 
-  // Load wishlist if authenticated
-  useEffect(() => {
-    if (!isAuthenticated||user?.accountType==="marketplace"){setWishlistIds(new Set());return;}
-    let alive = true;
-    myWishlist()
-      .then((wl: any[]) => { if (alive) setWishlistIds(new Set((wl ?? []).map((i: any) => i.productId))); })
-      .catch(() => {});
-    return () => { alive = false; };
-  }, [isAuthenticated,user?.id,user?.accountType,myWishlist]);
 
   /** Storefront → shop thread. The product context is optional; the shop is not. */
   const startShopChat = useCallback(async () => {
@@ -97,22 +87,12 @@ export default function ShopDetail() {
       navigate("/auth?returnTo=" + encodeURIComponent(`/shops/${shopId}`));
       return;
     }
-    if(user?.accountType==="marketplace"){toast.error(lang==="th"?"รายการโปรดยังไม่พร้อมใช้งาน":"Wishlist is not available yet.");return;}
-    setWishTogglingId(product.id);
+    if(!wishlist.rows){void wishlist.retry();toast.error(t("productDetail.wishlistFailed"));return;}
+    if(wishlist.busyId)return;
     try {
-      const res = await toggleWishlist({ productId: product.id });
-      setWishlistIds((prev) => {
-        const next = new Set(prev);
-        if (res.added) next.add(product.id); else next.delete(product.id);
-        return next;
-      });
-      toast.success(res.added ? t("productDetail.wishlistAdded") : t("productDetail.wishlistRemoved"));
-    } catch (err) {
-      console.error("Wishlist error:", err);
-      toast.error(t("productDetail.wishlistFailed"));
-    } finally {
-      setWishTogglingId(null);
-    }
+      const saved=await wishlist.change(product.id,!wishlistIds.has(product.id));
+      toast.success(saved ? t("productDetail.wishlistAdded") : t("productDetail.wishlistRemoved"));
+    } catch {toast.error(t("productDetail.wishlistFailed"));}
   };
 
   const load = useCallback(async () => {
@@ -384,7 +364,7 @@ export default function ShopDetail() {
                   onAdd={handleAdd}
                   wishlisted={wishlistIds.has(product.id)}
                   onWishlist={handleWishlist}
-                  wishToggling={wishTogglingId === product.id}
+                  wishToggling={wishTogglingId === product.id} wishlistDisabled={wishlist.loading||!!wishlist.busyId} wishlistUnknown={isAuthenticated&&!wishlist.rows}
                   showShop={false}
                 />
               ))}

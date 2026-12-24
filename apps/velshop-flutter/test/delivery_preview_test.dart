@@ -155,9 +155,16 @@ void main() {
         };
       throw StateError('unexpected operation');
     });
-    await tester.pumpWidget(
-        const MaterialApp(home: DeliveryPreviewScreen(cartIds: [id])));
+    await tester.pumpWidget(const MaterialApp(
+        home: DeliveryPreviewScreen(cartIds: [
+      id
+    ], displayLines: [
+      CheckoutReviewLine(
+          name: "Chosen product", quantity: 2, priceSatang: 10035)
+    ])));
     await tester.pumpAndSettle();
+    expect(find.text('Chosen product'), findsOneWidget);
+    expect(find.text('ยอดชำระเงินทั้งหมด —'), findsOneWidget);
     expect(
         find.text('ยังไม่มีค่าจัดส่งจริงที่รองรับที่อยู่นี้'), findsOneWidget);
     expect(
