@@ -40,7 +40,7 @@ class PrimaryCustomerApi(client: OkHttpClient, private val ownerId: () -> String
                 val json = JSONObject(res.body?.string() ?: return@withContext unavailable())
                 require(json.opt("success") == true)
                 val data = json.getJSONObject("data")
-                require(data.opt("testOnly") == false)
+                if(!path.startsWith("checkout/")) require(data.opt("testOnly") == false)
                 CustomerResult.Ok(parse(data))
             }
         } catch (_: IOException) { CustomerResult.Failed(CustomerError.Network) }
@@ -181,9 +181,51 @@ class PrimaryCustomerApi(client: OkHttpClient, private val ownerId: () -> String
         catch(_:Exception){unavailable()}
     }
 
+    override suspend fun primaryCheckoutAvailable(token:String)=request(token,"GET","checkout/status",parse=PrimaryCheckoutCodec::available)
+    override suspend fun primaryCheckoutQuote(token:String,request:DeliveryPreviewRequest):CustomerResult<PrimaryCheckoutQuote>{
+        val body=runCatching{DeliveryPreviewCodec.encode(request).put("acceptPaymentTestOnly",true)}.getOrElse{return rejected()}
+        return this.request(token,"POST","checkout/quote",body){PrimaryCheckoutCodec.quote(it,request)}
+    }
+    override suspend fun primaryCheckoutStart(token:String,quoteId:String):CustomerResult<PrimaryCheckoutOrder>{
+        val id=runCatching{PrimaryCheckoutCodec.id(quoteId)}.getOrElse{return rejected()}
+        return request(token,"POST","checkout/start",JSONObject().put("quoteId",id).put("acceptPaymentTestOnly",true),PrimaryCheckoutCodec::order)
+    }
+    override suspend fun primaryCheckoutOrder(token:String,batchId:String):CustomerResult<PrimaryCheckoutOrder>{
+        val id=runCatching{PrimaryCheckoutCodec.id(batchId)}.getOrElse{return rejected()}
+        return request(token,"POST","checkout/order",JSONObject().put("batchId",id),PrimaryCheckoutCodec::order)
+    }
     override suspend fun deliveryPreview(token:String, request:DeliveryPreviewRequest):CustomerResult<DeliveryPreview> {
         val body = runCatching { DeliveryPreviewCodec.encode(request) }.getOrElse { return rejected() }
         return this.request(token,"POST","shipping/quote",body) { data -> DeliveryPreviewCodec.decode(data,request) }
+    }
+
+    private suspend fun <T> readOrders(token:String,suffix:String,parse:(JSONObject)->T):CustomerResult<T> = withContext(Dispatchers.IO){
+        val owner=ownerId()?.takeIf{uuid.matches(it)}?:return@withContext rejected()
+        if(!token.matches(tokenFormat))return@withContext CustomerResult.Failed(CustomerError.Unauthorized)
+        try{
+            val req=Request.Builder().url("https://velshop.pages.dev/api/mobile-auth/provisional/commerce/orders"+suffix)
+                .header("Authorization","Bearer "+token).header("Accept","application/json").header("Cache-Control","no-store").get().build()
+            client.newCall(req).execute().use { res->
+                if(!res.isSuccessful)return@withContext CustomerResult.Failed(when(res.code){401->CustomerError.Unauthorized;404->CustomerError.NotFound;400->CustomerError.Rejected;else->CustomerError.Server})
+                val body=res.body?:return@withContext unavailable()
+                if(body.contentLength()>4_194_304)return@withContext rejected()
+                val source=body.source();source.request(4_194_305)
+                if(source.buffer.size>4_194_304)return@withContext rejected()
+                val json=JSONObject(source.readUtf8());require(json.opt("success")==true)
+                val data=parse(json.getJSONObject("data"))
+                require(ownerId()==owner)
+                CustomerResult.Ok(data)
+            }
+        }catch(_:IOException){CustomerResult.Failed(CustomerError.Network)}
+        catch(_:Exception){unavailable()}
+    }
+    override suspend fun primaryOrders(token:String,cursor:String?):CustomerResult<PrimaryOrderPage>{
+        if(cursor!=null&&!uuid.matches(cursor))return rejected()
+        return readOrders(token,cursor?.let{"?cursor="+it}?: "",PrimaryOrderReadCodec::page)
+    }
+    override suspend fun primaryOrder(token:String,id:String):CustomerResult<PrimaryOrderRead>{
+        if(!uuid.matches(id))return rejected()
+        return readOrders(token,"/"+id){PrimaryOrderReadCodec.detail(it,id)}
     }
 
     // Other private surfaces are deliberately unavailable until their primary APIs are ready.

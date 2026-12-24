@@ -97,6 +97,8 @@ import com.velnox.app.feature.notifications.NotificationCenterScreen
 import com.velnox.app.feature.notifications.NotificationsState
 import com.velnox.app.feature.orders.OrderDetailScreen
 import com.velnox.app.feature.orders.OrdersFilter
+import com.velnox.app.feature.orders.PrimaryOrdersReadScreen
+import com.velnox.app.feature.orders.PrimaryOrderDetailReadScreen
 import com.velnox.app.feature.orders.OrdersScreen
 import com.velnox.app.feature.orders.OrdersState
 import com.velnox.app.feature.profile.AddressBookState
@@ -347,7 +349,7 @@ private fun VelnoxNavHost(
         Toast.makeText(activityContext, R.string.qa_private_commerce_unavailable, Toast.LENGTH_SHORT).show()
     }
     fun requestTab(next: AppTab) {
-        if (BuildConfig.QA_CATALOG_ONLY && (next == AppTab.Orders ||
+        if (BuildConfig.QA_CATALOG_ONLY && ((next == AppTab.Orders && sessionState.isAuthenticated && sessionState.user?.accountType != "marketplace") ||
             (next == AppTab.Cart && sessionState.isAuthenticated && sessionState.user?.accountType != "marketplace"))) {
             privateUnavailable()
             return
@@ -364,7 +366,7 @@ private fun VelnoxNavHost(
     fun requestOverlay(key: String) {
         val reason = AccessPolicy.reasonForOverlay(key)
         if (BuildConfig.QA_CATALOG_ONLY && (reason != null || key == "notifications") &&
-            !(key in setOf("settings",SettingsPage.Addresses.key,SettingsPage.EditProfile.key,"checkout","delivery-buy-now") && sessionState.user?.accountType == "marketplace")) {
+            !((key in setOf("settings",SettingsPage.Addresses.key,SettingsPage.EditProfile.key,"checkout","delivery-buy-now") || key.startsWith("order:")) && sessionState.user?.accountType == "marketplace")) {
             privateUnavailable()
             return
         }
@@ -965,7 +967,10 @@ private fun VelnoxNavHost(
                                         onOpenSupportChat = { threadId -> requestOverlay("thread:$threadId") },
                                     )
                                 } else if (overlay.startsWith("order:")) {
-                                    OrderDetailScreen(
+                                    if(BuildConfig.QA_CATALOG_ONLY){
+                                        val owner=sessionState.user?.takeIf{it.accountType=="marketplace"}?.id
+                                        if(owner!=null)PrimaryOrderDetailReadScreen(owner,overlay.removePrefix("order:"),::popOverlay)
+                                    }else OrderDetailScreen(
                                         orderId = overlay.removePrefix("order:"),
                                         cartState = cart,
                                         onOpenCart = {
@@ -1317,7 +1322,10 @@ private fun TabContent(
             onOpenCategory = { slug -> onOpenOverlay("category:$slug") },
         )
 
-        AppTab.Orders -> OrdersScreen(
+        AppTab.Orders -> if(BuildConfig.QA_CATALOG_ONLY){
+            val owner=sessionState.user?.takeIf{it.accountType=="marketplace"}?.id
+            if(owner!=null)PrimaryOrdersReadScreen(owner,{onOpenOverlay("order:$it")},{onOpenTab(AppTab.Home)})
+        }else OrdersScreen(
             onOpenOrder = { onOpenOverlay("order:$it") },
             onBrowseProducts = { onOpenTab(AppTab.Home) },
             initialFilter = OrdersFilter.entries.firstOrNull { it.name == activeOrdersFilter } ?: OrdersFilter.All,
