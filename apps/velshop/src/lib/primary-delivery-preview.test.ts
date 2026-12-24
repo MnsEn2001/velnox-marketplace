@@ -37,3 +37,11 @@ test("server total must match selected exact fees and requested carrier",()=>{
  assert.equal(primaryDeliveryPreview(valid(),{}),null);
  assert.equal(primaryDeliveryPreview(valid(),{[shopId]:offerId})?.total,"230.00");
 });
+test("explicit test review requires a simulation marker, isolates all options and cannot be decoded as a real quote",()=>{
+ const x=valid();Object.assign(x.data,{testOnly:true,shippingEnvironment:"simulation"});x.data.shops[0]!.options[0]!.testOnly=true;
+ assert.equal(primaryDeliveryPreview(x,{[shopId]:offerId},true)?.total,"230.00");
+ assert.equal(primaryDeliveryPreview(x),null);
+ x.data.shops[0]!.options[0]!.testOnly=false;
+ assert.equal(primaryDeliveryPreview(x,undefined,true),null);
+ assert.equal(primaryDeliveryPreview(valid(),undefined,true),null);
+});

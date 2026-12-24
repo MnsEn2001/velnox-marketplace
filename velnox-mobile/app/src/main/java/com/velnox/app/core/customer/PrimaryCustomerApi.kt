@@ -35,7 +35,7 @@ class PrimaryCustomerApi(client: OkHttpClient, private val ownerId: () -> String
                 .method(method, body?.toString()?.toRequestBody("application/json".toMediaType())).build()
             client.newCall(request).execute().use { res ->
                 if (!res.isSuccessful) {
-                    val code = if(path=="shipping/quote"||path=="shipping/review") runCatching {
+                    val code = if(path=="shipping/quote"||path=="shipping/review"||path=="shipping/test-review") runCatching {
                         JSONObject(res.peekBody(4096).string()).optJSONObject("error")?.optString("code")
                     }.getOrNull()?.takeIf { it in setOf("NO_DELIVERY_OFFERS","OFFER_UNAVAILABLE","CART_CHANGED","STOCK_UNAVAILABLE","ADDRESS_NOT_FOUND","DESTINATION_UNSUPPORTED","MARKETPLACE_NOT_READY","NOT_FOUND","UNAVAILABLE") } else null
                     return@withContext CustomerResult.Failed(when (res.code) {
@@ -48,7 +48,7 @@ class PrimaryCustomerApi(client: OkHttpClient, private val ownerId: () -> String
                 val json = JSONObject(res.body?.string() ?: return@withContext unavailable())
                 require(json.opt("success") == true)
                 val data = json.getJSONObject("data")
-                if(!path.startsWith("checkout/")) require(data.opt("testOnly") == false)
+                if(!path.startsWith("checkout/")) require(data.opt("testOnly") == (path=="shipping/test-review"))
                 CustomerResult.Ok(parse(data))
             }
         } catch (_: IOException) { CustomerResult.Failed(CustomerError.Network) }
@@ -191,6 +191,7 @@ class PrimaryCustomerApi(client: OkHttpClient, private val ownerId: () -> String
 
     override suspend fun primaryCheckoutAvailable(token:String)=request(token,"GET","checkout/status",parse=PrimaryCheckoutCodec::available)
     override suspend fun primaryCheckoutQuote(token:String,request:DeliveryPreviewRequest):CustomerResult<PrimaryCheckoutQuote>{
+        if(request.testOnly)return rejected()
         val body=runCatching{DeliveryPreviewCodec.encode(request).put("acceptPaymentTestOnly",true)}.getOrElse{return rejected()}
         return this.request(token,"POST","checkout/quote",body){PrimaryCheckoutCodec.quote(it,request)}
     }
@@ -204,6 +205,7 @@ class PrimaryCustomerApi(client: OkHttpClient, private val ownerId: () -> String
     }
     override suspend fun deliveryPreview(token:String, request:DeliveryPreviewRequest):CustomerResult<DeliveryPreview> {
         val body = runCatching { DeliveryPreviewCodec.encode(request) }.getOrElse { return rejected() }
+        if(request.testOnly)return this.request(token,"POST","shipping/test-review",body){data->DeliveryPreviewCodec.decode(data,request)}
         val review=this.request(token,"POST","shipping/review",body){data->DeliveryPreviewCodec.decode(data,request)}
         return if(review is CustomerResult.Failed&&review.message in setOf("MARKETPLACE_NOT_READY","NOT_FOUND","UNAVAILABLE"))
             this.request(token,"POST","shipping/quote",body){data->DeliveryPreviewCodec.decode(data,request)}

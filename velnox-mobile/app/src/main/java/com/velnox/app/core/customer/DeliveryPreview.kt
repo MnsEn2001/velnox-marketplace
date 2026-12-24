@@ -6,7 +6,7 @@ import java.math.BigInteger
 
 /** A nonbinding preview; no quote identifier or payment capability exists in this model. */
 data class DeliverySelection(val shopId:String,val offerId:String)
-data class DeliveryPreviewRequest(val addressId:String,val cartItemIds:List<String>?=null,val buyNow:CheckoutLine?=null,val selections:List<DeliverySelection> = emptyList())
+data class DeliveryPreviewRequest(val addressId:String,val cartItemIds:List<String>?=null,val buyNow:CheckoutLine?=null,val selections:List<DeliverySelection> = emptyList(),val testOnly:Boolean=false)
 data class CarrierOffer(val id:String,val carrierName:String,val serviceName:String,val fee:String,val minDays:Int,val maxDays:Int)
 data class DeliveryShop(val id:String,val name:String,val offers:List<CarrierOffer>,val selectedOfferId:String?)
 data class DeliveryPreview(val subtotal:String,val shippingTotal:String?,val discount:String?,val total:String?,val shops:List<DeliveryShop>)
@@ -31,7 +31,7 @@ internal object DeliveryPreviewCodec {
     }
     fun decode(p:JSONObject, request:DeliveryPreviewRequest):DeliveryPreview{
         require(p.opt("method")=="buyer_selected_carrier"&&p.opt("previewOnly")==true&&p.opt("checkoutReady")==false&&
-            p.has("quoteId")&&p.isNull("quoteId")&&p.has("expiresAt")&&p.isNull("expiresAt")&&p.opt("testOnly")==false&&p.opt("currency")=="THB")
+            p.has("quoteId")&&p.isNull("quoteId")&&p.has("expiresAt")&&p.isNull("expiresAt")&&p.opt("testOnly")==request.testOnly&&(!request.testOnly||p.opt("shippingEnvironment")=="simulation")&&p.opt("currency")=="THB")
         val subtotal=amount(p,"subtotal")
         val shops=list(p.getJSONArray("shops"),100).map{s->
             val id=checkedId(s.getString("shopId"))
@@ -40,7 +40,7 @@ internal object DeliveryPreviewCodec {
             require(rawOptions.length()<=40&&(rawOptions.length()>0||available==false)&&(available==null||available is Boolean&&available==(rawOptions.length()>0)))
             val offers=(0 until rawOptions.length()).map{rawOptions.getJSONObject(it)}.map{o->
                 val min=o.getInt("minDays");val max=o.getInt("maxDays")
-                require(o.opt("testOnly")==false&&min in 1..60&&max in min..60)
+                require(o.opt("testOnly")==request.testOnly&&min in 1..60&&max in min..60)
                 CarrierOffer(checkedId(o.getString("offerId")),o.getString("carrierName"),o.getString("serviceName"),amount(o,"fee"),min,max)
             }
             require(offers.map{it.id}.distinct().size==offers.size)

@@ -376,6 +376,7 @@ function PrimaryCheckoutPreview({owner}:{owner:string}){
  const [answer,setAnswer]=useState<{key:string;signature:string;preview:PrimaryDeliveryPreview}|null>(null);
  const [failure,setFailure]=useState("");
  const [busy,setBusy]=useState(false);
+ const [testDelivery,setTestDelivery]=useState(false);
  const [payReady,setPayReady]=useState(false),[acceptTest,setAcceptTest]=useState(false);
  const [quote,setQuote]=useState<{signature:string;value:PrimaryQuote}|null>(null);
  const [payError,setPayError]=useState(""),[payBusy,setPayBusy]=useState(false);
@@ -403,7 +404,7 @@ function PrimaryCheckoutPreview({owner}:{owner:string}){
   !syncing&&!cartError&&selected.length>0&&(!nav.selectedCartItems?.length||selected.length===nav.selectedCartItems.length);
  const payload=address&&addresses?.some(a=>a.id===address)&&validCart?(buy?{addressId:address,buyNow:{productId:nav.buyNowProductId,variantId:nav.buyNowVariantId??null,quantity}}:
   {addressId:address,cartItemIds:selected.map(line=>line.id)}):null;
- const key=JSON.stringify([payload,buy?null:selected.map(line=>[line.id,line.qty,line.price])]);
+ const key=JSON.stringify([testDelivery,payload,buy?null:selected.map(line=>[line.id,line.qty,line.price])]);
  const choices=choice?.key===key?choice.map:{};
  const signature=JSON.stringify([key,choices]);
  const options=answer?.key===key?answer.preview:null;
@@ -415,19 +416,19 @@ function PrimaryCheckoutPreview({owner}:{owner:string}){
   const timer=setTimeout(()=>{
    const request={method:"POST",headers:{"Content-Type":"application/json"},credentials:"same-origin" as const,cache:"no-store" as const,redirect:"error" as const,
     signal:controller.signal,body:JSON.stringify({...payload,selections:Object.entries(choices).map(([shopId,offerId])=>({shopId,offerId}))})};
-   fetch("/api/auth/provisional/commerce/shipping/review",request)
+   fetch("/api/auth/provisional/commerce/shipping/"+(testDelivery?"test-review":"review"),request)
     .then(async initial=>{
       const first=await initial.json();
       // A previous deployment may not have the optional review endpoint yet.
       // Only an explicit unavailable/unknown route allows strict read-only preview fallback.
-      if(!controller.signal.aborted&&((initial.status===503&&["MARKETPLACE_NOT_READY","UNAVAILABLE"].includes(first?.error?.code))||(initial.status===404&&first?.error?.code==="NOT_FOUND"))){
+      if(!testDelivery&&!controller.signal.aborted&&((initial.status===503&&["MARKETPLACE_NOT_READY","UNAVAILABLE"].includes(first?.error?.code))||(initial.status===404&&first?.error?.code==="NOT_FOUND"))){
         const response=await fetch("/api/auth/provisional/commerce/shipping/quote",request);
         return {response,body:await response.json()};
       }
       return {response:initial,body:first};
     })
     .then(({response,body})=>{
-      const preview=response.ok?primaryDeliveryPreview(body,choices):null;
+      const preview=response.ok?primaryDeliveryPreview(body,choices,testDelivery):null;
       if(controller.signal.aborted)return;
       if(!preview){setAnswer(null);setFailure(primaryPreviewMessage(response.status,body?.error?.code));if(body?.error?.code==="OFFER_UNAVAILABLE")setChoice(null);return;}
       setAnswer({key,signature,preview});
@@ -440,7 +441,7 @@ function PrimaryCheckoutPreview({owner}:{owner:string}){
  const total=final&&!busy&&!failure&&final.total!==null?final:null;
  const payable=quote?.signature===signature&&total&&Date.parse(quote.value.expiresAt)>Date.now()?quote.value:null;
  const makeQuote=async()=>{
-  if(payRef.current||pending||!payReady||!acceptTest||!total||!payload)return;
+  if(testDelivery||payRef.current||pending||!payReady||!acceptTest||!total||!payload)return;
   payRef.current=true;setPayBusy(true);setPayError("");
   try{
     const v=checkoutQuote(await checkoutRequest("quote",{...payload,selections:Object.entries(choices).map(([shopId,offerId])=>({shopId,offerId})),acceptPaymentTestOnly:true}));
@@ -451,7 +452,7 @@ function PrimaryCheckoutPreview({owner}:{owner:string}){
  };
  const startPay=async()=>{
   const quoteId=pending??payable?.quoteId;
-  if(payRef.current||!payReady||!acceptTest||!quoteId)return;
+  if(testDelivery||payRef.current||!payReady||!acceptTest||!quoteId)return;
   payRef.current=true;setPayBusy(true);setPayError("");remember(quoteId);
   try{
     const o=checkoutOrder(await checkoutRequest("start",{quoteId,acceptPaymentTestOnly:true}));
@@ -495,7 +496,8 @@ function PrimaryCheckoutPreview({owner}:{owner:string}){
        </div>)}</div>:<p className="text-sm text-slate-500">{buy?"สินค้าที่เลือกซื้อ × "+quantity:t("checkout.emptyTitle")}</p>}
      </section>
      <section className="min-w-0 rounded-xl border border-slate-200 bg-white p-4">
-      {options?<BuyerDeliverySelector shops={options.shops} choices={choices} onChoose={(shopId,offerId)=>{setQuote(null);setChoice({key,map:{...choices,[shopId]:offerId}})}} t={t} disabled={busy||payBusy||!!pending} testOnly={false}/>:<h2 className="font-semibold">{t("checkout.chooseCarrier")}</h2>}
+      <label className="mb-3 flex items-start gap-2 text-sm"><input type="checkbox" checked={testDelivery} disabled={payBusy||!!pending} onChange={e=>{setTestDelivery(e.target.checked);setChoice(null);setQuote(null);setAcceptTest(false);}}/>ใช้ค่าขนส่งจำลองเพื่อทดสอบเท่านั้น (ไม่ส่งสินค้าจริง)</label>
+      {options?<BuyerDeliverySelector shops={options.shops} choices={choices} onChoose={(shopId,offerId)=>{setQuote(null);setChoice({key,map:{...choices,[shopId]:offerId}})}} t={t} disabled={busy||payBusy||!!pending} testOnly={testDelivery}/>:<h2 className="font-semibold">{t("checkout.chooseCarrier")}</h2>}
       {options?.shops.some(shop=>shop.deliveryAvailable===false)&&!busy&&<Button variant="outline" onClick={()=>setRetry(n=>n+1)}>{t("common.retry")}</Button>}
       {busy&&<p role="status" className="mt-2 flex gap-2 text-sm text-slate-600"><Loader2 className="size-4 animate-spin"/>กำลังตรวจสอบค่าจัดส่ง</p>}
       {failure&&<div role="alert" className="mt-2 space-y-2 text-sm text-rose-700"><p>{failure}</p><Button variant="outline" onClick={()=>setRetry(n=>n+1)}>{t("common.retry")}</Button></div>}
@@ -511,11 +513,11 @@ function PrimaryCheckoutPreview({owner}:{owner:string}){
       <div className="flex justify-between gap-3 border-t pt-2 text-base font-bold"><dt>{t("checkout.total")}</dt><dd>{displayed?formatBaht(Number(displayed.total)):"—"}</dd></div>
      </dl>
      {!displayed&&<p className="mt-2 text-sm text-slate-500">เลือกขนส่งครบทุกร้านเพื่อดูยอดรวม</p>}
-     {payReady?<><p className="my-4 rounded-lg bg-amber-50 p-3 text-sm text-amber-900">จำลองการชำระเงินด้วย Stripe Sandbox เท่านั้น ไม่ตัดเงินจริง</p>
+     {payReady&&!testDelivery?<><p className="my-4 rounded-lg bg-amber-50 p-3 text-sm text-amber-900">จำลองการชำระเงินด้วย Stripe Sandbox เท่านั้น ไม่ตัดเงินจริง</p>
       <label className="flex items-start gap-2 text-sm mb-3"><input type="checkbox" checked={acceptTest} disabled={payBusy} onChange={e=>setAcceptTest(e.target.checked)}/>ฉันเข้าใจว่าเป็นการชำระเงินทดสอบ</label>
       {(pending||payable)?<><p className="text-sm mb-2">{pending?"มีรายการที่ยังรอตรวจสอบ กรุณาดำเนินการรายการเดิม":"ตรวจสอบยอดรวมจากระบบก่อนยืนยันคำสั่งซื้อ"}</p><Button className="w-full" disabled={payBusy||!acceptTest} onClick={startPay}>{pending?"ดำเนินการรายการเดิม":"ยืนยันและชำระเงินทดสอบ"}</Button></>:<Button className="w-full" disabled={payBusy||!acceptTest||!total} onClick={makeQuote}>ตรวจสอบยอดก่อนสั่งซื้อ</Button>}
       {payError&&<p role="alert" className="text-sm text-rose-700 mt-2">{payError}</p>}
-      </>:<><p className="my-4 rounded-lg bg-amber-50 p-3 text-sm text-amber-900">ยอดนี้เป็นการตรวจสอบเบื้องต้น ยังไม่จองสต็อก สร้างคำสั่งซื้อ หรือเปิดชำระเงิน</p>
+      </>:<><p className="my-4 rounded-lg bg-amber-50 p-3 text-sm text-amber-900">{testDelivery?"ยอดค่าขนส่งจำลอง ไม่ใช่ราคาใช้งานจริง ยังไม่เปิดชำระเงินด้วยเรตทดสอบ":"ยอดนี้เป็นการตรวจสอบเบื้องต้น ยังไม่จองสต็อก สร้างคำสั่งซื้อ หรือเปิดชำระเงิน"}</p>
      <Button disabled className="w-full">ระบบชำระเงินยังไม่พร้อม</Button></>}
     </section>
    </div>

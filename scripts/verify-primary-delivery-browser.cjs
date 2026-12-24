@@ -17,11 +17,15 @@ async function main(){
    if(url.pathname==="/api/auth/provisional/me")return json({user:{accountType:"marketplace",accountId:u,name:"Fixture",email:"fixture@example.invalid",emailVerified:false,scope:"provisional-browse"}});
    if(url.pathname==="/api/auth/provisional/commerce/cart")return json({items:[{id:item,productId:product,productName:"Fixture product",quantity:2,priceSnapshot:100.35,availableStock:10,shopId:shop,shopName:"Fixture shop"}]});
    if(url.pathname==="/api/auth/provisional/commerce/addresses")return json({items:[{id:ad,label:"Home",recipientName:"Fixture",phone:"000000000",line1:"Fixture street",postalCode:"10100",province:"Bangkok",country:"TH",isDefault:true}]});
-   if(url.pathname==="/api/auth/provisional/commerce/shipping/quote"||url.pathname==="/api/auth/provisional/commerce/shipping/review"){
+   if(url.pathname==="/api/auth/provisional/commerce/shipping/quote"||url.pathname==="/api/auth/provisional/commerce/shipping/review"||url.pathname==="/api/auth/provisional/commerce/shipping/test-review"){
     const review=url.pathname.endsWith("/review");
     if(review&&!reviewEnabled)return route.fulfill({status:503,json:{success:false,error:{code:"UNAVAILABLE"}}});
     const input=req.postDataJSON();requests.push(input);
     assert.equal(input.addressId,ad);if(buyNow){assert.deepEqual(input.buyNow,{productId:product,variantId:null,quantity:2});assert.equal(input.cartItemIds,undefined);}else assert.deepEqual(input.cartItemIds,[item]);
+    if(url.pathname.endsWith("/test-review")){
+     const testOffer="40000000-0000-4000-8000-000000000001",selected=input.selections?.some(s=>s.shopId===shop&&s.offerId===testOffer);
+     return json({method:"buyer_selected_carrier",previewOnly:true,checkoutReady:false,quoteId:null,testOnly:true,shippingEnvironment:"simulation",currency:"THB",subtotal:"201.70",shippingTotal:selected?"35.00":null,discount:selected?"0.70":null,total:selected?"236.00":null,shops:[{shopId:shop,shopName:"Fixture shop",deliveryAvailable:true,selectedOfferId:selected?testOffer:null,options:[{offerId:testOffer,carrierName:"ขนส่งจำลอง (ทดสอบ)",serviceName:"มาตรฐาน (ทดสอบ)",fee:"35.00",minDays:3,maxDays:5,testOnly:true}]}]});
+    }
     if(noOffers){
      if(review)return json({method:"buyer_selected_carrier",previewOnly:true,checkoutReady:false,quoteId:null,testOnly:false,currency:"THB",subtotal:"201.70",shippingTotal:null,discount:null,total:null,shops:[{shopId:shop,shopName:"Fixture shop",deliveryAvailable:false,selectedOfferId:null,options:[]}]});
      return route.fulfill({status:422,json:{success:false,error:{code:"NO_DELIVERY_OFFERS"}}});
@@ -66,6 +70,15 @@ async function main(){
   await page.getByText("ยังไม่มีค่าจัดส่งจริงที่รองรับที่อยู่นี้",{exact:true}).waitFor();
   assert.equal(await page.getByText("฿200.70",{exact:true}).count(),0);
   assert.equal(await page.getByRole("button",{name:"ระบบชำระเงินยังไม่พร้อม",exact:true}).isDisabled(),true);
+  const toggle=page.getByRole("checkbox",{name:"ใช้ค่าขนส่งจำลองเพื่อทดสอบเท่านั้น (ไม่ส่งสินค้าจริง)"});
+  await toggle.check();
+  await page.getByText("ขนส่งจำลอง (ทดสอบ)",{exact:false}).first().waitFor();
+  await page.getByRole("radio").last().check();
+  await page.getByText("฿236",{exact:true}).waitFor();
+  assert.equal(await page.getByRole("button",{name:"ระบบชำระเงินยังไม่พร้อม",exact:true}).isDisabled(),true);
+  for(const width of [320,390,768,1440]){await page.setViewportSize({width,height:844});assert(await page.locator("html").evaluate(el=>el.scrollWidth<=el.clientWidth+1),"test mode overflow "+width)}
+  await toggle.uncheck();await page.getByText("ยังไม่มีค่าจัดส่งจริงที่รองรับที่อยู่นี้",{exact:true}).waitFor();
+  assert.equal(await page.getByText("฿236",{exact:true}).count(),0);
   assert.deepEqual(unexpected,[]);
   console.log("PASS built VelShop checkout UI in Chromium, synthetic canonical API fixture: selected carrier, exact server total, payment disabled, four widths, original buy-now display retained when no genuine rate, actual server priced review when no genuine rates, no false payable total and no other commerce mutations");
  }finally{await browser.close();}

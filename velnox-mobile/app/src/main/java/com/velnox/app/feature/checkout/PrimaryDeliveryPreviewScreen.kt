@@ -47,6 +47,7 @@ fun PrimaryDeliveryPreviewScreen(cartIds: List<String>?, buyNow: CheckoutLine?, 
     var retry by remember { mutableIntStateOf(0) }
     val scope=rememberCoroutineScope()
     val uri=LocalUriHandler.current
+    var testDelivery by remember { mutableStateOf(false) }
     var checkoutReady by remember { mutableStateOf(false) }
     var consent by remember { mutableStateOf(false) }
     var finalQuote by remember { mutableStateOf<PrimaryCheckoutQuote?>(null) }
@@ -64,12 +65,12 @@ fun PrimaryDeliveryPreviewScreen(cartIds: List<String>?, buyNow: CheckoutLine?, 
             choices=emptyMap();preview=null;shops=emptyList()
         }
     }
-    LaunchedEffect(addressId,cartIds,buyNow,choices,retry) {
+    LaunchedEffect(addressId,cartIds,buyNow,choices,retry,testDelivery) {
         val id=addressId
         preview=null;error=null;finalQuote=null
         if(id==null||(cartIds.isNullOrEmpty()&&buyNow==null))return@LaunchedEffect
         busy=true
-        val query=DeliveryPreviewRequest(id,cartIds,buyNow,choices.map{DeliverySelection(it.key,it.value)})
+        val query=DeliveryPreviewRequest(id,cartIds,buyNow,choices.map{DeliverySelection(it.key,it.value)},testDelivery)
         try{
             when(val result=repository.call{api,token->api.deliveryPreview(token,query)}){
                 is CustomerResult.Ok->{preview=result.value;shops=result.value.shops}
@@ -96,12 +97,12 @@ fun PrimaryDeliveryPreviewScreen(cartIds: List<String>?, buyNow: CheckoutLine?, 
                     Text(validTotal?.let{PriceFormat.format(it,"THB",locale)}?:stringResource(R.string.common_value_placeholder),style=MaterialTheme.typography.titleLarge.copy(fontWeight=FontWeight.Bold),color=VelnoxBrand)
                 }
             }
-            if(checkoutReady){
+            if(checkoutReady&&!testDelivery){
                 Row(verticalAlignment=Alignment.CenterVertically){Checkbox(checked=consent,onCheckedChange={consent=it},enabled=!paymentBusy);Text("Stripe Sandbox เท่านั้น ไม่ตัดเงินจริง")}
                 order?.let{Text("สถานะคำสั่งซื้อ: "+it.status+" · ฿"+it.amountSatang/100)}
                 if(paymentError)Text("ยังไม่สามารถตรวจสอบรายการนี้ได้ กรุณาลองรายการเดิมอีกครั้ง",color=MaterialTheme.colorScheme.error)
                 Button(onClick={
-                    if(paymentBusy)return@Button
+                    if(paymentBusy||testDelivery)return@Button
                     paymentBusy=true;paymentError=false
                     scope.launch{
                         try{
@@ -146,6 +147,8 @@ fun PrimaryDeliveryPreviewScreen(cartIds: List<String>?, buyNow: CheckoutLine?, 
                 SectionCard(modifier=Modifier.fillMaxWidth()){
                     Column(Modifier.padding(14.dp),verticalArrangement=Arrangement.spacedBy(8.dp)){
                         Text(stringResource(R.string.checkout_choose_carrier),style=TextXs.copy(fontWeight=FontWeight.SemiBold))
+                        Row(verticalAlignment=Alignment.CenterVertically){Checkbox(checked=testDelivery,onCheckedChange={testDelivery=it;choices=emptyMap();shops=emptyList();preview=null;finalQuote=null;consent=false},enabled=!locked&&!busy);Text("ใช้ค่าขนส่งจำลองเพื่อทดสอบเท่านั้น",style=TextXs)}
+                        if(testDelivery)Text("ไม่มีการส่งสินค้าจริง และยังไม่เปิดชำระเงินด้วยเรตจำลอง",style=TextXs,color=MaterialTheme.colorScheme.error)
                         Text(stringResource(R.string.delivery_preview_notice),style=Text2xs,color=MaterialTheme.colorScheme.onSurfaceVariant)
                         if(busy)LinearProgressIndicator(Modifier.fillMaxWidth())
                         if(errorText!=null)Text(errorText,style=TextXs,color=MaterialTheme.colorScheme.error)
@@ -173,7 +176,7 @@ fun PrimaryDeliveryPreviewScreen(cartIds: List<String>?, buyNow: CheckoutLine?, 
                 SectionCard(modifier=Modifier.fillMaxWidth()){
                     Column(Modifier.padding(14.dp),verticalArrangement=Arrangement.spacedBy(8.dp)){
                         Text(stringResource(R.string.checkout_payment_method),style=TextXs.copy(fontWeight=FontWeight.SemiBold))
-                        Text(stringResource(if(checkoutReady)R.string.checkout_test_payment else R.string.delivery_payment_unavailable),style=TextXs,color=MaterialTheme.colorScheme.onSurfaceVariant)
+                        Text(stringResource(if(checkoutReady&&!testDelivery)R.string.checkout_test_payment else R.string.delivery_payment_unavailable),style=TextXs,color=MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                 }
             }

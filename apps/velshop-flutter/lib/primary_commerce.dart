@@ -11,7 +11,9 @@ class PrimaryCommerce {
     final payment = ['checkoutStatus', 'checkoutStart', 'checkoutOrder']
         .contains(operation);
     if (r == null ||
-        r['testOnly'] != payment ||
+        r['testOnly'] != (payment || operation == 'testDeliveryReview') ||
+        (operation == 'testDeliveryReview' &&
+            r['shippingEnvironment'] != 'simulation') ||
         (payment && r['paymentEnvironment'] != 'stripe_sandbox'))
       throw const FormatException('Primary commerce unavailable');
     return r;

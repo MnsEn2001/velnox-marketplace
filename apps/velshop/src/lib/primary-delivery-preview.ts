@@ -1,15 +1,15 @@
-type Option={offerId:string;carrierName:string;serviceName:string;fee:string;minDays:number;maxDays:number;testOnly:false};
+type Option={offerId:string;carrierName:string;serviceName:string;fee:string;minDays:number;maxDays:number;testOnly:boolean};
 type Shop={shopId:string;shopName:string;options:Option[];selectedOfferId:string|null;deliveryAvailable?:boolean};
-export type PrimaryDeliveryPreview={previewOnly:true;checkoutReady:false;quoteId:null;testOnly:false;currency:"THB";
+export type PrimaryDeliveryPreview={previewOnly:true;checkoutReady:false;quoteId:null;testOnly:boolean;currency:"THB";
  subtotal:string;shippingTotal:string|null;discount:string|null;total:string|null;shops:Shop[]};
 const money=(value:unknown):value is string=>typeof value==="string"&&/^\d{1,15}\.\d{2}$/.test(value);
 const id=(value:unknown):value is string=>typeof value==="string"&&/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(value);
 
 const cents=(value:string)=>BigInt(value.replace(".",""));
-export function primaryDeliveryPreview(value:unknown,expected?:Readonly<Record<string,string>>):PrimaryDeliveryPreview|null{
+export function primaryDeliveryPreview(value:unknown,expected?:Readonly<Record<string,string>>,testOnly=false):PrimaryDeliveryPreview|null{
  const envelope=value as {success?:unknown;data?:any}|null,p=envelope?.data;
  if(envelope?.success!==true||!p||p.method!=="buyer_selected_carrier"||p.previewOnly!==true||p.checkoutReady!==false||
-    p.quoteId!==null||p.testOnly!==false||p.currency!=="THB"||!money(p.subtotal)||!Array.isArray(p.shops)||!p.shops.length||p.shops.length>100)return null;
+    p.quoteId!==null||p.testOnly!==testOnly||(testOnly&&p.shippingEnvironment!=="simulation")||p.currency!=="THB"||!money(p.subtotal)||!Array.isArray(p.shops)||!p.shops.length||p.shops.length>100)return null;
  const shops=new Set<string>(),selected:Record<string,string>={};let feeTotal=0n;
  for(const shop of p.shops){
   if(!id(shop?.shopId)||shops.has(shop.shopId)||typeof shop.shopName!=="string"||!Array.isArray(shop.options)||shop.options.length>40||(!shop.options.length&&shop.deliveryAvailable!==false)||(shop.deliveryAvailable!==undefined&&shop.deliveryAvailable!==(shop.options.length>0)))return null;
@@ -17,7 +17,7 @@ export function primaryDeliveryPreview(value:unknown,expected?:Readonly<Record<s
   const choices=new Set<string>();
   for(const offer of shop.options){
    if(!id(offer?.offerId)||choices.has(offer.offerId)||typeof offer.carrierName!=="string"||typeof offer.serviceName!=="string"
-      ||!money(offer.fee)||offer.testOnly!==false||!Number.isInteger(offer.minDays)||!Number.isInteger(offer.maxDays)
+      ||!money(offer.fee)||offer.testOnly!==testOnly||!Number.isInteger(offer.minDays)||!Number.isInteger(offer.maxDays)
       ||offer.minDays<1||offer.maxDays<offer.minDays||offer.maxDays>60)return null;
    choices.add(offer.offerId);
   }
