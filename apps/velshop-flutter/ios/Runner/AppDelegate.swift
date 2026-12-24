@@ -292,8 +292,10 @@ private final class QAMobileAuth: NSObject, UIImagePickerControllerDelegate, UIN
     }
     var path = "", method = "GET"
     var body: [String: Any]?
+    var expectedAmount: Int?
+    var expectedBatch: String?
     switch operation {
-      case "deliveryPreview":
+      case "deliveryPreview", "checkoutQuote":
         guard let address = id(args["addressId"]),
           let selections = args["selections"] as? [[String:Any]], selections.count <= 100 else { unavailable(result); return }
         var selected:[[String:String]] = []
@@ -313,7 +315,33 @@ private final class QAMobileAuth: NSObject, UIImagePickerControllerDelegate, UIN
           if let variant=item["variantId"] { guard let v=id(variant) else { unavailable(result); return };line["variantId"]=v }
           quote["buyNow"]=line
         } else { unavailable(result);return }
-        path="shipping/quote";method="POST";body=quote
+        if operation == "checkoutQuote" {
+          guard self.exactBool(args["acceptPaymentTestOnly"],true) else { unavailable(result);return }
+          quote["acceptPaymentTestOnly"]=true
+        }
+        path=operation == "checkoutQuote" ? "checkout/quote" : "shipping/quote";method="POST";body=quote
+      case "primaryOrders":
+        guard id(args["ownerId"]) != nil else { unavailable(result);return }
+        if let value=args["cursor"] { guard let cursor=id(value) else { unavailable(result);return };path="orders?cursor="+cursor }
+        else { path="orders" }
+      case "primaryOrder":
+        guard id(args["ownerId"]) != nil,let order=id(args["id"]) else { unavailable(result);return }
+        path="orders/"+order
+      case "checkoutStatus": path="checkout/status"
+      case "checkoutStart":
+        guard self.exactBool(args["acceptPaymentTestOnly"],true),let quote=id(args["quoteId"]),
+          let amount=args["expectedAmountSatang"] as? Int,amount >= 100,amount <= 99999900,amount % 100 == 0 else { unavailable(result);return }
+        if let value=args["expectedBatchId"] {
+          guard let batch=id(value) else { unavailable(result);return }
+          expectedBatch=batch
+        }
+        expectedAmount=amount
+        path="checkout/start";method="POST";body=["quoteId":quote,"acceptPaymentTestOnly":true]
+      case "checkoutOrder":
+        guard let batch=id(args["batchId"]),let amount=args["expectedAmountSatang"] as? Int,
+          amount >= 100,amount <= 99999900,amount % 100 == 0 else { unavailable(result);return }
+        expectedBatch=batch;expectedAmount=amount
+        path="checkout/order";method="POST";body=["batchId":batch]
       case "cart": path = "cart"
       case "addresses": path = "addresses"
       case "add":
@@ -340,15 +368,76 @@ private final class QAMobileAuth: NSObject, UIImagePickerControllerDelegate, UIN
     // Verify this exact canonical account before any private action, never pass
     // a bearer token to Dart or to a legacy route.
     request("provisional/me", body: nil, bearer: t.access) { status, data in
-      guard status == 200, self.parseProvisionalUser(data?["user"] as? [String:Any]) != nil else {
+      guard status == 200, let owner=self.parseProvisionalUser(data?["user"] as? [String:Any]) else {
         if status == 401 || status == 403 { self.tokens = nil }
         self.busy = false; self.unavailable(result); return
       }
+      let orderRead = operation == "primaryOrders" || operation == "primaryOrder"
+      if orderRead && owner["id"] != id(args["ownerId"]) { self.busy=false;self.unavailable(result);return }
       self.request("provisional/commerce/" + path, body: body, bearer: t.access, method: method) { status, data in
         self.busy = false
         if status == 401 { self.tokens = nil }
-        guard (status == 200 || status == 201), let data = data,
-          self.exactBool(data["testOnly"], false) else { self.unavailable(result); return }
+        guard (status == 200 || status == 201), let data = data,self.tokens?.access == t.access else { self.unavailable(result); return }
+        if orderRead {
+          guard self.tokens?.access == t.access, let ownerId=owner["id"] else { self.unavailable(result);return }
+          let fields=Set(["id","orderNumber","shopId","shopName","status","paymentStatus","paymentEnvironment","currency","totalSatang","shippingSatang","discountSatang","createdAt","carrierName","serviceName","items"])
+          let lineFields=Set(["id","productId","productName","variantName","quantity","unitPriceSatang","subtotalSatang"])
+          func sanitize(_ order:[String:Any]) -> [String:Any]? {
+            guard order["paymentEnvironment"] as? String == "stripe_sandbox",order["currency"] as? String == "THB",id(order["id"]) != nil,let items=order["items"] as? [[String:Any]],items.count <= 1000 else{return nil}
+            var clean=order.filter{fields.contains($0.key)}
+            clean["items"]=items.map{$0.filter{lineFields.contains($0.key)}};return clean
+          }
+          if operation == "primaryOrder" {
+            guard let order=data["order"] as? [String:Any],id(order["id"]) == id(args["id"]),let clean=sanitize(order) else {self.unavailable(result);return}
+            result(["testOnly":false,"ownerId":ownerId,"order":clean]);return
+          }
+          guard let items=data["items"] as? [[String:Any]],items.count <= 30 else{self.unavailable(result);return}
+          let clean=items.compactMap(sanitize)
+          guard clean.count==items.count, data["nextCursor"] is NSNull || id(data["nextCursor"]) != nil else{self.unavailable(result);return}
+          result(["testOnly":false,"ownerId":ownerId,"items":clean,"nextCursor":data["nextCursor"] ?? NSNull()]);return
+        }
+        if path == "checkout/status" {
+          guard self.exactBool(data["testOnly"],true), data["paymentEnvironment"] as? String == "stripe_sandbox",
+            data["currency"] as? String == "THB",self.exactBool(data["enabled"],true),self.exactBool(data["realRatesAvailable"],true) else { self.unavailable(result);return }
+          result(["testOnly":true,"paymentEnvironment":"stripe_sandbox","currency":"THB","enabled":true,"realRatesAvailable":true]);return
+        }
+        if path == "checkout/start" || path == "checkout/order" {
+          guard self.exactBool(data["testOnly"],true), data["paymentEnvironment"] as? String == "stripe_sandbox",
+            data["currency"] as? String == "THB",let batch=id(data["id"]),let amount=data["amountSatang"] as? Int,amount >= 100,amount <= 99999900,amount % 100 == 0,
+            let state=data["status"] as? String,["reserved","open","processing","paid","expired","failed"].contains(state),
+            amount == expectedAmount,expectedBatch == nil || batch == expectedBatch else { self.unavailable(result);return }
+          let safe: [String:Any] = ["testOnly":true,"paymentEnvironment":"stripe_sandbox","currency":"THB","id":batch,"amountSatang":amount,"status":state]
+          if let address=data["checkoutUrl"] as? String {
+            guard path == "checkout/start",state == "open",let url=URL(string:address),url.scheme == "https",url.host == "checkout.stripe.com",url.port == nil,url.user == nil,url.password == nil else {self.unavailable(result);return}
+            // The exact buyer-confirmed whole-baht amount and retry batch are
+            // verified above, before the external Sandbox payment page opens.
+            self.busy=true
+            UIApplication.shared.open(url,options:[:]) { opened in
+              self.busy=false
+              if opened && self.tokens?.access == t.access { result(safe) }
+              else { self.unavailable(result) }
+            }
+            return
+          }
+          if data["checkoutUrl"] != nil && !(data["checkoutUrl"] is NSNull) || (path=="checkout/start" && state=="open") { self.unavailable(result);return }
+          result(safe);return
+        }
+        guard self.exactBool(data["testOnly"], false) else { self.unavailable(result);return }
+        if path == "shipping/quote" || path == "checkout/quote" {
+          let fields=Set(["testOnly","paymentTestOnly","paymentEnvironment","currency","method","previewOnly","checkoutReady","quoteId","expiresAt","subtotal","shippingTotal","discount","total","shops"])
+          var safe=data.filter { fields.contains($0.key) }
+          if let shops=data["shops"] as? [[String:Any]],shops.count <= 100 {
+            let shopFields=Set(["shopId","shopName","selectedOfferId","options"])
+            let offerFields=Set(["offerId","carrierName","serviceName","minDays","maxDays","fee","testOnly"])
+            safe["shops"]=shops.map { shop in
+              var clean=shop.filter{shopFields.contains($0.key)}
+              if let options=shop["options"] as? [[String:Any]],options.count <= 40 { clean["options"]=options.map{$0.filter{offerFields.contains($0.key)}} }
+              else { clean.removeValue(forKey:"options") }
+              return clean
+            }
+          }else{safe.removeValue(forKey:"shops")}
+          result(safe);return
+        }
         // Only documented commerce fields, no session credential or arbitrary envelope.
         var safe: [String:Any] = ["testOnly":false]
         let cartFields = Set(["id","productId","variantId","quantity","variantName","variantSku","productName","unit","priceSnapshot","availableStock","shopId","shopName","productImageUrl","eligible"])
@@ -419,7 +508,7 @@ private final class QAMobileAuth: NSObject, UIImagePickerControllerDelegate, UIN
         let failure=json["error"] as? [String:Any], let code=failure["code"] as? String {
         completion(status,["errorCode":code]); return
       }
-      guard error == nil, (status == 200 || status == 201 || status == 202), let bytes = bytes, bytes.count <= 64 * 1024,
+      guard error == nil, (status == 200 || status == 201 || status == 202), let bytes = bytes, bytes.count <= (route.hasPrefix("provisional/commerce/orders") ? 4 * 1024 * 1024 : 64 * 1024),
         let json = (try? JSONSerialization.jsonObject(with: bytes)) as? [String: Any],
         json["success"] as? Bool == true else { completion(status, nil); return }
       completion(status, json["data"] as? [String: Any] ?? [:])

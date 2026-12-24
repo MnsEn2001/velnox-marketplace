@@ -83,6 +83,47 @@ Map<String, dynamic> verifyDeliveryPreview(
   return raw;
 }
 
+Map<String, dynamic> verifyPrimaryCheckoutOrder(Map<String, dynamic> value,
+    {String? expectedId, int? expectedAmountSatang}) {
+  final id = value['id'], amount = value['amountSatang'];
+  if (value['testOnly'] != true ||
+      value['paymentEnvironment'] != 'stripe_sandbox' ||
+      value['currency'] != 'THB' ||
+      id is! String ||
+      !RegExp(r'^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$').hasMatch(id) ||
+      (expectedId != null && expectedId != id) ||
+      amount is! int ||
+      amount < 100 ||
+      amount > 99999900 ||
+      amount % 100 != 0 ||
+      (expectedAmountSatang != null && amount != expectedAmountSatang) ||
+      !['reserved', 'open', 'processing', 'paid', 'expired', 'failed']
+          .contains(value['status'])) {
+    throw const FormatException('Invalid payment batch');
+  }
+  return {
+    for (final k in [
+      'id',
+      'amountSatang',
+      'status',
+      'currency',
+      'testOnly',
+      'paymentEnvironment'
+    ])
+      k: value[k]
+  };
+}
+
+int confirmedCheckoutSatang(Object? value) {
+  if (value is! String || !RegExp(r'^\d{1,6}\.00$').hasMatch(value)) {
+    throw const FormatException('Invalid confirmed total');
+  }
+  final amount = int.parse(value.replaceAll('.', ''));
+  if (amount < 100 || amount > 99999900)
+    throw const FormatException('Invalid confirmed total');
+  return amount;
+}
+
 class DeliveryPreviewScreen extends StatefulWidget {
   const DeliveryPreviewScreen(
       {super.key,
@@ -101,7 +142,109 @@ class _DeliveryPreviewState extends State<DeliveryPreviewScreen> {
   Map<String, String> choices = {};
   Map<String, dynamic>? quote;
   String? address, error;
-  bool busy = false;
+  bool busy = false, ready = false, consent = false;
+  String? confirmedQuote, pending;
+  Map<String, dynamic>? order;
+  bool get locked => pending != null || order != null;
+
+  Future<void> readiness() async {
+    if (!mounted || busy) return;
+    setState(() {
+      busy = true;
+      ready = false;
+    });
+    try {
+      final v = await widget.api.call('checkoutStatus');
+      if (mounted)
+        setState(() => ready = v['enabled'] == true &&
+            v['realRatesAvailable'] == true &&
+            v['testOnly'] == true &&
+            v['currency'] == 'THB' &&
+            v['paymentEnvironment'] == 'stripe_sandbox');
+    } catch (_) {
+      if (mounted) setState(() => ready = false);
+    } finally {
+      if (mounted) setState(() => busy = false);
+    }
+  }
+
+  Future<void> pay() async {
+    if (busy || !ready || !consent) return;
+    setState(() {
+      busy = true;
+      error = null;
+    });
+    try {
+      if (order != null && !['open', 'reserved'].contains(order!['status'])) {
+        final amount = confirmedCheckoutSatang(quote?['total']);
+        final next = verifyPrimaryCheckoutOrder(
+            await widget.api.call('checkoutOrder',
+                {'batchId': order!['id'], 'expectedAmountSatang': amount}),
+            expectedId: order!['id'] as String,
+            expectedAmountSatang: amount);
+        if (mounted) setState(() => order = next);
+      } else if (pending != null || confirmedQuote != null) {
+        pending ??= confirmedQuote;
+        final amount = confirmedCheckoutSatang(quote?['total']);
+        final next = verifyPrimaryCheckoutOrder(
+            await widget.api.call('checkoutStart', {
+              'quoteId': pending,
+              'acceptPaymentTestOnly': true,
+              'expectedAmountSatang': amount,
+              if (order != null) 'expectedBatchId': order!['id']
+            }),
+            expectedId: order?['id'] as String?,
+            expectedAmountSatang: amount);
+        if (mounted) setState(() => order = next);
+      } else if (address != null && quote?['total'] != null) {
+        final r = await widget.api.call('checkoutQuote', {
+          'addressId': address,
+          if (widget.cartIds != null) 'cartItemIds': widget.cartIds,
+          if (widget.buyNow != null) 'buyNow': widget.buyNow,
+          'selections': [
+            for (final e in choices.entries)
+              {'shopId': e.key, 'offerId': e.value}
+          ],
+          'acceptPaymentTestOnly': true
+        });
+        final id = r['quoteId'],
+            expires = DateTime.tryParse(r['expiresAt'].toString());
+        final now = DateTime.now();
+        if (r['paymentTestOnly'] != true ||
+            r['paymentEnvironment'] != 'stripe_sandbox' ||
+            r['checkoutReady'] != true ||
+            r['previewOnly'] != false ||
+            id is! String ||
+            !RegExp(r'^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$')
+                .hasMatch(id) ||
+            expires == null ||
+            !expires.isAfter(now) ||
+            expires.isAfter(now.add(const Duration(seconds: 310)))) {
+          throw const FormatException('Invalid quote');
+        }
+        final checked = verifyDeliveryPreview({
+          ...r,
+          'previewOnly': true,
+          'checkoutReady': false,
+          'quoteId': null,
+          'expiresAt': null
+        }, choices);
+        confirmedCheckoutSatang(checked['total']);
+        if (mounted)
+          setState(() {
+            confirmedQuote = id;
+            quote = checked;
+          });
+      }
+    } catch (_) {
+      if (mounted)
+        setState(() => error =
+            'ยังไม่สามารถตรวจสอบรายการนี้ได้ กรุณาลองรายการเดิมอีกครั้ง');
+    } finally {
+      if (mounted) setState(() => busy = false);
+    }
+  }
+
   @override
   void initState() {
     super.initState();
@@ -113,6 +256,7 @@ class _DeliveryPreviewState extends State<DeliveryPreviewScreen> {
       busy = true;
       error = null;
       quote = null;
+      confirmedQuote = null;
     });
     try {
       final data = await widget.api.call('addresses');
@@ -135,6 +279,7 @@ class _DeliveryPreviewState extends State<DeliveryPreviewScreen> {
       if (mounted) setState(() => busy = false);
     }
     if (mounted && address != null && error == null) await preview();
+    if (mounted) await readiness();
   }
 
   Future<void> preview() async {
@@ -143,6 +288,7 @@ class _DeliveryPreviewState extends State<DeliveryPreviewScreen> {
       busy = true;
       error = null;
       quote = null;
+      confirmedQuote = null;
     });
     try {
       final result = await widget.api.call('deliveryPreview', {
@@ -188,7 +334,7 @@ class _DeliveryPreviewState extends State<DeliveryPreviewScreen> {
           RadioListTile<String>(
               value: a['id'] as String,
               groupValue: address,
-              onChanged: busy
+              onChanged: busy || locked
                   ? null
                   : (v) {
                       setState(() {
@@ -202,7 +348,7 @@ class _DeliveryPreviewState extends State<DeliveryPreviewScreen> {
               title: Text(
                   [a['recipientName'], a['line1'], a['province']].join(' '))),
         OutlinedButton(
-            onPressed: busy
+            onPressed: busy || locked
                 ? null
                 : () async {
                     await Navigator.of(context).push(MaterialPageRoute(
@@ -214,7 +360,7 @@ class _DeliveryPreviewState extends State<DeliveryPreviewScreen> {
         if (error != null) ...[
           Text(error!, style: const TextStyle(color: Colors.red)),
           OutlinedButton(
-              onPressed: busy
+              onPressed: busy || locked
                   ? null
                   : () {
                       choices = {};
@@ -229,7 +375,7 @@ class _DeliveryPreviewState extends State<DeliveryPreviewScreen> {
             RadioListTile<String>(
                 value: offer['offerId'] as String,
                 groupValue: choices[shop['shopId']],
-                onChanged: busy
+                onChanged: busy || locked
                     ? null
                     : (v) {
                         if (v == null) return;
@@ -250,10 +396,48 @@ class _DeliveryPreviewState extends State<DeliveryPreviewScreen> {
           if (quote!['total'] != null) ...[
             Text('ค่าส่ง ฿' + quote!['shippingTotal'].toString()),
             Text('ส่วนลดปัดเศษ ฿' + quote!['discount'].toString()),
-            Text('ยอดรวมโดยประมาณ ฿' + quote!['total'].toString())
+            Text((confirmedQuote != null
+                    ? 'ยอดรวมยืนยันแล้ว ฿'
+                    : 'ยอดรวมโดยประมาณ ฿') +
+                quote!['total'].toString())
           ] else
             const Text('เลือกขนส่งให้ครบทุกร้าน')
         ],
-        const FilledButton(onPressed: null, child: Text('ยังไม่เปิดชำระเงิน'))
+        if (ready) ...[
+          CheckboxListTile(
+              value: consent,
+              onChanged: busy
+                  ? null
+                  : (value) => setState(() => consent = value == true),
+              title: const Text('Stripe Sandbox เท่านั้น ไม่ตัดเงินจริง')),
+          if (order != null)
+            Text('สถานะคำสั่งซื้อ: ' +
+                ({
+                      'reserved': 'กันสินค้าแล้ว',
+                      'open': 'รอชำระเงิน',
+                      'processing': 'กำลังตรวจสอบ',
+                      'paid': 'ชำระเงินทดสอบแล้ว',
+                      'expired': 'หมดอายุ',
+                      'failed': 'ไม่สำเร็จ'
+                    }[order!['status']] ??
+                    'ยังตรวจสอบไม่ได้')),
+          FilledButton(
+              onPressed:
+                  busy || !consent || (quote?['total'] == null && !locked)
+                      ? null
+                      : pay,
+              child: Text(order?['status'] == 'open'
+                  ? 'เปิดการชำระเงินเดิมอีกครั้ง'
+                  : order?['status'] == 'reserved'
+                      ? 'ดำเนินการรายการเดิม'
+                      : order != null
+                          ? 'ตรวจสอบสถานะ'
+                          : pending != null
+                              ? 'ดำเนินการรายการเดิม'
+                              : confirmedQuote != null
+                                  ? 'ยืนยันและชำระเงินทดสอบ'
+                                  : 'ตรวจสอบยอดก่อนสั่งซื้อ'))
+        ] else
+          const FilledButton(onPressed: null, child: Text('ยังไม่เปิดชำระเงิน'))
       ]));
 }

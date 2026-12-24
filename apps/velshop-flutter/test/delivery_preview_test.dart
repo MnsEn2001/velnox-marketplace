@@ -42,6 +42,33 @@ void main() {
   final messenger =
       TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
   tearDown(() => messenger.setMockMethodCallHandler(MobileAuth.channel, null));
+  test('only canonical Sandbox whole-baht batch status accepted', () {
+    final batch = {
+      'id': id,
+      'testOnly': true,
+      'amountSatang': 14300,
+      'currency': 'THB',
+      'paymentEnvironment': 'stripe_sandbox',
+      'status': 'open'
+    };
+    expect(verifyPrimaryCheckoutOrder(batch)['id'], id);
+    expect(
+        () => verifyPrimaryCheckoutOrder(
+            {...batch, 'paymentEnvironment': 'live'}),
+        throwsFormatException);
+    expect(() => verifyPrimaryCheckoutOrder({...batch, 'amountSatang': 14301}),
+        throwsFormatException);
+    expect(() => verifyPrimaryCheckoutOrder(batch, expectedId: shop),
+        throwsFormatException);
+    expect(() => verifyPrimaryCheckoutOrder(batch, expectedAmountSatang: 14400),
+        throwsFormatException);
+    expect(confirmedCheckoutSatang('143.00'), 14300);
+    expect(() => confirmedCheckoutSatang('143.01'), throwsFormatException);
+    expect(
+        verifyPrimaryCheckoutOrder({...batch, 'checkoutUrl': 'private'})
+            .containsKey('checkoutUrl'),
+        false);
+  });
   test('rejects fabricated and payable quotes', () {
     expect(verifyDeliveryPreview(response(true), {shop: offer})['total'],
         '143.00');
@@ -77,6 +104,7 @@ void main() {
             }
           ]
         };
+      if (args['operation'] == 'checkoutStatus') return {'testOnly': false};
       final choices = args['selections'] as List;
       return response(choices.isNotEmpty);
     });
@@ -94,6 +122,134 @@ void main() {
                 find.widgetWithText(FilledButton, 'ยังไม่เปิดชำระเงิน'))
             .onPressed,
         isNull);
-    expect(ops, ['addresses', 'deliveryPreview', 'deliveryPreview']);
+    expect(ops.where((v) => v != 'checkoutStatus').toList(),
+        ['addresses', 'deliveryPreview', 'deliveryPreview']);
+    expect(ops.where((v) => v == 'checkoutStatus').length, 1);
+  });
+  testWidgets(
+      'serial native bridge, explicit Sandbox consent then quote then same order',
+      (tester) async {
+    final ops = <String>[];
+    var inFlight = false;
+    messenger.setMockMethodCallHandler(MobileAuth.channel, (c) async {
+      expect(inFlight, isFalse);
+      inFlight = true;
+      try {
+        final args = Map<String, dynamic>.from(c.arguments as Map);
+        final op = args['operation'] as String;
+        ops.add(op);
+        switch (op) {
+          case 'addresses':
+            return {
+              'testOnly': false,
+              'items': [
+                {
+                  'id': id,
+                  'recipientName': 'Buyer',
+                  'line1': 'Test',
+                  'province': 'Bangkok'
+                }
+              ]
+            };
+          case 'checkoutStatus':
+            return {
+              'testOnly': true,
+              'paymentEnvironment': 'stripe_sandbox',
+              'currency': 'THB',
+              'enabled': true,
+              'realRatesAvailable': true
+            };
+          case 'deliveryPreview':
+            return response((args['selections'] as List).isNotEmpty);
+          case 'checkoutQuote':
+            expect(args['acceptPaymentTestOnly'], true);
+            return {
+              ...response(true),
+              'previewOnly': false,
+              'checkoutReady': true,
+              'quoteId': id,
+              'expiresAt': DateTime.now()
+                  .add(const Duration(minutes: 3))
+                  .toIso8601String(),
+              'paymentTestOnly': true,
+              'paymentEnvironment': 'stripe_sandbox'
+            };
+          case 'checkoutStart':
+            expect(args['quoteId'], id);
+            expect(args['expectedAmountSatang'], 14300);
+            expect(args['acceptPaymentTestOnly'], true);
+            final starts = ops.where((x) => x == 'checkoutStart').length;
+            expect(args['expectedBatchId'], starts == 1 ? null : shop);
+            return {
+              'testOnly': true,
+              'paymentEnvironment': 'stripe_sandbox',
+              'currency': 'THB',
+              'id': shop,
+              'amountSatang': 14300,
+              'status': starts == 1
+                  ? 'reserved'
+                  : starts == 2
+                      ? 'open'
+                      : 'processing'
+            };
+          case 'checkoutOrder':
+            expect(args['batchId'], shop);
+            expect(args['expectedAmountSatang'], 14300);
+            return {
+              'testOnly': true,
+              'paymentEnvironment': 'stripe_sandbox',
+              'currency': 'THB',
+              'id': shop,
+              'amountSatang': 14300,
+              'status': 'paid'
+            };
+          default:
+            throw StateError(op);
+        }
+      } finally {
+        inFlight = false;
+      }
+    });
+    await tester.pumpWidget(
+        const MaterialApp(home: DeliveryPreviewScreen(cartIds: [id])));
+    await tester.pumpAndSettle();
+    expect(ops.take(3).toList(),
+        ['addresses', 'deliveryPreview', 'checkoutStatus']);
+    await tester.tap(find.text('Carrier · Standard'));
+    await tester.pumpAndSettle();
+    final first = find.widgetWithText(FilledButton, 'ตรวจสอบยอดก่อนสั่งซื้อ');
+    await tester.ensureVisible(first);
+    expect(tester.widget<FilledButton>(first).onPressed, isNull);
+    await tester.ensureVisible(find.byType(CheckboxListTile));
+    await tester.tap(find.byType(CheckboxListTile));
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(first);
+    await tester.tap(first);
+    await tester.pumpAndSettle();
+    expect(ops.where((x) => x == 'checkoutStart'), isEmpty);
+    final confirm = find.widgetWithText(FilledButton, 'ยืนยันและชำระเงินทดสอบ');
+    await tester.ensureVisible(confirm);
+    await tester.tap(confirm);
+    await tester.pumpAndSettle();
+    expect(find.text('สถานะคำสั่งซื้อ: กันสินค้าแล้ว'), findsOneWidget);
+    final resume = find.widgetWithText(FilledButton, 'ดำเนินการรายการเดิม');
+    await tester.ensureVisible(resume);
+    await tester.tap(resume);
+    await tester.pumpAndSettle();
+    expect(find.text('สถานะคำสั่งซื้อ: รอชำระเงิน'), findsOneWidget);
+    final reopen =
+        find.widgetWithText(FilledButton, 'เปิดการชำระเงินเดิมอีกครั้ง');
+    await tester.ensureVisible(reopen);
+    await tester.tap(reopen);
+    await tester.pumpAndSettle();
+    expect(find.text('สถานะคำสั่งซื้อ: กำลังตรวจสอบ'), findsOneWidget);
+    final status = find.widgetWithText(FilledButton, 'ตรวจสอบสถานะ');
+    await tester.ensureVisible(status);
+    await tester.tap(status);
+    await tester.pumpAndSettle();
+    expect(find.text('สถานะคำสั่งซื้อ: ชำระเงินทดสอบแล้ว'), findsOneWidget);
+    expect(ops.where((x) => x == 'checkoutStart').length, 3);
+    expect(ops.where((x) => x == 'checkoutQuote').length, 1);
+    expect(ops.where((x) => x == 'checkoutOrder').length, 1);
   });
 }

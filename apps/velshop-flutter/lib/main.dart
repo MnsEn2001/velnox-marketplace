@@ -6,6 +6,7 @@ import 'public_catalog_image.dart';
 import 'primary_commerce.dart';
 import 'delivery_preview.dart';
 import 'primary_profile.dart';
+import 'primary_orders.dart';
 
 typedef SearchProducts = Future<List<Product>> Function(String);
 
@@ -106,7 +107,9 @@ class _MarketState extends State<Market> {
                     return ListView.builder(
                       itemCount: products.length,
                       itemBuilder: (_, i) => ListTile(
-                          leading: products[i].imageUrl == null ? null : PublicCatalogImage(url: products[i].imageUrl!),
+                          leading: products[i].imageUrl == null
+                              ? null
+                              : PublicCatalogImage(url: products[i].imageUrl!),
                           title: Text(products[i].name),
                           onTap: Platform.isIOS && products[i].available == true
                               ? () {
@@ -201,9 +204,17 @@ class _MobileAccountButtonState extends State<MobileAccountButton> {
         builder: (dialog) => AlertDialog(
           title: const Text("บัญชี VelShop"),
           content: Text(
-              '${signedUser['name'] ?? ''}\n${signedUser['email']}\n${signedUser["emailVerified"] == "false" ? "ยังไม่ได้ยืนยันอีเมล\n" : ""}\nยังไม่เปิดชำระเงินในแอป'),
+              '${signedUser['name'] ?? ''}\n${signedUser['email']}\n${signedUser["emailVerified"] == "false" ? "ยังไม่ได้ยืนยันอีเมล\n" : ""}\nชำระเงินเมื่อระบบพร้อม (Stripe Sandbox เท่านั้น)'),
           actions: [
             if (signedUser['accountType'] == 'marketplace') ...[
+              TextButton(
+                  onPressed: () {
+                    Navigator.pop(dialog, false);
+                    Navigator.of(context).push(MaterialPageRoute(
+                        builder: (_) =>
+                            PrimaryOrdersScreen(ownerId: signedUser['id']!)));
+                  },
+                  child: const Text('คำสั่งซื้อ')),
               TextButton(
                   onPressed: () {
                     Navigator.pop(dialog, false);

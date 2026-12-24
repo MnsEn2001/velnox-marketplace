@@ -7,8 +7,12 @@ class PrimaryCommerce {
   Future<Map<String, dynamic>> call(String operation,
       [Map<String, dynamic> args = const {}]) async {
     final r = await MobileAuth.channel.invokeMapMethod<String, dynamic>(
-        'commerce', {'operation': operation, ...args});
-    if (r == null || r['testOnly'] != false)
+        'commerce', {...args, 'operation': operation});
+    final payment = ['checkoutStatus', 'checkoutStart', 'checkoutOrder']
+        .contains(operation);
+    if (r == null ||
+        r['testOnly'] != payment ||
+        (payment && r['paymentEnvironment'] != 'stripe_sandbox'))
       throw const FormatException('Primary commerce unavailable');
     return r;
   }
@@ -184,7 +188,8 @@ class _PrimaryCommerceState extends State<PrimaryCommerceScreen> {
         if (!widget.addresses)
           const Padding(
               padding: EdgeInsets.all(12),
-              child: Text('ยังไม่เปิดชำระเงินในแอป'))
+              child:
+                  Text('ชำระเงินได้เมื่อระบบพร้อม (Stripe Sandbox เท่านั้น)'))
       ]));
 }
 

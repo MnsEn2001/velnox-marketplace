@@ -1,6 +1,6 @@
 # VelShop Flutter migration foundation
 
-The legacy Jetpack Compose app stays in `../../velnox-mobile`. This first slice is an anonymous, read-only catalog search using the real Velnox public Worker shared with VelShop. No bundled sample products, login, cart, orders, or payments.
+The legacy Jetpack Compose app stays in `../../velnox-mobile`. This incremental port uses the real Velnox public catalog shared with VelShop. The iOS host has native credential entry, profile, cart, address, buyer-selected delivery, owner-scoped order history and explicitly gated Stripe Sandbox checkout. Android Flutter remains a separate anonymous read-only catalog preview; the existing Kotlin app is the operational Android source. No bundled sample products, live payments or payouts.
 
 Flutter 3.27.3: `flutter pub get`, `flutter analyze`, `flutter test`. The default is the canonical public Velnox Worker (published prelaunch test products may be visible). Use `--dart-define=VELNOX_CATALOG_ORIGIN=https://YOUR-VERIFIED-ORIGIN` only for a verified HTTPS origin. Read-only smoke: `dart tool/check_live_catalog.dart`. See [mobile/web parity plan](../../Docs-Main/architecture/mobile-web-parity.md).
 
@@ -12,4 +12,4 @@ The iOS host is an unsigned scaffold. Its bundle identifier is deliberately
 compatibility. Confirm the Apple team's real bundle identifier, provisioning,
 and distribution credentials before producing a TestFlight or device build.
 The simulator CI does not read signing credentials, submit to Apple, or build
-an installable IPA.
+an installable IPA. Flutter analyzer and widget tests do not compile the Swift host. Server feature readiness is mandatory before offering Sandbox payment; the app never treats a hosted checkout launch as payment completion.
