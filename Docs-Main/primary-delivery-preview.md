@@ -64,3 +64,6 @@ profile, seller-products and delivery-preview PostgreSQL scripts.
 Optional offline Chromium fixture:
 `PLAYWRIGHT_MODULE=... CHROMIUM_EXECUTABLE=... node scripts/verify-primary-delivery-browser.cjs`
 after building `apps/velshop/dist`; the fixture never accesses the live origin.
+
+## Exact browser customer (0060)
+The original browser checkout sends `X-Velnox-Commerce-Owner` for real and simulated nonbinding delivery previews. The gateway and Worker require it for authenticated web requests and verify success echoes the exact owner. The new EXECUTE-only RPC checks and locks the active matching buyer session and customer before calling the unchanged read-only preview/review engines. Test rates remain isolated from genuine rates; no quote, reservation, order, payment or dispatch is created. Native bearer-only compatibility remains intact; if a native client explicitly supplies an owner it must match. No raw table grants or new enabled payment capability.

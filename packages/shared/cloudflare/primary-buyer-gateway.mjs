@@ -31,7 +31,7 @@ export async function primaryBuyerGateway({request,env}){
    if((surface==="web"&&!imageRead||expected!==null)&&! /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(expected??""))return fail(400,"VALIDATION_ERROR");
    if(expected!==null)h.set("X-Velnox-Profile-Owner",expected);
  }
- if(path==="cart"||path.startsWith("cart/")||path==="addresses"||path.startsWith("addresses/")){
+ if(delivery||path==="cart"||path.startsWith("cart/")||path==="addresses"||path.startsWith("addresses/")){
    const expected=request.headers.get("X-Velnox-Commerce-Owner");
    if((surface==="web"||expected!==null)&&! /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(expected??""))return fail(400,"VALIDATION_ERROR");
    if(expected!==null)h.set("X-Velnox-Commerce-Owner",expected);
@@ -50,6 +50,7 @@ export async function primaryBuyerGateway({request,env}){
   }
   const data=await res.json().catch(()=>null);
   if(!data||(res.ok?data.success!==true:res.status<400||typeof data.error?.code!=="string"))return fail(503,"MARKETPLACE_UNAVAILABLE");
+  if(delivery&&res.ok&&h.has("X-Velnox-Commerce-Owner")&&data.data?.owner!==h.get("X-Velnox-Commerce-Owner"))return fail(503,"MARKETPLACE_UNAVAILABLE");
   return Response.json(data,{status:res.status,headers:safe});
  }catch{return fail(503,"MARKETPLACE_UNAVAILABLE");}
 }

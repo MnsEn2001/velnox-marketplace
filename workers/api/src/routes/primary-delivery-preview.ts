@@ -7,7 +7,7 @@ import type {Bindings,Variables} from "../types.js";
 const site="https://velshop.pages.dev",headers={"Cache-Control":"private, no-store","Referrer-Policy":"no-referrer","X-Content-Type-Options":"nosniff"};
 const fail=(status:number,code:string)=>Response.json({success:false,error:{code,message:"Delivery preview unavailable."}},{status,headers});
 const ok=(data:unknown)=>Response.json({success:true,data},{headers});
-const errors:Record<string,number>={UNAUTHORIZED:401,INVALID_CART:400,INVALID_SELECTION:400,ADDRESS_NOT_FOUND:404,
+const errors:Record<string,number>={UNAUTHORIZED:401,FORBIDDEN:403,INVALID_CART:400,INVALID_SELECTION:400,ADDRESS_NOT_FOUND:404,
  DESTINATION_UNSUPPORTED:422,CART_CHANGED:409,INVALID_PRICE:409,STOCK_UNAVAILABLE:409,NO_DELIVERY_OFFERS:422,OFFER_UNAVAILABLE:409};
 export function createPrimaryDeliveryPreviewRoutes({database=(env:Bindings)=>createNeonClient(env.AUTH_PROVISIONAL_DATABASE_URL!,env.ENVIRONMENT)}:{database?:(env:Bindings)=>IDatabaseClient}={}){
  const routes=new Hono<{Bindings:Bindings;Variables:Variables}>();
@@ -29,14 +29,19 @@ export function createPrimaryDeliveryPreviewRoutes({database=(env:Bindings)=>cre
    token=/^Bearer ([a-f0-9]{64})$/.exec(c.req.header("Authorization")??"")?.[1];
   }else return fail(404,"NOT_FOUND");
   if(!token)return fail(401,"UNAUTHORIZED");
+  const owner=c.req.header("X-Velnox-Commerce-Owner");
+  if((surface==="web"||owner!==undefined)&&!/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(owner??""))return fail(400,"VALIDATION_ERROR");
   if(!/^application\/json(?:\s*;|$)/i.test(c.req.header("Content-Type")??""))return fail(415,"VALIDATION_ERROR");
   const checked=(isTest?parseTestQuoteRequest:parseQuoteRequest)(await c.req.json().catch(()=>null));
   if(!checked.success)return fail(400,"VALIDATION_ERROR");
   const r=checked.data;
   try{
-   const data=(await database(env).query<{data:any}>(isTest?"SELECT velnox_marketplace_auth.primary_test_delivery_preview($1,$2,$3,$4,$5,$6,$7,$8::jsonb) AS data":operation==="review"?"SELECT velnox_marketplace_auth.primary_delivery_review($1,$2,$3,$4,$5,$6,$7,$8::jsonb) AS data":"SELECT velnox_marketplace_auth.primary_delivery_preview($1,$2,$3,$4,$5,$6,$7,$8::jsonb) AS data",
-    [await hashToken(token),surface,r.addressId,r.cartItemIds??null,r.buyNow?.productId??null,r.buyNow?.variantId??null,r.buyNow?.quantity??null,JSON.stringify(r.selections)])).rows[0]?.data;
+   const digest=await hashToken(token);
+   const args=[r.addressId,r.cartItemIds??null,r.buyNow?.productId??null,r.buyNow?.variantId??null,r.buyNow?.quantity??null,JSON.stringify(r.selections)];
+   const data=(await database(env).query<{data:any}>(owner?"SELECT velnox_marketplace_auth.primary_delivery_preview_owned($1,$2,$3,$4,$5,$6,$7,$8,$9,$10::jsonb) AS data":isTest?"SELECT velnox_marketplace_auth.primary_test_delivery_preview($1,$2,$3,$4,$5,$6,$7,$8::jsonb) AS data":operation==="review"?"SELECT velnox_marketplace_auth.primary_delivery_review($1,$2,$3,$4,$5,$6,$7,$8::jsonb) AS data":"SELECT velnox_marketplace_auth.primary_delivery_preview($1,$2,$3,$4,$5,$6,$7,$8::jsonb) AS data",
+    owner?[digest,surface,owner,operation,...args]:[digest,surface,...args])).rows[0]?.data;
    if(data?.error)return fail(errors[data.error]??503,errors[data.error]?data.error:"MARKETPLACE_UNAVAILABLE");
+   if(owner&&data?.owner!==owner)return fail(503,"MARKETPLACE_UNAVAILABLE");
    if(!data||data.previewOnly!==true||data.checkoutReady!==false||data.testOnly!==isTest||(isTest&&data.shippingEnvironment!=="simulation")||data.quoteId!==null)return fail(503,"MARKETPLACE_UNAVAILABLE");
    return ok(data);
   }catch{return fail(503,"MARKETPLACE_UNAVAILABLE");}
