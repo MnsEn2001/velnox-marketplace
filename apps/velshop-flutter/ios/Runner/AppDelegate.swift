@@ -485,6 +485,17 @@ private final class QAMobileAuth: NSObject, UIImagePickerControllerDelegate, UIN
         path=operation=="notificationRead" ? "notifications/read" : "notifications/dismiss";method="POST";body=["id":n]
       case "notificationsReadAll","notificationsDismissAll":
         path=operation=="notificationsReadAll" ? "notifications/read-all" : "notifications/dismiss-all";method="POST";body=[:]
+      case "orderSupport","orderSupportRequest","orderSupportWithdraw":
+        guard let order=id(args["orderId"]) else {unavailable(result);return}
+        path="order-support/"+order
+        if operation=="orderSupportRequest" {
+          guard let kind=args["kind"] as? String,["cancel","return"].contains(kind),
+           let reason=args["reason"] as? String,["ordered_by_mistake","changed_mind","delivery_issue","damaged","wrong_item","other"].contains(reason) else {unavailable(result);return}
+          method="POST";body=["action":"request","kind":kind,"reason":reason]
+        }else if operation=="orderSupportWithdraw" {
+          guard let requestId=id(args["requestId"]) else {unavailable(result);return}
+          method="POST";body=["action":"withdraw","requestId":requestId]
+        }
       case "cart": path = "cart"
       case "addresses": path = "addresses"
       case "add":
@@ -554,7 +565,7 @@ private final class QAMobileAuth: NSObject, UIImagePickerControllerDelegate, UIN
           }catch{self.busy=false;self.unavailable(result);return}
         }
       }
-      self.request("provisional/commerce/" + path, body: requestBody, bearer: t.access, method: method, testPurchaseOwner:testPurchase ? id(owner["id"]) : nil,commerceOwner:(path=="cart"||path.hasPrefix("cart/")||path=="addresses"||path.hasPrefix("addresses/")||path.hasPrefix("shipping/")||path=="notifications"||path.hasPrefix("notifications/")) ? expectedOwner : nil) { status, data in
+      self.request("provisional/commerce/" + path, body: requestBody, bearer: t.access, method: method, testPurchaseOwner:testPurchase ? id(owner["id"]) : nil,commerceOwner:(path.hasPrefix("order-support/")||path=="cart"||path.hasPrefix("cart/")||path=="addresses"||path.hasPrefix("addresses/")||path.hasPrefix("shipping/")||path=="notifications"||path.hasPrefix("notifications/")) ? expectedOwner : nil) { status, data in
         self.busy = false
         if status == 401 && self.tokens?.access == t.access { self.tokens = nil }
         if (path == "shipping/quote" || path == "shipping/review" || path == "shipping/test-review") && status != 200 {
@@ -565,6 +576,22 @@ private final class QAMobileAuth: NSObject, UIImagePickerControllerDelegate, UIN
         }
         guard (status == 200 || status == 201), let data = data,self.tokens?.access == t.access else { self.unavailable(result); return }
         if (path.hasPrefix("shipping/")||path=="notifications"||path.hasPrefix("notifications/")) && data["owner"] as? String != expectedOwner {self.unavailable(result);return}
+        if path.hasPrefix("order-support/"){
+          guard data["owner"] as? String==expectedOwner,id(data["orderId"])==id(args["orderId"]),
+            self.exactBool(data["requestOnly"],true),self.exactBool(data["testOnly"],false),
+            data["paymentEnvironment"] as? String=="stripe_sandbox",let items=data["items"] as? [[String:Any]],items.count<=2,
+            let canCancel=data["canCancel"] as? Bool,let canReturn=data["canReturn"] as? Bool else{self.unavailable(result);return}
+          let fields=Set(["id","kind","reason","status","createdAt","updatedAt"])
+          var seen=Set<String>();var kinds=Set<String>();var cleaned:[[String:Any]]=[]
+          for row in items{
+            guard let rowId=id(row["id"]),seen.insert(rowId).inserted,let kind=row["kind"] as? String,["cancel","return"].contains(kind),kinds.insert(kind).inserted,
+            let reason=row["reason"] as? String,["ordered_by_mistake","changed_mind","delivery_issue","damaged","wrong_item","other"].contains(reason),
+            let state=row["status"] as? String,["requested","acknowledged","withdrawn"].contains(state),
+            let updated=row["updatedAt"] as? String,!updated.isEmpty else{self.unavailable(result);return}
+            cleaned.append(row.filter{fields.contains($0.key)})
+          }
+          result(["ownerId":expectedOwner,"orderId":data["orderId"]!,"testOnly":false,"requestOnly":true,"paymentEnvironment":"stripe_sandbox","canCancel":canCancel,"canReturn":canReturn,"items":cleaned]);return
+        }
         if orderRead {
           guard self.tokens?.access == t.access, let ownerId=owner["id"] else { self.unavailable(result);return }
           let fields=Set(["id","orderNumber","shopId","shopName","status","paymentStatus","paymentEnvironment","currency","totalSatang","shippingSatang","discountSatang","createdAt","carrierName","serviceName","items"])
@@ -739,7 +766,7 @@ private final class QAMobileAuth: NSObject, UIImagePickerControllerDelegate, UIN
     request.setValue("no-store", forHTTPHeaderField: "Cache-Control")
     if let bearer = bearer { request.setValue("Bearer " + bearer, forHTTPHeaderField: "Authorization") }
     if let owner=testPurchaseOwner { request.setValue(owner,forHTTPHeaderField:"X-Velnox-Test-Purchase-Owner") }
-    if let owner=commerceOwner {request.setValue(owner,forHTTPHeaderField:"X-Velnox-Commerce-Owner")}
+    if let owner=commerceOwner {request.setValue(owner,forHTTPHeaderField:route.hasPrefix("provisional/commerce/order-support/") ? "X-Velnox-Support-Owner" : "X-Velnox-Commerce-Owner")}
     if let owner=profileOwner {request.setValue(owner,forHTTPHeaderField:"X-Velnox-Profile-Owner")}
     if let owner=chatOwner { request.setValue(owner,forHTTPHeaderField:"X-Velnox-Chat-Owner") }
     if let owner=wishlistOwner { request.setValue(owner,forHTTPHeaderField:"X-Velnox-Wishlist-Owner") }

@@ -21,4 +21,7 @@ for(const action of ["","/read","/dismiss","/read-all","/dismiss-all"]){
 await check("/api/primary-buyer/web/notifications",buyer,"GET",{...env,PRIMARY_BUYER_CART_ADDRESS_ENABLED:"0"},503);
 await check("/api/primary-seller/notifications",bell,"GET",{...env,PRIMARY_ORDER_READ_ENABLED:"0"},503);
 await check("/api/primary-seller/notifications/unknown",bell,"POST",env,503);
+await check("/api/primary-order-support/web/order-support/"+id,{Origin:"https://velshop.pages.dev","X-Velnox-Primary-Support-Gateway":"1"},"GET");
+await check("/api/primary-order-support/mobile/order-support/"+id,{"X-Velnox-Primary-Support-Gateway":"1"},"GET");
+await check("/api/primary-order-support/seller-web/order-support/"+id,{Origin:"https://velseller.pages.dev","X-Velnox-Primary-Support-Gateway":"1"},"GET");
 console.log("PASS full production Worker dispatch: draft metadata and seller/buyer web/mobile notification routes; disabled gates fail closed");

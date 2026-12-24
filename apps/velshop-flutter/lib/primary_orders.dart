@@ -1,3 +1,4 @@
+import 'primary_order_support.dart';
 import 'package:flutter/material.dart';
 import 'primary_commerce.dart';
 
@@ -234,7 +235,13 @@ class _PrimaryOrdersState extends State<PrimaryOrdersScreen> {
                                 subtitle: Text(
                                     '${row['variantName'] ?? ""} × ${row['quantity']}'),
                                 trailing:
-                                    Text(_baht(row['subtotalSatang'] as int)))
+                                    Text(_baht(row['subtotalSatang'] as int))),
+                          PrimaryOrderSupportPanel(
+                              key: ValueKey(
+                                  widget.ownerId + ':' + (o['id'] as String)),
+                              owner: widget.ownerId,
+                              order: o['id'] as String,
+                              api: widget.api)
                         ]
                       ]))),
         if (cursor != null && !failed)

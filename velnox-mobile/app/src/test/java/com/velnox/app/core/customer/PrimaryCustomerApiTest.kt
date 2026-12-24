@@ -138,6 +138,23 @@ class PrimaryCustomerApiTest {
         assertTrue(api.addresses(token) is CustomerResult.Failed)
         assertEquals(0,calls)
     }
+    @Test fun orderSupportUsesSelectedOwnerAndRequestOnlyResponse()=runBlocking {
+        var active:String?=product
+        var actualOwner=product
+        var calls=0
+        val api=PrimaryCustomerApi(OkHttpClient.Builder().addInterceptor{chain->
+            val r=chain.request();calls++;assertEquals("Bearer $token",r.header("Authorization"))
+            assertEquals(product,r.header("X-Velnox-Support-Owner"))
+            assertEquals("/api/mobile-auth/provisional/commerce/order-support/$line",r.url.encodedPath)
+            if(r.method=="POST"){val b=JSONObject(Buffer().also{r.body!!.writeTo(it)}.readUtf8());assertEquals("request",b.getString("action"));assertEquals("cancel",b.getString("kind"))}
+            val data="""{"owner":"$actualOwner","orderId":"$line","requestOnly":true,"testOnly":false,"paymentEnvironment":"stripe_sandbox","canCancel":false,"canReturn":false,"items":[{"id":"$addr","kind":"cancel","reason":"ordered_by_mistake","status":"requested","createdAt":"2026-12-24T00:00:00Z","updatedAt":"2026-12-24T00:00:00Z"}]}"""
+            Response.Builder().request(r).protocol(Protocol.HTTP_1_1).code(200).message("ok").body("""{"success":true,"data":$data}""".toResponseBody("application/json".toMediaType())).build()
+        }.build()){active}
+        assertTrue(api.primaryOrderSupport(token,product,line,PrimarySupportAction("request","cancel","ordered_by_mistake")) is CustomerResult.Ok)
+        actualOwner=addr;assertTrue(api.primaryOrderSupport(token,product,line) is CustomerResult.Failed)
+        active=null;assertTrue(api.primaryOrderSupport(token,product,line) is CustomerResult.Failed)
+        assertEquals(2,calls)
+    }
     @Test fun notificationsRequireExactOwnerAndRealBridgeReply()=runBlocking {
         var currentOwner:String?=product
         var responseOwner=product

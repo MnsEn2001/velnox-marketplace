@@ -29,7 +29,7 @@ class PrimaryCustomerApi(client: OkHttpClient, private val accountOwnerProvider:
 
     private suspend fun <T> request(token: String, method: String, path: String, body: JSONObject? = null, expectedTestOwner:String? = null,
         parse: (JSONObject) -> T): CustomerResult<T> = withContext(Dispatchers.IO) {
-        val scopedCommerce=path=="cart"||path.startsWith("cart/")||path=="addresses"||path.startsWith("addresses/")||path.startsWith("shipping/")||path=="notifications"||path.startsWith("notifications/")
+        val scopedCommerce=path.startsWith("order-support/")||path=="cart"||path.startsWith("cart/")||path=="addresses"||path.startsWith("addresses/")||path.startsWith("shipping/")||path=="notifications"||path.startsWith("notifications/")
         val commerceOwner=if(scopedCommerce)ownerId()?.takeIf{uuid.matches(it)} else null
         if(scopedCommerce&&accountOwnerProvider!=null&&commerceOwner==null)return@withContext rejected()
         if(path.startsWith("test-purchase/")&&(expectedTestOwner==null||!uuid.matches(expectedTestOwner)||ownerId()!=expectedTestOwner))return@withContext rejected()
@@ -38,7 +38,7 @@ class PrimaryCustomerApi(client: OkHttpClient, private val accountOwnerProvider:
             val request = Request.Builder().url("https://velshop.pages.dev/api/mobile-auth/provisional/commerce/$path")
                 .header("Authorization", "Bearer $token").header("Accept", "application/json")
                 .header("Cache-Control","no-store")
-                .apply{if(expectedTestOwner!=null)header("X-Velnox-Test-Purchase-Owner",expectedTestOwner);if(commerceOwner!=null)header("X-Velnox-Commerce-Owner",commerceOwner)}
+                .apply{if(expectedTestOwner!=null)header("X-Velnox-Test-Purchase-Owner",expectedTestOwner);if(commerceOwner!=null){if(path.startsWith("order-support/"))header("X-Velnox-Support-Owner",commerceOwner) else header("X-Velnox-Commerce-Owner",commerceOwner)}}
                 .method(method, body?.toString()?.toRequestBody("application/json".toMediaType())).build()
             client.newCall(request).execute().use { res ->
                 if (!res.isSuccessful) {
@@ -264,6 +264,11 @@ class PrimaryCustomerApi(client: OkHttpClient, private val accountOwnerProvider:
             }
         }catch(_:IOException){CustomerResult.Failed(CustomerError.Network)}
         catch(_:Exception){unavailable()}
+    }
+    override suspend fun primaryOrderSupport(token:String,owner:String,order:String,action:PrimarySupportAction?):CustomerResult<PrimarySupportData>{
+        if(!PrimarySupportCodec.validId(owner)||!PrimarySupportCodec.validId(order)||ownerId()!=owner)return rejected()
+        val body=try{action?.let(PrimarySupportCodec::body)}catch(_:Exception){return rejected()}
+        return request(token,if(body==null)"GET" else "POST","order-support/$order",body){PrimarySupportCodec.decode(it,owner,order)}
     }
     override suspend fun primaryOrders(token:String,cursor:String?):CustomerResult<PrimaryOrderPage>{
         if(cursor!=null&&!uuid.matches(cursor))return rejected()
