@@ -15,7 +15,7 @@ const inside="https://velnox-identity.internal";
 const cookieName="velnox_provisional";
 const cookie=(value:string,maxAge:number)=>`${cookieName}=${value}; Path=/api/auth/provisional; HttpOnly; Secure; SameSite=Strict; Max-Age=${maxAge}`;
 const headers={"Cache-Control":"private, no-store","Referrer-Policy":"no-referrer","X-Content-Type-Options":"nosniff"};
-const reject=(status:number,code:string)=>Response.json({success:false,error:{code,message:"Provisional account request could not be completed."}},{status,headers});
+const reject=(status:number,code:string,diagnostic?:string)=>Response.json({success:false,error:{code,message:"Provisional account request could not be completed.",...(diagnostic?{diagnostic}:{})}},{status,headers});
 const ok=(data:unknown,status=200,extra:Record<string,string>={})=>Response.json({success:true,data},{status,headers:{...headers,...extra}});
 const opaque=/^[0-9a-f]{64}$/;
 
@@ -142,7 +142,7 @@ export function createProvisionalAuthRoutes(deps:{
           const code=checked.reason==="configuration"?"TURNSTILE_NOT_CONFIGURED":checked.reason==="provider_unavailable"?"TURNSTILE_UNAVAILABLE":
             checked.reason==="expired_or_duplicate"?"TURNSTILE_EXPIRED":checked.reason==="hostname_mismatch"?"TURNSTILE_HOSTNAME_MISMATCH":
             checked.reason==="action_mismatch"?"TURNSTILE_ACTION_MISMATCH":"BOT_VERIFICATION_FAILED";
-          return reject(unavailable?503:400,surface==="mobile"&&!unavailable?"BOT_VERIFICATION_FAILED":code);
+          return reject(unavailable?503:400,surface==="mobile"&&!unavailable?"BOT_VERIFICATION_FAILED":code,"diagnostic" in checked?checked.diagnostic:undefined);
         }
         if(operation==="register")return ok(await service.register({email,name:body.name,password}),202);
         const token=await service.login(surface,email,password);
