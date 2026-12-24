@@ -5,6 +5,7 @@ import {Logo} from "@velnox/shared/components/Logo";
 import {useLanguage} from "@velnox/shared/lib/i18n";
 import {decodeSellerSession,simulatedBalanceAmount,type SellerSession} from "@velnox/shared/lib/provisional-seller";
 import {useTurnstile} from "@velnox/shared/hooks/use-turnstile";
+import {TurnstileStatus} from "@velnox/shared/components/TurnstileStatus";
 import {ArrowLeft,Eye,EyeOff,Loader2,Lock,Wallet} from "lucide-react";
 import {useEffect,useRef,useState,type FormEvent} from "react";
 const prefix="/api/auth/provisional-seller";
@@ -43,7 +44,7 @@ export default function ProvisionalSellerAuth(){
  {!ready&&<p role="status" className="text-xs">{t("auth.serviceUnavailable")}</p>}
  <Input type="email" required aria-label={txt("อีเมล","Email")} placeholder={txt("อีเมล","Email")} autoComplete="username" value={email} onChange={e=>setEmail(e.target.value)} disabled={!ready||busy}/>
  <div className="relative"><Input type={show?"text":"password"} required minLength={8} maxLength={128} aria-label={txt("รหัสผ่าน","Password")} placeholder={txt("รหัสผ่าน","Password")} autoComplete="current-password" value={password} onChange={e=>setPassword(e.target.value)} className="pr-10" disabled={!ready||busy}/><button type="button" className="absolute right-2 top-2.5" aria-label={txt("แสดงหรือซ่อนรหัสผ่าน","Show or hide password")} onClick={()=>setShow(v=>!v)}>{show?<EyeOff className="size-4"/>:<Eye className="size-4"/>}</button></div>
- {ready&&<div ref={challenge.containerRef} className="min-h-[65px] max-w-full overflow-hidden"/>}{ready&&(challenge.state==="error"||challenge.state==="expired")&&<Button type="button" variant="outline" onClick={challenge.reset}>{txt("เริ่มยืนยันใหม่","Restart verification")}</Button>}
+ {ready&&<div ref={challenge.containerRef} className="min-h-[65px] max-w-full overflow-hidden"/>}{ready&&<TurnstileStatus verification={challenge} busy={busy}/>}
  <Button type="submit" disabled={!ready||busy||!email||password.length<8||(!challenge.ready&&!challenge.peek())}><Lock className="size-4"/>{primary?txt("เข้าสู่ระบบ","Sign in"):txt("เข้าสู่ระบบ Sandbox","Sign in to Sandbox")}</Button>
  <a className="text-sm text-brand underline" href="https://velshop.pages.dev/auth">{primary?txt("สมัครร้านค้าผ่าน VelShop","Create a shop on VelShop"):txt("สมัครร้านค้าทดสอบผ่าน VelShop","Enroll a sandbox shop on VelShop")}</a>
  </form>}

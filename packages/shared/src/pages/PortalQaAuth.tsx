@@ -10,6 +10,7 @@ import { Input } from "@velnox/shared/components/ui/input";
 import { Logo } from "@velnox/shared/components/Logo";
 import { useLanguage, SUPPORTED_LANGUAGES, type Language } from "@velnox/shared/lib/i18n";
 import { useTurnstile } from "@velnox/shared/hooks/use-turnstile";
+import {TurnstileStatus} from "@velnox/shared/components/TurnstileStatus";
 import { ArrowLeft, Eye, EyeOff, Globe, Loader2, Lock, ShieldCheck } from "lucide-react";
 import { useEffect, useRef, useState, type FormEvent } from "react";
 
@@ -177,7 +178,7 @@ export default function PortalQaAuth({ portal }: { portal: RolePortal }) {
               <button type="button" className="absolute right-3 top-3 text-slate-500" aria-label={txt("แสดงหรือซ่อนรหัสผ่าน","Show or hide password")} onClick={()=>setShowPassword(!showPassword)}>{showPassword?<EyeOff className="size-4"/>:<Eye className="size-4"/>}</button></div>
             {!seller&&<Input type="text" inputMode="numeric" pattern="[0-9]{6}" maxLength={6} autoComplete="one-time-code" placeholder={txt("รหัสแอปยืนยันตัวตน 6 หลัก","Six-digit authenticator code")} aria-label={txt("รหัสแอปยืนยันตัวตน 6 หลัก","Six-digit authenticator code")} required disabled={!ready||busy} value={totp} onChange={e=>setTotp(e.target.value)} className="h-11 rounded-squircle"/>}
             {seller&&ready&&<div ref={verification.containerRef} className="min-h-[65px] max-w-full overflow-hidden"/>}
-            {seller&&ready&&(verification.state==="error"||verification.state==="expired")&&<Button type="button" variant="outline" onClick={verification.reset}>{txt("เริ่มยืนยันใหม่","Restart verification")}</Button>}
+            {seller&&ready&&<TurnstileStatus verification={verification} busy={busy}/>}
             <Button type="submit" disabled={!ready||busy||!email||password.length<15||(seller?!verification.ready&&!verification.peek():!/^\d{6}$/.test(totp))} className="h-11 w-full rounded-squircle bg-brand text-white hover:bg-brand-strong">{busy?<Loader2 className="size-4 animate-spin"/>:<Lock className="size-4"/>}{txt("เข้าสู่ระบบ","Sign in")}</Button>
           </form>}
         {seller&&!session&&<a href="/auth?sandbox=1" className="text-sm text-brand underline">{txt("เข้าสู่ระบบร้านค้า Sandbox","Sandbox seller sign-in")}</a>}
