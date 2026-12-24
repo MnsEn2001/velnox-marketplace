@@ -13,9 +13,10 @@ export function testPurchaseBatch(v:any,expectedId?:string,expectedAmount?:numbe
  if(d.checkoutUrl!=null){try{if(typeof d.checkoutUrl!=="string")return null;const u=new URL(d.checkoutUrl);if(d.status!=="open"||u.origin!=="https://checkout.stripe.com"||u.username||u.password)return null;checkoutUrl=u.href;}catch{return null;}}
  return {id:d.id,amountSatang:d.amountSatang,expiresAt:d.expiresAt,status:d.status,checkoutUrl};
 }
-export async function testPurchaseRequest(operation:"status"|"issue"|"start"|"receipt",body?:unknown,signal?:AbortSignal){
+export async function testPurchaseRequest(operation:"status"|"issue"|"start"|"receipt",owner:string,body?:unknown,signal?:AbortSignal){
+ if(!testBatchId(owner))throw Error("Invalid account");
  const r=await fetch(base+operation,{method:operation==="status"?"GET":"POST",credentials:"same-origin",cache:"no-store",redirect:"error",signal,
-  ...(body===undefined?{}:{headers:{"Content-Type":"application/json"},body:JSON.stringify(body)})});
+  headers:{"X-Velnox-Test-Purchase-Owner":owner,...(body===undefined?{}:{"Content-Type":"application/json"})},...(body===undefined?{}:{body:JSON.stringify(body)})});
  const v=await r.json();
  if(!r.ok||v?.success!==true)throw Error("Test purchase unavailable");
  return v;

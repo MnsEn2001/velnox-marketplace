@@ -30,6 +30,11 @@ export async function primaryTestPurchaseGateway({request,env}){
     if(!/^Bearer [a-f0-9]{64}$/.test(auth??""))return fail(401,"UNAUTHORIZED");
     h.set("Authorization",auth);
   }
+  if(!webhook){
+    const expected=request.headers.get("X-Velnox-Test-Purchase-Owner");
+    if(!/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(expected??""))return fail(400,"VALIDATION_ERROR");
+    h.set("X-Velnox-Test-Purchase-Owner",expected);
+  }
   if(!read){
     const type=request.headers.get("Content-Type")??"";
     const max=webhook?65536:16384;

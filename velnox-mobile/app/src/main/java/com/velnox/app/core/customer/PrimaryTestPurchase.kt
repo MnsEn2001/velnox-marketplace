@@ -18,7 +18,7 @@ internal object PrimaryTestPurchaseCodec {
     }
     fun issueBody(request:DeliveryPreviewRequest,requestId:String,amount:Long):JSONObject {
         require(request.testOnly&&request.selections.isNotEmpty()&&amount in 100..99999900&&amount%100==0L)
-        return DeliveryPreviewCodec.encode(request.copy(selections=request.selections.sortedBy{it.shopId}))
+        return DeliveryPreviewCodec.encode(request.copy(cartItemIds=request.cartItemIds?.sorted(),selections=request.selections.sortedBy{it.shopId}))
             .put("requestId",PrimaryCheckoutCodec.id(requestId)).put("confirmedAmountSatang",amount).put("confirmSimulation",true)
     }
     fun fingerprint(owner:String,request:DeliveryPreviewRequest,amount:Long):String{

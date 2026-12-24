@@ -73,7 +73,7 @@ private fun PrimaryDeliveryPreviewContent(cartIds:List<String>?,buyNow:CheckoutL
     val locked=pending!=null||order!=null||paymentBusy||testBatch!=null
     LaunchedEffect(testDelivery,retry,owner){
         testReady=false
-        if(testDelivery&&owner!=null)testReady=when(val r=repository.call{api,t->api.testPurchaseAvailable(t)}){is CustomerResult.Ok->r.value;else->false}
+        if(testDelivery&&owner!=null)testReady=when(val r=repository.call{api,t->api.testPurchaseAvailable(t,owner)}){is CustomerResult.Ok->r.value;else->false}
     }
     LaunchedEffect(retry){checkoutReady=when(val result=repository.call{api,t->api.primaryCheckoutAvailable(t)}){is CustomerResult.Ok->result.value;else->false}}
     val addresses=AddressBookState.addresses.toList()
@@ -136,7 +136,7 @@ private fun PrimaryDeliveryPreviewContent(cartIds:List<String>?,buyNow:CheckoutL
                     paymentBusy=true;paymentError=false
                     scope.launch{
                         try{
-                            val next=repository.call{api,t->api.testPurchaseStart(t,prior.id,prior.amountSatang)}
+                            val next=repository.call{api,t->api.testPurchaseStart(t,owner,prior.id,prior.amountSatang)}
                             if(next is CustomerResult.Ok&&app.session.state.user?.id==owner){
                                 testBatch=next.value
                                 next.value.url?.let{runCatching{uri.openUri(it)}.onFailure{paymentError=true}}
@@ -152,7 +152,7 @@ private fun PrimaryDeliveryPreviewContent(cartIds:List<String>?,buyNow:CheckoutL
                     scope.launch{
                         try{
                             if(prior!=null){
-                                val r=repository.call{api,t->api.testPurchaseReceipt(t,prior.id,prior.amountSatang)}
+                                val r=repository.call{api,t->api.testPurchaseReceipt(t,owner,prior.id,prior.amountSatang)}
                                 if(app.session.state.user?.id==owner&&r is CustomerResult.Ok)testBatch=r.value else paymentError=true
                             }else{
                                 val fingerprint=requireNotNull(testFingerprint)
@@ -162,11 +162,11 @@ private fun PrimaryDeliveryPreviewContent(cartIds:List<String>?,buyNow:CheckoutL
                                 val requestId=retryStorage.getString(key,null)?:UUID.randomUUID().toString().also{
                                     check(retryStorage.edit().putString(key,it).commit())
                                 }
-                                val outcome=repository.call{api,t->api.testPurchaseIssue(t,request,requestId,amount)}
+                                val outcome=repository.call{api,t->api.testPurchaseIssue(t,owner,request,requestId,amount)}
                                 if(outcome !is CustomerResult.Ok||app.session.state.user?.id!=owner){paymentError=true;return@launch}
                                 val batch=outcome.value
                                 if(batch.status in setOf("reserved","open")){
-                                    val started=repository.call{api,t->api.testPurchaseStart(t,batch.id,amount)}
+                                    val started=repository.call{api,t->api.testPurchaseStart(t,owner,batch.id,amount)}
                                     if(started !is CustomerResult.Ok||app.session.state.user?.id!=owner){paymentError=true;return@launch}
                                     testBatch=started.value
                                     started.value.url?.let{runCatching{uri.openUri(it)}.onFailure{paymentError=true}}

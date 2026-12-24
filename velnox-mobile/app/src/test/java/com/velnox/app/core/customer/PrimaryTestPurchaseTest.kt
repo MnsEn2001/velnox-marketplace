@@ -1,6 +1,10 @@
 package com.velnox.app.core.customer
 import org.json.JSONObject
 import org.junit.Assert.*
+import kotlinx.coroutines.runBlocking
+import okhttp3.*
+import okhttp3.ResponseBody.Companion.toResponseBody
+import okhttp3.MediaType.Companion.toMediaType
 import org.junit.Test
 
 class PrimaryTestPurchaseTest{
@@ -14,6 +18,26 @@ class PrimaryTestPurchaseTest{
         assertTrue(runCatching{PrimaryTestPurchaseCodec.batch(batch(),f.a,14400)}.isFailure)
         assertTrue(runCatching{PrimaryTestPurchaseCodec.batch(batch().put("checkoutUrl","https://checkout.stripe.com.evil.invalid"),f.a,14300,true)}.isFailure)
         assertTrue(runCatching{PrimaryTestPurchaseCodec.batch(batch().put("checkoutUrl","https://checkout.stripe.com/c/pay/cs_test_example"),f.a,14300,false)}.isFailure)
+    }
+    @Test fun testPurchaseRequiresCurrentExpectedOwner()=runBlocking{
+        var owner=f.a
+        var calls=0
+        var changeDuringResponse=false
+        val token="a".repeat(64)
+        val api=PrimaryCustomerApi(OkHttpClient.Builder().addInterceptor{chain->
+            val r=chain.request();calls++
+            assertEquals("https://velshop.pages.dev/api/mobile-auth/provisional/commerce/test-purchase/status",r.url.toString())
+            assertEquals(f.a,r.header("X-Velnox-Test-Purchase-Owner"))
+            assertEquals("Bearer "+token,r.header("Authorization"))
+            assertNull(r.header("Cookie"));assertNull(r.header("Origin"))
+            if(changeDuringResponse)owner=f.shop
+            val body=JSONObject().put("success",true).put("data",batch().put("enabled",true))
+            Response.Builder().request(r).protocol(Protocol.HTTP_1_1).code(200).message("OK").body(body.toString().toResponseBody("application/json".toMediaType())).build()
+        }.build()){owner}
+        assertTrue(api.testPurchaseAvailable(token,f.shop) is CustomerResult.Failed);assertEquals(0,calls)
+        assertTrue((api.testPurchaseAvailable(token,f.a) as CustomerResult.Ok).value)
+        changeDuringResponse=true
+        assertTrue(api.testPurchaseAvailable(token,f.a) is CustomerResult.Failed);assertEquals(2,calls)
     }
     @Test fun exactAmountAndRetryIdentity(){
         assertEquals(14300L,PrimaryTestPurchaseCodec.amount("143.00"))

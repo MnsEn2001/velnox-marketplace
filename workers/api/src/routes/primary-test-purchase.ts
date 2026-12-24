@@ -15,8 +15,8 @@ const errors:Record<string,number>={UNAUTHORIZED:401,INVALID_INPUT:400,INVALID_C
 const error=(code:unknown)=>typeof code==="string"&&errors[code]?fail(errors[code]!,code):fail(503,"TEST_PURCHASE_NOT_READY");
 const buyerRole="velnox_primary_test_purchase_buyer",reconcilerRole="velnox_primary_test_purchase_reconciler",ns="velnox_marketplace_auth.";
 const buyerFns=[
- ns+"test_purchase_ready(text,text)",ns+"test_purchase_issue(text,text,uuid,uuid[],uuid,uuid,integer,jsonb,uuid,bigint)",
- ns+"test_purchase_status(text,text,uuid)",ns+"test_purchase_attach(text,text,uuid,text)"
+ ns+"test_purchase_ready(text,text,uuid)",ns+"test_purchase_issue(text,text,uuid,uuid,uuid[],uuid,uuid,integer,jsonb,uuid,bigint)",
+ ns+"test_purchase_status(text,text,uuid,uuid)",ns+"test_purchase_attach(text,text,uuid,uuid,text)"
 ];
 const eventFns=[ns+"test_purchase_reconcile(text,text,uuid,text,bigint,text,text,text)"];
 // Reject any broader write/read or SECURITY DEFINER capability in application schemas.
@@ -100,11 +100,13 @@ export function createPrimaryTestPurchaseRoutes(deps:{buyerDb?:(e:Bindings)=>IDa
    token=/^Bearer ([a-f0-9]{64})$/.exec(c.req.header("Authorization")??"")?.[1];
   }
   if(!token)return fail(401,"UNAUTHORIZED");
+  const expectedOwner=c.req.header("X-Velnox-Test-Purchase-Owner");
+  if(!expectedOwner||!uuid.test(expectedOwner))return fail(400,"VALIDATION_ERROR");
   if(operation==="receipt"?!buyerConfig(e):!newConfig(e))return fail(503,"TEST_PURCHASE_NOT_READY");
   const db=buyers(e);
   if(!await testPurchaseRoleScoped(db,buyerRole,buyerFns))return fail(503,"TEST_PURCHASE_NOT_READY");
   const digest=await hashToken(token);
-  if((await rpc(db,"test_purchase_ready",[digest,surface])).buyerReady!==true)return fail(401,"UNAUTHORIZED");
+  if((await rpc(db,"test_purchase_ready",[digest,surface,expectedOwner])).buyerReady!==true)return fail(401,"UNAUTHORIZED");
   const provider=operation==="receipt"?null:createTestPurchaseStripeClient(e.PRIMARY_TEST_PURCHASE_STRIPE_KEY!,e.PRIMARY_TEST_PURCHASE_STRIPE_METHOD_CONFIG!,e.PRIMARY_TEST_PURCHASE_STRIPE_ACCOUNT!,deps.send);
   if(provider&&(!await testPurchaseRoleScoped(reconcilers(e),reconcilerRole,eventFns)||!await provider.ready()))return fail(503,"TEST_PURCHASE_NOT_READY");
   if(read)return ok({enabled:true,testOnly:true,shippingEnvironment:"simulation",paymentEnvironment:"stripe_sandbox",currency:"THB",fulfillable:false});
@@ -117,18 +119,18 @@ export function createPrimaryTestPurchaseRoutes(deps:{buyerDb?:(e:Bindings)=>IDa
    if(confirmSimulation!==true||typeof requestId!=="string"||!uuid.test(requestId)||!Number.isSafeInteger(confirmedAmountSatang)||confirmedAmountSatang<100||confirmedAmountSatang>99999900||confirmedAmountSatang%100!==0||
     !parsed.success||(!parsed.data.buyNow&&!parsed.data.cartItemIds))return fail(400,"VALIDATION_ERROR");
    const q=parsed.data;
-   const r=await rpc(db,"test_purchase_issue",[digest,surface,q.addressId,q.cartItemIds??null,q.buyNow?.productId??null,q.buyNow?.variantId??null,q.buyNow?.quantity??null,JSON.stringify(q.selections),requestId.toLowerCase(),confirmedAmountSatang]);
+   const r=await rpc(db,"test_purchase_issue",[digest,surface,expectedOwner,q.addressId,q.cartItemIds??null,q.buyNow?.productId??null,q.buyNow?.variantId??null,q.buyNow?.quantity??null,JSON.stringify(q.selections),requestId.toLowerCase(),confirmedAmountSatang]);
    if(r.error)return error(r.error);
    const b=batch(r);return b&&b.amountSatang===confirmedAmountSatang?ok(visible(b)):fail(503,"TEST_PURCHASE_NOT_READY");
   }
   if(Object.keys(input).length!==(operation==="receipt"?1:2)||typeof input.batchId!=="string"||!uuid.test(input.batchId)||(operation==="start"&&input.confirmSimulation!==true))return fail(400,"VALIDATION_ERROR");
-  const r=await rpc(db,"test_purchase_status",[digest,surface,input.batchId.toLowerCase()]);
+  const r=await rpc(db,"test_purchase_status",[digest,surface,expectedOwner,input.batchId.toLowerCase()]);
   if(r.error)return error(r.error);
   const b=batch(r);if(!b||b.id!==input.batchId.toLowerCase())return fail(503,"TEST_PURCHASE_NOT_READY");
   if(operation==="receipt")return ok(visible(b));
   const session=await provider!.open(b);
   if(!session)return ok({...visible(b),checkoutUrl:null});
-  const attached=await rpc(db,"test_purchase_attach",[digest,surface,b.id,session.sessionId]);
+  const attached=await rpc(db,"test_purchase_attach",[digest,surface,expectedOwner,b.id,session.sessionId]);
   if(attached.error)return error(attached.error);
   const next=batch(attached);
   if(!next||next.id!==b.id||next.amountSatang!==b.amountSatang||next.sessionId!==session.sessionId)return fail(503,"TEST_PURCHASE_NOT_READY");

@@ -385,7 +385,7 @@ function PrimaryCheckoutPreview({owner}:{owner:string}){
  const [testReady,setTestReady]=useState(false),[testConsent,setTestConsent]=useState<string|null>(null),[testError,setTestError]=useState("");
  const testRequestRef=useRef<AbortController|null>(null);
  useEffect(()=>()=>testRequestRef.current?.abort(),[]);
- useEffect(()=>{const c=new AbortController();setTestReady(false);if(testDelivery)testPurchaseRequest("status",undefined,c.signal).then(v=>{if(!c.signal.aborted)setTestReady(testPurchaseAvailable(v));}).catch(()=>{});return()=>c.abort();},[testDelivery,retry]);
+ useEffect(()=>{const c=new AbortController();setTestReady(false);if(testDelivery)testPurchaseRequest("status",owner,undefined,c.signal).then(v=>{if(!c.signal.aborted)setTestReady(testPurchaseAvailable(v));}).catch(()=>{});return()=>c.abort();},[testDelivery,retry]);
  const pendingKey="velnox.primary.checkout.pendingQuote."+owner;
  const [pending,setPending]=useState<string|null>(()=>{try{const id=sessionStorage.getItem(pendingKey);return id&&/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(id)?id:null;}catch{return null;}});
  const remember=(id:string|null)=>{setPending(id);try{if(id)sessionStorage.setItem(pendingKey,id);else sessionStorage.removeItem(pendingKey);}catch{}};
@@ -479,14 +479,15 @@ function PrimaryCheckoutPreview({owner}:{owner:string}){
   const c=new AbortController();testRequestRef.current=c;
   payRef.current=true;setPayBusy(true);setTestError("");
   try{
-   const requestId=await stableTestRequest(owner,[payload,selections,testAmount]);
+   const exactPayload="cartItemIds" in payload?{...payload,cartItemIds:[...payload.cartItemIds!].sort()}:payload;
+   const requestId=await stableTestRequest(owner,[exactPayload,selections,testAmount]);
    if(c.signal.aborted)return;
-   const issued=testPurchaseBatch(await testPurchaseRequest("issue",{...payload,selections,requestId,confirmedAmountSatang:testAmount,confirmSimulation:true},c.signal),undefined,testAmount);
+   const issued=testPurchaseBatch(await testPurchaseRequest("issue",owner,{...exactPayload,selections,requestId,confirmedAmountSatang:testAmount,confirmSimulation:true},c.signal),undefined,testAmount);
    if(!issued||issued.checkoutUrl!==null)throw Error("Invalid test batch");
    if(c.signal.aborted)return;
    const receipt="/checkout/return?testBatchId="+encodeURIComponent(issued.id);
    if(!["reserved","open"].includes(issued.status)){window.location.assign(receipt);return;}
-   const started=testPurchaseBatch(await testPurchaseRequest("start",{batchId:issued.id,confirmSimulation:true},c.signal),issued.id,testAmount);
+   const started=testPurchaseBatch(await testPurchaseRequest("start",owner,{batchId:issued.id,confirmSimulation:true},c.signal),issued.id,testAmount);
    if(!started)throw Error("Invalid test session");
    if(!c.signal.aborted)window.location.assign(started.checkoutUrl??receipt);
   }catch{if(!c.signal.aborted)setTestError("ยังเปิดการชำระเงินทดสอบไม่ได้ โปรดลองรายการเดิมอีกครั้ง ระบบจะใช้รหัสเดิม");}

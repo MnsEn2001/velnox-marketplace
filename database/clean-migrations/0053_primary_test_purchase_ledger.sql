@@ -49,13 +49,13 @@ LANGUAGE sql STABLE SET search_path=pg_catalog AS $$
  'paymentEnvironment','stripe_sandbox','fulfillable',false)
 $$;
 CREATE FUNCTION velnox_marketplace_auth.test_purchase_issue(
- p_digest text,p_surface text,p_address uuid,p_cart uuid[],p_product uuid,p_variant uuid,p_quantity int,
+ p_digest text,p_surface text,p_owner uuid,p_address uuid,p_cart uuid[],p_product uuid,p_variant uuid,p_quantity int,
  p_selections jsonb,p_request uuid,p_amount bigint
 ) RETURNS jsonb LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog AS $$
 DECLARE actor uuid; b velnox_marketplace_auth.test_purchase_batches%ROWTYPE; preview jsonb; fingerprint text; locked_cart uuid; lines jsonb; shops jsonb;
 BEGIN
  actor:=velnox_marketplace_auth.test_purchase_actor(p_digest,p_surface);
- IF actor IS NULL OR NOT velnox_marketplace_auth.buyer_lock(p_digest,actor,p_surface,'marketplace') THEN RETURN jsonb_build_object('error','UNAUTHORIZED'); END IF;
+ IF actor IS NULL OR actor IS DISTINCT FROM p_owner OR NOT velnox_marketplace_auth.buyer_lock(p_digest,actor,p_surface,'marketplace') THEN RETURN jsonb_build_object('error','UNAUTHORIZED'); END IF;
  IF p_request IS NULL OR p_amount IS NULL OR p_amount NOT BETWEEN 100 AND 99999900 OR p_amount%100<>0 OR p_selections IS NULL OR jsonb_typeof(p_selections)<>'array'
  OR (p_cart IS NULL)=(p_product IS NULL) THEN RETURN jsonb_build_object('error','INVALID_INPUT'); END IF;
  IF jsonb_array_length(p_selections)>100 OR (p_cart IS NOT NULL AND (cardinality(p_cart)<1 OR cardinality(p_cart)>100)) THEN RETURN jsonb_build_object('error','INVALID_INPUT'); END IF;
@@ -89,23 +89,23 @@ BEGIN
  VALUES(actor,p_request,fingerprint,p_amount,(preview-'shops')||jsonb_build_object('shops',shops,'lines',lines)) RETURNING * INTO b;
  RETURN velnox_marketplace_auth.test_purchase_result(b);
 END $$;
-CREATE FUNCTION velnox_marketplace_auth.test_purchase_status(p_digest text,p_surface text,p_batch uuid) RETURNS jsonb
+CREATE FUNCTION velnox_marketplace_auth.test_purchase_status(p_digest text,p_surface text,p_owner uuid,p_batch uuid) RETURNS jsonb
 LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog AS $$
 DECLARE actor uuid; b velnox_marketplace_auth.test_purchase_batches%ROWTYPE;
 BEGIN
  actor:=velnox_marketplace_auth.test_purchase_actor(p_digest,p_surface);
- IF actor IS NULL THEN RETURN jsonb_build_object('error','UNAUTHORIZED'); END IF;
+ IF actor IS NULL OR actor IS DISTINCT FROM p_owner THEN RETURN jsonb_build_object('error','UNAUTHORIZED'); END IF;
  SELECT * INTO b FROM velnox_marketplace_auth.test_purchase_batches WHERE id=p_batch AND buyer_id=actor;
  IF NOT FOUND THEN RETURN jsonb_build_object('error','BATCH_NOT_FOUND'); END IF;
  RETURN velnox_marketplace_auth.test_purchase_result(b);
 END $$;
 -- Only a provider-validated cs_test session may be passed by the dedicated Worker role.
-CREATE FUNCTION velnox_marketplace_auth.test_purchase_attach(p_digest text,p_surface text,p_batch uuid,p_session text) RETURNS jsonb
+CREATE FUNCTION velnox_marketplace_auth.test_purchase_attach(p_digest text,p_surface text,p_owner uuid,p_batch uuid,p_session text) RETURNS jsonb
 LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog AS $$
 DECLARE actor uuid; b velnox_marketplace_auth.test_purchase_batches%ROWTYPE;
 BEGIN
  actor:=velnox_marketplace_auth.test_purchase_actor(p_digest,p_surface);
- IF actor IS NULL THEN RETURN jsonb_build_object('error','UNAUTHORIZED'); END IF;
+ IF actor IS NULL OR actor IS DISTINCT FROM p_owner OR NOT velnox_marketplace_auth.buyer_lock(p_digest,actor,p_surface,'marketplace') THEN RETURN jsonb_build_object('error','UNAUTHORIZED'); END IF;
  IF p_session IS NULL OR p_session!~'^cs_test_[A-Za-z0-9_]{1,250}$' THEN RETURN jsonb_build_object('error','SESSION_INVALID'); END IF;
  SELECT * INTO b FROM velnox_marketplace_auth.test_purchase_batches WHERE id=p_batch AND buyer_id=actor FOR UPDATE;
  IF NOT FOUND THEN RETURN jsonb_build_object('error','BATCH_NOT_FOUND'); END IF;
@@ -142,4 +142,4 @@ BEGIN
  UPDATE velnox_marketplace_auth.test_purchase_batches SET state=next_state,payment_intent_id=CASE WHEN next_state='paid' THEN coalesce(b.payment_intent_id,p_intent) ELSE NULL END,updated_at=clock_timestamp() WHERE id=b.id;
  RETURN jsonb_build_object('result','recorded');
 END $$;
-REVOKE ALL ON FUNCTION velnox_marketplace_auth.test_purchase_actor(text,text),velnox_marketplace_auth.test_purchase_result(velnox_marketplace_auth.test_purchase_batches),velnox_marketplace_auth.test_purchase_issue(text,text,uuid,uuid[],uuid,uuid,int,jsonb,uuid,bigint),velnox_marketplace_auth.test_purchase_status(text,text,uuid),velnox_marketplace_auth.test_purchase_attach(text,text,uuid,text),velnox_marketplace_auth.test_purchase_reconcile(text,text,uuid,text,bigint,text,text,text) FROM PUBLIC;
+REVOKE ALL ON FUNCTION velnox_marketplace_auth.test_purchase_actor(text,text),velnox_marketplace_auth.test_purchase_result(velnox_marketplace_auth.test_purchase_batches),velnox_marketplace_auth.test_purchase_issue(text,text,uuid,uuid,uuid[],uuid,uuid,int,jsonb,uuid,bigint),velnox_marketplace_auth.test_purchase_status(text,text,uuid,uuid),velnox_marketplace_auth.test_purchase_attach(text,text,uuid,uuid,text),velnox_marketplace_auth.test_purchase_reconcile(text,text,uuid,text,bigint,text,text,text) FROM PUBLIC;

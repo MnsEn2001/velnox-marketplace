@@ -425,7 +425,7 @@ private final class QAMobileAuth: NSObject, UIImagePickerControllerDelegate, UIN
         if let lines=args["cartItemIds"] as? [String] {
           guard args["buyNow"]==nil, (1...100).contains(lines.count), Set(lines).count==lines.count,
             lines.allSatisfy({id($0) != nil}) else { unavailable(result); return }
-          quote["cartItemIds"]=lines
+          quote["cartItemIds"]=operation=="testPurchaseIssue" ? lines.sorted() : lines
         } else if let item=args["buyNow"] as? [String:Any] {
           guard let product=id(item["productId"]),let quantity=item["quantity"] as? Int,(1...99).contains(quantity) else { unavailable(result); return }
           var line:[String:Any]=["productId":product,"quantity":quantity]
@@ -534,7 +534,7 @@ private final class QAMobileAuth: NSObject, UIImagePickerControllerDelegate, UIN
           }catch{self.busy=false;self.unavailable(result);return}
         }
       }
-      self.request("provisional/commerce/" + path, body: requestBody, bearer: t.access, method: method) { status, data in
+      self.request("provisional/commerce/" + path, body: requestBody, bearer: t.access, method: method, testPurchaseOwner:testPurchase ? id(owner["id"]) : nil) { status, data in
         self.busy = false
         if status == 401 { self.tokens = nil }
         if (path == "shipping/quote" || path == "shipping/review" || path == "shipping/test-review") && status != 200 {
@@ -682,11 +682,12 @@ private final class QAMobileAuth: NSObject, UIImagePickerControllerDelegate, UIN
     return Tokens(access: access, refresh: refresh, provisional: false, expiresAt: Date().addingTimeInterval(Double(expires)))
   }
 
-  @discardableResult private func request(_ route: String, body: [String: Any]?, bearer: String?, method: String? = nil, wishlistOwner:String? = nil, completion: @escaping (Int, [String: Any]?) -> Void) -> URLSessionDataTask? {
+  @discardableResult private func request(_ route: String, body: [String: Any]?, bearer: String?, method: String? = nil, wishlistOwner:String? = nil, testPurchaseOwner:String? = nil, completion: @escaping (Int, [String: Any]?) -> Void) -> URLSessionDataTask? {
     var request = URLRequest(url: URL(string: "https://velshop.pages.dev/api/mobile-auth/" + route)!)
     request.setValue("application/json", forHTTPHeaderField: "Accept")
     request.setValue("no-store", forHTTPHeaderField: "Cache-Control")
     if let bearer = bearer { request.setValue("Bearer " + bearer, forHTTPHeaderField: "Authorization") }
+    if let owner=testPurchaseOwner { request.setValue(owner,forHTTPHeaderField:"X-Velnox-Test-Purchase-Owner") }
     if let owner=wishlistOwner { request.setValue(owner,forHTTPHeaderField:"X-Velnox-Wishlist-Owner") }
     request.httpMethod = method ?? (route == "provisional/logout" ? "POST" : body == nil ? "GET" : "POST")
     if let body = body {

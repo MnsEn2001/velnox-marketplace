@@ -37,7 +37,7 @@ async function main(){
      shops:[{shopId:shop,shopName:"Fixture shop",selectedOfferId:selected?offer:null,options:[{offerId:offer,carrierName:"Fixture Carrier",serviceName:"Standard",fee:"30.00",minDays:1,maxDays:3,testOnly:false}]}]});
    }
    if(url.pathname.startsWith("/api/auth/provisional/commerce/test-purchase/")){
-    const op=url.pathname.split("/").pop();
+    const op=url.pathname.split("/").pop();assert.equal(req.headers()["x-velnox-test-purchase-owner"],u);
     if(op==="status")return json({...batchData,enabled:testPaymentReady});
     assert.equal(testPaymentReady,true);
     const input=req.postDataJSON();
