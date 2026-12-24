@@ -3,7 +3,7 @@ import {bodyLimit} from "hono/body-limit";
 import {createNeonClient,type IDatabaseClient} from "../core/database/db-client.js";
 import type {PasswordHasher} from "../core/security/password-kdf.js";
 import {hashToken} from "../core/security/password.js";
-import {verifyTurnstileToken} from "../core/security/turnstile.js";
+import {verifyTurnstileToken,verifyTurnstileDetailed} from "../core/security/turnstile.js";
 import {SqlAuthRateLimiter} from "../modules/identity/rate-limiter.js";
 import {provisionalKdfReadiness,provisionalPasswordHasher} from "../modules/identity/provisional-password-kdf.js";
 import {PrimaryMarketplaceAccounts} from "../modules/identity/primary-marketplace-accounts.js";
@@ -127,8 +127,23 @@ export function createProvisionalAuthRoutes(deps:{
         if(!await new SqlAuthRateLimiter(db,key).consume(operation==="register"?"email_start":"login",ip,"provisional:"+email))
           return reject(429,"RATE_LIMITED");
         const action=operation==="register"?(surface==="mobile"?"mobile_password_register":"password_register"):(surface==="mobile"?"mobile_password_login":"password_login");
-        if(!await (deps.verify??verifyTurnstileToken)(body.turnstileToken,env.TURNSTILE_SECRET_KEY,ip,canonical,action))
-          return reject(400,"BOT_VERIFICATION_FAILED");
+        // The optional Siteverify remoteip is not forwarded from a second
+        // service-bound Worker for canonical marketplace signups. A native WebView
+        // and its HTTP client may use different network egress; the provider still
+        // validates the actual one-time token, secret, exact hostname and action.
+        // Keep the independent trusted gateway IP rate limiter above.
+        const checked=deps.verify
+          ? (await deps.verify(body.turnstileToken,env.TURNSTILE_SECRET_KEY,primary?undefined:ip,canonical,action)?{ok:true as const}:{ok:false as const,reason:"invalid_token" as const})
+          : await verifyTurnstileDetailed(body.turnstileToken,env.TURNSTILE_SECRET_KEY,primary?undefined:ip,canonical,action);
+        if(!checked.ok){
+          // Stable, safe diagnostic class (never raw provider JSON, credential,
+          // token, IP or email). Older mobile clients retain their 400/503 mapping.
+          const unavailable=checked.reason==="configuration"||checked.reason==="provider_unavailable";
+          const code=checked.reason==="configuration"?"TURNSTILE_NOT_CONFIGURED":checked.reason==="provider_unavailable"?"TURNSTILE_UNAVAILABLE":
+            checked.reason==="expired_or_duplicate"?"TURNSTILE_EXPIRED":checked.reason==="hostname_mismatch"?"TURNSTILE_HOSTNAME_MISMATCH":
+            checked.reason==="action_mismatch"?"TURNSTILE_ACTION_MISMATCH":"BOT_VERIFICATION_FAILED";
+          return reject(unavailable?503:400,surface==="mobile"&&!unavailable?"BOT_VERIFICATION_FAILED":code);
+        }
         if(operation==="register")return ok(await service.register({email,name:body.name,password}),202);
         const token=await service.login(surface,email,password);
         const user=token?await service.account(surface,token):null;

@@ -1,18 +1,51 @@
 import { isTrustedAuthOrigin } from "./identity-policy.js";
 
 export type AuthTurnstileAction="password_login"|"password_register"|"email_signup_start"|"email_signup_complete"|"google_start"|"mobile_password_login"|"mobile_password_register";
-export async function verifyTurnstileToken(token: unknown,secretKey: string|undefined,ip: string|undefined,origin: string|undefined,action: AuthTurnstileAction,siteverify:typeof fetch=globalThis.fetch.bind(globalThis)):Promise<boolean>{
-  if(typeof token!=="string"||!token||token.length>2048||!secretKey||/^[123]x0000/.test(secretKey)||!origin||!isTrustedAuthOrigin(origin))return false;
-  const controller=new AbortController();const timeout=setTimeout(()=>controller.abort(),10000);
-  try{
-    const form=new URLSearchParams({secret:secretKey,response:token});
-    if(ip)form.set("remoteip",ip);
-    const res=await siteverify("https://challenges.cloudflare.com/turnstile/v0/siteverify",{method:"POST",body:form,redirect:"error",signal:controller.signal});
-    if(!res.ok){console.warn("turnstile_siteverify",action,"provider_http");return false;}
-    const outcome=await res.json() as {success?:boolean;hostname?:string;action?:string};
-    if(outcome.success!==true){console.warn("turnstile_siteverify",action,"provider_rejected");return false;}
-    if(outcome.hostname!==new URL(origin).hostname){console.warn("turnstile_siteverify",action,"hostname_mismatch");return false;}
-    if(outcome.action!==action){console.warn("turnstile_siteverify",action,"action_mismatch");return false;}
-    return true;
-  }catch{console.warn("turnstile_siteverify",action,controller.signal.aborted?"timeout":"transport_failure");return false;}finally{clearTimeout(timeout);}
+export type TurnstileVerdict =
+  | {ok:true}
+  | {ok:false; reason:"invalid_token"|"expired_or_duplicate"|"configuration"|"provider_unavailable"|"hostname_mismatch"|"action_mismatch"};
+
+const knownErrors = new Set(["missing-input-secret","invalid-input-secret","missing-input-response","invalid-input-response","bad-request","timeout-or-duplicate","internal-error"]);
+const failure = (action:AuthTurnstileAction,reason:Extract<TurnstileVerdict,{ok:false}>["reason"]):TurnstileVerdict => {
+  // Deliberately bounded: never record a raw token, secret, client IP, email,
+  // provider payload, or exception-dependent message.
+  console.warn("turnstile_siteverify",action,reason);
+  return {ok:false,reason};
+};
+
+/** A single logical redemption with one bounded transport retry. Never retry a
+ * rejected, expired, or already-consumed token or accept an alternate action. */
+export async function verifyTurnstileDetailed(token:unknown,secretKey:string|undefined,ip:string|undefined,origin:string|undefined,action:AuthTurnstileAction,siteverify:typeof fetch=globalThis.fetch.bind(globalThis)):Promise<TurnstileVerdict>{
+  if(typeof token!=="string"||!token||token.length>2048||/[\u0000-\u001f\u007f]/u.test(token))return failure(action,"invalid_token");
+  if(!secretKey||/^[123]x0000/.test(secretKey)||!origin||!isTrustedAuthOrigin(origin))return failure(action,"configuration");
+  // Cloudflare supports an idempotency key for retrying a timed-out validation.
+  // The key is unique per logical redemption and is never derived from the token.
+  const form=new URLSearchParams({secret:secretKey,response:token,idempotency_key:crypto.randomUUID()});
+  if(ip)form.set("remoteip",ip);
+  for(let attempt=0;attempt<2;attempt++){
+    const controller=new AbortController();const timeout=setTimeout(()=>controller.abort(),6000);
+    try{
+      const res=await siteverify("https://challenges.cloudflare.com/turnstile/v0/siteverify",{
+        method:"POST",headers:{"Content-Type":"application/x-www-form-urlencoded","Accept":"application/json"},
+        body:form,redirect:"error",signal:controller.signal});
+      if(!res.ok){if(attempt===0&&[429,500,502,503,504].includes(res.status))continue;return failure(action,"provider_unavailable");}
+      const outcome=await res.json() as {success?:boolean;hostname?:string;action?:string;"error-codes"?:unknown};
+      if(outcome?.success!==true){
+        const codes=Array.isArray(outcome?.["error-codes"])?outcome["error-codes"].filter((v):v is string=>typeof v==="string"&&knownErrors.has(v)):[];
+        if(codes.includes("missing-input-secret")||codes.includes("invalid-input-secret"))return failure(action,"configuration");
+        if(codes.includes("timeout-or-duplicate"))return failure(action,"expired_or_duplicate");
+        if(codes.includes("internal-error")){if(attempt===0)continue;return failure(action,"provider_unavailable");}
+        return failure(action,"invalid_token");
+      }
+      if(outcome.hostname!==new URL(origin).hostname)return failure(action,"hostname_mismatch");
+      if(outcome.action!==action)return failure(action,"action_mismatch");
+      return {ok:true};
+    }catch{if(attempt===0)continue;return failure(action,"provider_unavailable");}
+    finally{clearTimeout(timeout);}
+  }
+  return failure(action,"provider_unavailable");
+}
+
+export async function verifyTurnstileToken(token:unknown,secretKey:string|undefined,ip:string|undefined,origin:string|undefined,action:AuthTurnstileAction,siteverify:typeof fetch=globalThis.fetch.bind(globalThis)):Promise<boolean>{
+  return (await verifyTurnstileDetailed(token,secretKey,ip,origin,action,siteverify)).ok;
 }
