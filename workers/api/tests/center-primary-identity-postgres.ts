@@ -35,7 +35,7 @@ try{
  for(const file of readdirSync(migrations).filter(x=>x.endsWith(".sql")).sort())await owner.query(readFileSync(migrations+"/"+file,"utf8"));
  await owner.query("CREATE TABLE public.velnox_qa_environment(marker text PRIMARY KEY)");
  await owner.query("INSERT INTO public.velnox_qa_environment VALUES($1)",[qaMarker]);
- await owner.query("CREATE ROLE velnox_center_primary_runtime LOGIN; CREATE ROLE center_qa_fixture_runtime LOGIN");
+ await owner.query("CREATE ROLE velnox_center_primary_runtime LOGIN NOINHERIT; CREATE ROLE center_qa_fixture_runtime LOGIN");
  const grants=["center_primary_staff_ready(text,text[])","center_primary_staff_begin(text,text,text,text,text)","center_primary_staff_finish(text,uuid,bigint,text)","center_primary_staff_principal(text,text)","center_primary_staff_logout(text,text)","center_primary_product_review_queue(text,text)","center_primary_product_review_decide(text,text,uuid,text,text)","center_primary_product_media_list(text,text,uuid)","center_primary_product_media_read(text,text,uuid,uuid)","center_primary_product_review_decide_media(text,text,uuid,text,text,uuid[])"];
  for(const f of grants)await owner.query("GRANT EXECUTE ON FUNCTION public."+f+" TO velnox_center_primary_runtime");
  await owner.query("GRANT USAGE ON SCHEMA public TO velnox_center_primary_runtime, center_qa_fixture_runtime");
@@ -247,6 +247,45 @@ try{
  await owner.query("UPDATE users SET status='suspended' WHERE id=$1",[lead]);await owner.query("UPDATE users SET status='active' WHERE id=$1",[lead]);
  assert.equal((await req("me","GET",undefined,{Cookie:leadCookie})).status,401);
  assert.equal((await req("logout","POST",{},{Cookie:leadCookie})).status,200);
+ // Private first-owner invitation: explicit operator authorization is not email proof.
+ const inviteOwner=crypto.randomUUID(),inviteEmail="invited-owner@staff.velnox.live";
+ const inviteToken="a".repeat(64),inviteDigest=await hashToken(inviteToken);
+ const inviteEnv:CenterQaEnv={CENTER_PRIMARY_OWNER_ENROLLMENT_ENABLED:"1",CENTER_PRIMARY_ALLOWED_EMAILS:inviteEmail};
+ await owner.query("GRANT EXECUTE ON FUNCTION public.center_primary_owner_invite_info(text,text,text),public.center_primary_owner_invite_finish(text,text,uuid,text,text,bigint) TO velnox_center_primary_runtime");
+ await owner.query("INSERT INTO public.center_primary_owner_invites(invitation_hash,owner_id,email,display_name,expires_at) VALUES($1,$2,$3,'Invited fixture',now()+interval '30 minutes')",[inviteDigest,inviteOwner,inviteEmail]);
+ assert.equal((await req("owner-invite/info","POST",{inviteToken},{},{CENTER_PRIMARY_ALLOWED_EMAILS:inviteEmail})).status,503);
+ assert.equal((await req("owner-invite/info","POST",{inviteToken},{Origin:"https://velshop.pages.dev"},inviteEnv)).status,403);
+ assert.equal((await req("owner-invite/info","POST",{inviteToken:"b".repeat(64)},{},inviteEnv)).status,401);
+ assert.deepEqual((await json(await req("owner-invite/info","POST",{inviteToken},{},inviteEnv))).data,{email:inviteEmail,name:"Invited fixture"});
+ const inviteSeed=crypto.getRandomValues(new Uint8Array(32)),seedHex=Array.from(inviteSeed,n=>n.toString(16).padStart(2,"0")).join("");
+ const enrollmentCounter=Math.floor(Date.now()/30000)-1;
+ const enrollmentCode=await staffTotpCode(inviteSeed,enrollmentCounter);
+ const badEnrollmentCode=String((Number(enrollmentCode)+123456)%1000000).padStart(6,"0");
+ const enrollment={inviteToken,password,seedHex,totp:enrollmentCode};
+ assert.equal((await req("owner-invite/finish","POST",{...enrollment,role:"owner"},{},inviteEnv)).status,400);
+ assert.equal((await req("owner-invite/finish","POST",{...enrollment,totp:badEnrollmentCode},{},inviteEnv)).status,401);
+ const enrolled=await Promise.all([req("owner-invite/finish","POST",enrollment,{},inviteEnv),req("owner-invite/finish","POST",enrollment,{},inviteEnv)]);
+ assert.deepEqual(enrolled.map(x=>x.status).sort(),[200,401]);
+ assert.deepEqual((await json(enrolled.find(x=>x.ok)!)).data,{enrolled:true});
+ assert.equal((await req("owner-invite/info","POST",{inviteToken},{},inviteEnv)).status,401);
+ const enrolledUser=(await owner.query("SELECT role,email_verified_at,password_hash FROM users WHERE id=$1",[inviteOwner])).rows[0];
+ assert.equal(enrolledUser.role,"owner");assert.equal(enrolledUser.email_verified_at,null);assert.equal(enrolledUser.password_hash,null);
+ assert.equal((await req("login","POST",login(inviteEmail,password,enrollmentCode),{},inviteEnv)).status,401);
+ const currentCode=await staffTotpCode(inviteSeed,Math.floor(Date.now()/30000));
+ const invitedLogin=await req("login","POST",login(inviteEmail,password,currentCode),{},inviteEnv);
+ assert.equal(invitedLogin.status,200);
+ const invitedCookie=invitedLogin.headers.get("Set-Cookie")!.split(";")[0]!;
+ assert.equal((await json(await req("me","GET",undefined,{Cookie:invitedCookie},inviteEnv))).data.user.id,inviteOwner);
+ assert.equal((await req("product-review","GET",undefined,{Cookie:invitedCookie},inviteEnv)).status,403);
+ await assert.rejects(primaryPool.query("SELECT * FROM public.center_primary_owner_invites"),{code:"42501"});
+ // An invitation for an already existing user is rejected instead of linking/promoting.
+ const duplicateToken="c".repeat(64);
+ await owner.query("INSERT INTO public.center_primary_owner_invites(invitation_hash,owner_id,email,display_name,expires_at) VALUES($1,$2,$3,'Existing user',now()+interval '30 minutes')",[await hashToken(duplicateToken),crypto.randomUUID(),realEmail]);
+ assert.equal((await req("owner-invite/info","POST",{inviteToken:duplicateToken},{},{...inviteEnv,CENTER_PRIMARY_ALLOWED_EMAILS:realEmail})).status,401);
+ await owner.query("UPDATE public.center_primary_owner_invites SET disabled_at=now() WHERE invitation_hash=$1",[inviteDigest]);
+ assert.equal((await req("me","GET",undefined,{Cookie:invitedCookie},inviteEnv)).status,401);
+ await assert.rejects(owner.query("UPDATE public.center_primary_owner_invites SET disabled_at=NULL WHERE invitation_hash=$1",[inviteDigest]));
+ console.log("PASS private owner invitation: default-off, correct origin, one-time claim, no email verification fabrication or existing-user link, separate MFA, replay and revocation");
  Object.defineProperty(subtle,"deriveBits",{configurable:true,value:derive});
  console.log("PASS real primary Center human MFA via actual Pages gateway + private Worker + disposable PostgreSQL: separate marker/keys/runtime, bcrypt12, challenge and TOTP replay race, verified email and explicit grants, QA denied, moderation KYC and audit, private gallery, ordered-ID publication and revocation, no raw tables ("+migrations+")");
 }finally{for(const p of pools)await p.end();await owner.end();}

@@ -3,7 +3,7 @@ import { carrierBody,safeCarrierResult } from "./center-carrier-tariffs.mjs";
 const ORIGIN="https://velcenter.pages.dev";
 const INTERNAL="https://velnox-center-qa.internal";
 const NAME="__Host-velcenter_staff";
-const METHODS=new Map([["status","GET"],["login","POST"],["me","GET"],["overview","GET"],["product-review","GET"],["product-review/decision","POST"],["product-review/media/list","POST"],["product-review/media/read","POST"],["carrier-tariffs/list","POST"],["carrier-tariffs/create","POST"],["carrier-tariffs/disable","POST"],["logout","POST"]]);
+const METHODS=new Map([["status","GET"],["owner-invite/info","POST"],["owner-invite/finish","POST"],["login","POST"],["me","GET"],["overview","GET"],["product-review","GET"],["product-review/decision","POST"],["product-review/media/list","POST"],["product-review/media/read","POST"],["carrier-tariffs/list","POST"],["carrier-tariffs/create","POST"],["carrier-tariffs/disable","POST"],["logout","POST"]]);
 const MAX=4096;
 const HEADERS={"Cache-Control":"no-store","X-Content-Type-Options":"nosniff","Referrer-Policy":"no-referrer"};
 const fail=(status,code,message)=>Response.json({success:false,error:{code,message}},{status,headers:HEADERS});
@@ -31,6 +31,11 @@ async function readBounded(req){
   }
   return JSON.parse(text+decoder.decode());
  }finally{reader.releaseLock();}
+}
+function enrollmentBody(route,body){
+ const finish=route==="owner-invite/finish",token=/^[a-f0-9]{64}$/;
+ return !!body&&typeof body==="object"&&!Array.isArray(body)&&Object.keys(body).length===(finish?4:1)&&
+ typeof body.inviteToken==="string"&&token.test(body.inviteToken)&&(!finish||typeof body.password==="string"&&body.password.length>=15&&body.password.length<=128&&typeof body.seedHex==="string"&&token.test(body.seedHex)&&typeof body.totp==="string"&&/^\d{6}$/.test(body.totp));
 }
 function loginBody(body){
  return !!body&&typeof body==="object"&&!Array.isArray(body)&&Object.keys(body).length===3&&
@@ -127,15 +132,15 @@ export async function centerQaGateway({request,env}){
    if(!/^application\/json(?:\s*;|$)/i.test(request.headers.get("Content-Type")??""))return fail(415,"VALIDATION_ERROR","Expected JSON.");
    try{
     const parsed=await readBounded(request);
-    if(route==="login"?!loginBody(parsed):route==="product-review/decision"?!decisionBody(parsed):route.startsWith("product-review/media/")?!mediaBody(route,parsed):route.startsWith("carrier-tariffs/")?!carrierBody(route,parsed):!parsed||typeof parsed!=="object"||Array.isArray(parsed)||Object.keys(parsed).length!==0)return fail(400,"VALIDATION_ERROR","Unexpected request fields.");
+    if(route.startsWith("owner-invite/")?!enrollmentBody(route,parsed):route==="login"?!loginBody(parsed):route==="product-review/decision"?!decisionBody(parsed):route.startsWith("product-review/media/")?!mediaBody(route,parsed):route.startsWith("carrier-tariffs/")?!carrierBody(route,parsed):!parsed||typeof parsed!=="object"||Array.isArray(parsed)||Object.keys(parsed).length!==0)return fail(400,"VALIDATION_ERROR","Unexpected request fields.");
     body=JSON.stringify(parsed);
    }catch{return fail(400,"VALIDATION_ERROR","Invalid request.");}
   }
   const headers=new Headers({Origin:ORIGIN,Accept:"application/json"});
   if(body!==undefined)headers.set("Content-Type","application/json");
   const ip=request.headers.get("CF-Connecting-IP");
-  if(route==="login"&&(!ip||ip.length>64||!/^[a-f0-9.:]+$/i.test(ip)))return unavailable();
-  if(route==="login")headers.set("CF-Connecting-IP",ip);
+  if((route==="login"||route.startsWith("owner-invite/"))&&(!ip||ip.length>64||!/^[a-f0-9.:]+$/i.test(ip)))return unavailable();
+  if(route==="login"||route.startsWith("owner-invite/"))headers.set("CF-Connecting-IP",ip);
   if(route==="me"||route==="overview"||route==="product-review"||route==="product-review/decision"||route.startsWith("product-review/media/")||route.startsWith("carrier-tariffs/")||route==="logout"){
    const own=ownCookie(request.headers.get("Cookie"));
    if(own){
@@ -173,6 +178,11 @@ export async function centerQaGateway({request,env}){
   if(route.startsWith("carrier-tariffs/")){const data=safeCarrierResult(route,payload.data);if(!data)return unavailable();return Response.json({success:true,data},{headers:outHeaders});}
   if(route==="product-review"||route==="product-review/decision"){const data=route==="product-review"?safeReviewQueue(payload.data):safeReviewDecision(payload.data);if(!data)return unavailable();return Response.json({success:true,data},{headers:outHeaders});}
   if(route==="overview"){const overview=safeOverview(payload.data);if(!overview)return unavailable();return Response.json({success:true,data:overview},{headers:outHeaders});}
+  if(route==="owner-invite/info"){
+   const d=payload.data;if(!d||typeof d.email!=="string"||d.email.length>254||typeof d.name!=="string"||d.name.length>120)return unavailable();
+   return Response.json({success:true,data:{email:d.email,name:d.name}},{headers:outHeaders});
+  }
+  if(route==="owner-invite/finish"){if(payload.data?.enrolled!==true)return unavailable();return Response.json({success:true,data:{enrolled:true}},{headers:outHeaders});}
   if(route==="logout")return Response.json({success:true,data:{}},{headers:outHeaders});
   const user=safeUser(payload.data);if(!user)return unavailable();
   return Response.json({success:true,data:{user}},{headers:outHeaders});
