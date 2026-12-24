@@ -16,7 +16,8 @@ const draft=z.object({categoryId:U,name:z.string().trim().min(1).max(160),descri
  priceBaht:money,originalPriceBaht:money.nullable().optional(),totalQuantity:qty}).strict()
  .refine(x=>x.originalPriceBaht==null||x.originalPriceBaht>=x.priceBaht);
 const stock=z.object({totalQuantity:qty}).strict();
-const conflict=new Set(["DRAFT_LIMIT","PRODUCT_NOT_EDITABLE","STOCK_RESERVED","VARIANTS_REQUIRED","PRODUCT_NOT_READY"]);
+const edit=z.object({revision:z.string().regex(/^[a-f0-9]{64}$/),categoryId:U,name:z.string().trim().min(1).max(160),description:z.string().max(4000),priceBaht:money,originalPriceBaht:money.nullable()}).strict().refine(x=>x.originalPriceBaht===null||x.originalPriceBaht>=x.priceBaht);
+const conflict=new Set(["DRAFT_LIMIT","PRODUCT_NOT_EDITABLE","STOCK_RESERVED","VARIANTS_REQUIRED","PRODUCT_NOT_READY","PRODUCT_CHANGED"]);
 type Scope={Bindings:Bindings;Variables:Variables&{productDigest:string;productShop:string}};
 export function createPrimarySellerProductRoutes({database=(env:Bindings)=>createNeonClient(env.AUTH_PROVISIONAL_DATABASE_URL!,env.ENVIRONMENT)}:{database?:(env:Bindings)=>IDatabaseClient}={}){
  const routes=new Hono<Scope>();
@@ -57,6 +58,14 @@ export function createPrimarySellerProductRoutes({database=(env:Bindings)=>creat
   const d=body.data;
   return rpc(c,"SELECT velnox_marketplace_auth.seller_product_draft($1,$2,$3,$4,$5,$6,$7,$8) AS data",
    [id.data,d.categoryId,d.name,d.description,d.priceBaht*100,d.originalPriceBaht==null?null:d.originalPriceBaht*100,d.totalQuantity],201);
+ });
+ routes.patch("/products/:id/details",async c=>{
+  if(!media(c))return err(415,"VALIDATION_ERROR");
+  const id=U.safeParse(c.req.param("id")),body=edit.safeParse(await c.req.json().catch(()=>null));
+  if(!id.success||!body.success)return err(400,"VALIDATION_ERROR");
+  const d=body.data;
+  return rpc(c,"SELECT velnox_marketplace_auth.seller_product_edit_owned($1,$2,$3,$4,$5,$6,$7,$8,$9) AS data",
+   [c.get("productShop"),id.data,d.revision,d.categoryId,d.name,d.description,d.priceBaht*100,d.originalPriceBaht===null?null:d.originalPriceBaht*100]);
  });
  routes.patch("/products/:id/stock",async c=>{
   if(!media(c))return err(415,"VALIDATION_ERROR");
