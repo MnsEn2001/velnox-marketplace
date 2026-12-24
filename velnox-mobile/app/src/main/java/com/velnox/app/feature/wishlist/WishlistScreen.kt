@@ -258,8 +258,11 @@ private fun WishlistItemCard(
     onClick: () -> Unit,
     onMoveToCart: () -> Unit,
     onRemove: () -> Unit,
+    primary:Boolean=false,
+    exactPrice:String?=null,
+    enabled:Boolean=true,
 ) {
-    val priceFormatted = item.price?.let { PriceFormat.format(it, item.currency, locale) } ?: "฿${item.price ?: 0.0}"
+    val priceFormatted = exactPrice?.let{"฿"+it} ?: item.price?.let { PriceFormat.format(it, item.currency, locale) } ?: "฿${item.price ?: 0.0}"
 
     SectionCard(
         modifier = Modifier
@@ -359,7 +362,7 @@ private fun WishlistItemCard(
                 Row(
                     modifier = Modifier
                         .clip(Squircle)
-                        .velnoxClickable(role = Role.Button, onClick = onRemove)
+                        .velnoxClickable(role = Role.Button, enabled=enabled, onClick = onRemove)
                         .padding(horizontal = 8.dp, vertical = 6.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
@@ -384,7 +387,7 @@ private fun WishlistItemCard(
                     modifier = Modifier
                         .clip(Squircle)
                         .background(MaterialTheme.colorScheme.primaryContainer)
-                        .velnoxClickable(role = Role.Button, onClick = onMoveToCart)
+                        .velnoxClickable(role = Role.Button, enabled=enabled, onClick = onMoveToCart)
                         .padding(horizontal = 10.dp, vertical = 6.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
@@ -396,10 +399,59 @@ private fun WishlistItemCard(
                     )
                     Spacer(Modifier.width(6.dp))
                     Text(
-                        text = stringResource(R.string.wishlist_move_to_cart),
+                        text = stringResource(if(primary)R.string.wishlist_view_product else R.string.wishlist_move_to_cart),
                         style = Text2xs.copy(fontWeight = FontWeight.Bold),
                         color = MaterialTheme.colorScheme.primary,
                     )
+                }
+            }
+        }
+    }
+}
+
+/** Original layout and icon set, backed exclusively by the canonical primary API. */
+@Composable
+fun PrimaryWishlistScreen(owner:String,onBack:()->Unit,onOpenProduct:(String)->Unit){
+    val session=com.velnox.app.core.session.LocalSession.current
+    val repository=rememberCustomerRepository()
+    val scope=rememberCoroutineScope()
+    val context=LocalContext.current
+    val locale=LocalConfiguration.current.locales[0]
+    val current={session.state.user?.takeIf{it.accountType=="marketplace"}?.id}
+    val items=PrimaryWishlistState.items(owner)
+    val phase=PrimaryWishlistState.status(owner)
+    val busy=PrimaryWishlistState.busy(owner)
+    LaunchedEffect(owner){if(phase==LoadStatus.Idle)PrimaryWishlistState.load(repository,owner,current)}
+    StandaloneScreen(title=stringResource(R.string.wishlist_title),onBack=onBack,scrollable=false,horizontalPadding=0.dp,
+        modifier=Modifier.fillMaxSize()){
+        when{
+            phase==LoadStatus.Failed -> EmptyState(icon=VelnoxIcons.Heart,title=stringResource(R.string.wishlist_load_failed),
+                body=stringResource(R.string.common_retry),actionLabel=stringResource(R.string.common_retry),
+                onAction={scope.launch{PrimaryWishlistState.load(repository,owner,current)}})
+            phase!=LoadStatus.Ready -> Box(Modifier.fillMaxSize(),contentAlignment=Alignment.Center){Text(stringResource(R.string.customer_loading))}
+            items.isEmpty()->EmptyState(icon=VelnoxIcons.Heart,title=stringResource(R.string.wishlist_empty_title),
+                body=stringResource(R.string.wishlist_empty_body),actionLabel=stringResource(R.string.wishlist_explore),onAction=onBack)
+            else->LazyColumn(contentPadding=PaddingValues(horizontal=PageGutter,vertical=12.dp),verticalArrangement=Arrangement.spacedBy(12.dp)){
+                items(items,key={it.productId}){row->
+                    val remove:()->Unit={scope.launch{
+                        when(val result=PrimaryWishlistState.set(repository,owner,current,row.productId,false)){
+                            is CustomerResult.Ok->android.widget.Toast.makeText(context,R.string.wishlist_removed,android.widget.Toast.LENGTH_SHORT).show()
+                            is CustomerResult.Failed->android.widget.Toast.makeText(context,result.userMessage(context),android.widget.Toast.LENGTH_SHORT).show()
+                        }
+                    };Unit}
+                    val product=row.product
+                    if(product==null){
+                        SectionCard(modifier=Modifier.fillMaxWidth()){
+                            Row(Modifier.fillMaxWidth().padding(12.dp),verticalAlignment=Alignment.CenterVertically){
+                                Text(stringResource(R.string.wishlist_product_unavailable),Modifier.weight(1f),style=TextXs)
+                                TextButton(onClick=remove,enabled=!busy){Text(stringResource(R.string.common_delete))}
+                            }
+                        }
+                    }else{
+                        WishlistItemCard(item=WishlistItem(product.id,product.name,currency="THB",imageUrl=product.imageMediaId?.let{"https://velshop.pages.dev/api/product-media/$it"},shopName=product.shopName,inStock=product.inStock),
+                            locale=locale,onClick={onOpenProduct(product.id)},onMoveToCart={onOpenProduct(product.id)},onRemove=remove,
+                            primary=true,exactPrice=java.math.BigDecimal.valueOf(product.priceSatang,2).stripTrailingZeros().toPlainString(),enabled=!busy)
+                    }
                 }
             }
         }

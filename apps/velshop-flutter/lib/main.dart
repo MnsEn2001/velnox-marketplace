@@ -8,6 +8,7 @@ import 'delivery_preview.dart';
 import 'primary_profile.dart';
 import 'primary_orders.dart';
 import 'primary_chat.dart';
+import 'primary_wishlist.dart';
 
 typedef SearchProducts = Future<List<Product>> Function(String);
 
@@ -141,6 +142,38 @@ class _MarketState extends State<Market> {
                           trailing:
                               Row(mainAxisSize: MainAxisSize.min, children: [
                             Text(products[i].price),
+                            if (Platform.isIOS && primaryChatId(products[i].id))
+                              IconButton(
+                                  tooltip: 'รายการโปรด',
+                                  icon: const Icon(Icons.favorite_border),
+                                  onPressed: () async {
+                                    try {
+                                      final account =
+                                          await const MobileAuth().account();
+                                      if (!context.mounted) return;
+                                      if (account?['accountType'] !=
+                                              'marketplace' ||
+                                          !primaryChatId(account?['id'])) {
+                                        ScaffoldMessenger.of(context)
+                                            .showSnackBar(const SnackBar(
+                                                content: Text(
+                                                    'กรุณาเข้าสู่ระบบก่อน')));
+                                        return;
+                                      }
+                                      Navigator.of(context).push(
+                                          MaterialPageRoute(
+                                              builder: (_) =>
+                                                  PrimaryWishlistScreen(
+                                                      ownerId: account!['id']!,
+                                                      product: products[i])));
+                                    } catch (_) {
+                                      if (context.mounted)
+                                        ScaffoldMessenger.of(context)
+                                            .showSnackBar(const SnackBar(
+                                                content: Text(
+                                                    'เปิดรายการโปรดไม่ได้ กรุณาลองใหม่')));
+                                    }
+                                  }),
                             if (Platform.isIOS &&
                                 primaryChatId(products[i].shopId))
                               IconButton(
@@ -247,6 +280,14 @@ class _MobileAccountButtonState extends State<MobileAccountButton> {
               '${signedUser['name'] ?? ''}\n${signedUser['email']}\n${signedUser["emailVerified"] == "false" ? "ยังไม่ได้ยืนยันอีเมล\n" : ""}\nชำระเงินเมื่อระบบพร้อม (Stripe Sandbox เท่านั้น)'),
           actions: [
             if (signedUser['accountType'] == 'marketplace') ...[
+              TextButton(
+                  onPressed: () {
+                    Navigator.pop(dialog, false);
+                    Navigator.of(context).push(MaterialPageRoute(
+                        builder: (_) =>
+                            PrimaryWishlistScreen(ownerId: signedUser['id']!)));
+                  },
+                  child: const Text('รายการโปรด')),
               TextButton(
                   onPressed: () {
                     Navigator.pop(dialog, false);

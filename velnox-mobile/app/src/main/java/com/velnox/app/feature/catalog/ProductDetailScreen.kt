@@ -85,6 +85,7 @@ import com.velnox.app.feature.home.ProductCard
 import com.velnox.app.feature.home.ProductThumbnail
 import com.velnox.app.feature.wishlist.WishlistItem
 import com.velnox.app.feature.wishlist.WishlistState
+import com.velnox.app.feature.wishlist.primaryWishlistHeart
 import com.velnox.app.ui.components.EmptyState
 import com.velnox.app.ui.components.PageGutter
 import com.velnox.app.ui.components.QuantityStepper
@@ -213,7 +214,8 @@ fun ProductDetailScreen(
             title = title,
             onBack = onBack,
             actions = {
-                val isFav = WishlistState.isFavorite(productId)
+                val primaryHeart=primaryWishlistHeart(productId)
+                val isFav = primaryHeart?.saved?:WishlistState.isFavorite(productId)
                 val detail = (state as? ProductState.Content)?.product
                 val session = LocalSession.current
                 val customerRepo = (LocalContext.current.applicationContext as? VelnoxApplication)?.customer
@@ -221,7 +223,8 @@ fun ProductDetailScreen(
                     modifier = Modifier
                         .size(40.dp)
                         .clip(CircleShape)
-                        .velnoxClickable(role = Role.Button) {
+                        .velnoxClickable(role = Role.Button,enabled=primaryHeart?.enabled?:true) {
+                            if(primaryHeart!=null){if(detail!=null)primaryHeart.click();return@velnoxClickable}
                             if (detail != null) {
                                 val wishItem = WishlistItem(
                                     productId = detail.id,

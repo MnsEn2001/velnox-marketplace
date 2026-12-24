@@ -92,6 +92,7 @@ import com.velnox.app.ui.theme.VelnoxBrand
 import com.velnox.app.ui.theme.VelnoxTheme
 import com.velnox.app.feature.wishlist.WishlistItem
 import com.velnox.app.feature.wishlist.WishlistState
+import com.velnox.app.feature.wishlist.primaryWishlistHeart
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -947,7 +948,8 @@ internal fun ProductCard(
                     )
                 }
             }
-            val isFav = WishlistState.isFavorite(product.id)
+            val primaryHeart=primaryWishlistHeart(product.id)
+            val isFav = primaryHeart?.saved?:WishlistState.isFavorite(product.id)
             val cardScope = rememberCoroutineScope()
             val session = LocalSession.current
             val customerRepo = (LocalContext.current.applicationContext as? VelnoxApplication)?.customer
@@ -958,7 +960,8 @@ internal fun ProductCard(
                     .size(34.dp)
                     .clip(Circle)
                     .background(MaterialTheme.colorScheme.surface.copy(alpha = 0.88f))
-                    .velnoxClickable(role = Role.Button) {
+                    .velnoxClickable(role = Role.Button, enabled=primaryHeart?.enabled?:true) {
+                        if(primaryHeart!=null){primaryHeart.click();return@velnoxClickable}
                         val wishItem = WishlistItem(
                             productId = product.id,
                             name = product.name,

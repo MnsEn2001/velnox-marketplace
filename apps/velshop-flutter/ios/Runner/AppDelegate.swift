@@ -50,6 +50,9 @@ private final class QAMobileAuth: NSObject, UIImagePickerControllerDelegate, UIN
   private var chatTask: URLSessionDataTask?
   private var chatRequestId: String?
   private var chatCancelled = false
+  private var wishlistTask: URLSessionDataTask?
+  private var wishlistRequestId: String?
+  private var wishlistCancelled = false
   private var photoCompletion: ((UIImage?) -> Void)?
   private let delegate = NoRedirectDelegate()
   private lazy var http: URLSession = {
@@ -80,6 +83,14 @@ private final class QAMobileAuth: NSObject, UIImagePickerControllerDelegate, UIN
     case "cancelPrimaryChat":
       if let args=call.arguments as? [String:Any],let id=args["requestId"] as? String,chatRequestId==id {
         chatCancelled=true;chatTask?.cancel()
+      }
+      result(nil)
+    case "primaryWishlist":
+      guard let args=call.arguments as? [String:Any] else { unavailable(result);return }
+      primaryWishlist(args,result:result)
+    case "cancelPrimaryWishlist":
+      if let args=call.arguments as? [String:Any],let id=args["requestId"] as? String,wishlistRequestId==id {
+        wishlistCancelled=true;wishlistTask?.cancel()
       }
       result(nil)
     case "commerce":
@@ -335,6 +346,58 @@ private final class QAMobileAuth: NSObject, UIImagePickerControllerDelegate, UIN
     }
   }
 
+  // Identity assertion is never a credential. The server checks it atomically
+  // against the private native bearer principal before read or mutation.
+  private func primaryWishlist(_ args:[String:Any],result:@escaping FlutterResult){
+    func id(_ value:Any?)->String?{
+      guard let raw=value as? String,raw.range(of:"^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$",options:.regularExpression) != nil else{return nil};return raw
+    }
+    func text(_ value:Any?)->String?{
+      guard let v=value as? String,!v.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty,v.utf16.count<=4000 else{return nil};return v
+    }
+    guard !busy,let token=tokens,token.provisional,token.expiresAt>Date(),
+      let requestId=id(args["requestId"]),let owner=id(args["ownerId"]),let op=args["operation"] as? String else{unavailable(result);return}
+    var path="items",body:[String:Any]?,product:String?,saved:Bool?
+    if op=="list"{
+      if let raw=args["cursor"]{guard let cursor=id(raw) else{unavailable(result);return};path+="?cursor="+cursor}
+    }else if op=="set"{
+      guard let p=id(args["productId"]),exactBool(args["saved"],true)||exactBool(args["saved"],false) else{unavailable(result);return}
+      product=p;saved=exactBool(args["saved"],true);path="items/state";body=["productId":p,"saved":saved!]
+    }else{unavailable(result);return}
+    func row(_ raw:Any?)->[String:Any]?{
+      guard let r=raw as? [String:Any],let item=id(r["productId"]),let date=text(r["savedAt"]),date.count<=45 else{return nil}
+      if r["product"] is NSNull{return ["productId":item,"savedAt":date,"product":NSNull()]}
+      guard let p=r["product"] as? [String:Any],id(p["id"])==item,let shop=id(p["shopId"]),let name=text(p["name"]),let store=text(p["shopName"]),
+        p["currency"] as? String=="THB",let price=p["priceSatang"] as? String,
+        price.range(of:"^[0-9]{1,16}$",options:.regularExpression) != nil,let amount=Int64(price),amount<=9007199254740991,
+        self.exactBool(p["inStock"],true)||self.exactBool(p["inStock"],false),
+        p["imageMediaId"] is NSNull||id(p["imageMediaId"]) != nil else{return nil}
+      return ["productId":item,"savedAt":date,"product":["id":item,"shopId":shop,"name":name,"shopName":store,"currency":"THB","priceSatang":price,"inStock":self.exactBool(p["inStock"],true),"imageMediaId":p["imageMediaId"] ?? NSNull()]]
+    }
+    busy=true;wishlistRequestId=requestId;wishlistCancelled=false
+    func finish(_ value:[String:Any]?){
+      let cancelled=self.wishlistCancelled
+      self.wishlistTask=nil;self.wishlistRequestId=nil;self.wishlistCancelled=false;self.busy=false
+      guard !cancelled,let value=value,self.tokens?.access==token.access else{self.unavailable(result);return}
+      var output=value;output["ownerId"]=owner;result(output)
+    }
+    wishlistTask=request("provisional/me",body:nil,bearer:token.access){status,data in
+      guard !self.wishlistCancelled,status==200,self.tokens?.access==token.access,self.parseProvisionalUser(data?["user"] as? [String:Any])?["id"]==owner else{finish(nil);return}
+      self.wishlistTask=self.request("provisional/commerce/wishlist/"+path,body:body,bearer:token.access,wishlistOwner:owner){status,data in
+        guard !self.wishlistCancelled,status==200,let data=data,self.tokens?.access==token.access else{finish(nil);return}
+        if op=="set"{
+          guard let p=product,let expected=saved,id(data["productId"])==p,self.exactBool(data["saved"],expected) else{finish(nil);return}
+          finish(["productId":p,"saved":expected]);return
+        }
+        guard let raw=data["items"] as? [[String:Any]],raw.count<=30 else{finish(nil);return}
+        let clean=raw.compactMap{row($0)},ids=clean.compactMap{$0["productId"] as? String}
+        guard clean.count==raw.count,Set(ids).count==ids.count,
+          data["nextCursor"] is NSNull||(id(data["nextCursor"]) != nil&&raw.count==30&&id(data["nextCursor"])==ids.last) else{finish(nil);return}
+        finish(["items":clean,"nextCursor":data["nextCursor"] ?? NSNull()])
+      }
+    }
+  }
+
   private func commerce(_ args: [String: Any], result: @escaping FlutterResult) {
     guard !busy, let t = tokens, t.provisional, t.expiresAt > Date(),
       let operation = args["operation"] as? String else { unavailable(result); return }
@@ -348,7 +411,7 @@ private final class QAMobileAuth: NSObject, UIImagePickerControllerDelegate, UIN
     var expectedAmount: Int?
     var expectedBatch: String?
     switch operation {
-      case "deliveryPreview", "checkoutQuote":
+      case "deliveryPreview", "deliveryReview", "checkoutQuote":
         guard let address = id(args["addressId"]),
           let selections = args["selections"] as? [[String:Any]], selections.count <= 100 else { unavailable(result); return }
         var selected:[[String:String]] = []
@@ -372,7 +435,7 @@ private final class QAMobileAuth: NSObject, UIImagePickerControllerDelegate, UIN
           guard self.exactBool(args["acceptPaymentTestOnly"],true) else { unavailable(result);return }
           quote["acceptPaymentTestOnly"]=true
         }
-        path=operation == "checkoutQuote" ? "checkout/quote" : "shipping/quote";method="POST";body=quote
+        path=operation == "checkoutQuote" ? "checkout/quote" : operation == "deliveryReview" ? "shipping/review" : "shipping/quote";method="POST";body=quote
       case "primaryOrders":
         guard id(args["ownerId"]) != nil else { unavailable(result);return }
         if let value=args["cursor"] { guard let cursor=id(value) else { unavailable(result);return };path="orders?cursor="+cursor }
@@ -430,9 +493,9 @@ private final class QAMobileAuth: NSObject, UIImagePickerControllerDelegate, UIN
       self.request("provisional/commerce/" + path, body: body, bearer: t.access, method: method) { status, data in
         self.busy = false
         if status == 401 { self.tokens = nil }
-        if path == "shipping/quote" && status != 200 {
+        if (path == "shipping/quote" || path == "shipping/review") && status != 200 {
           let code = data?["errorCode"] as? String ?? "UNAVAILABLE"
-          let allowed = ["NO_DELIVERY_OFFERS","OFFER_UNAVAILABLE","CART_CHANGED","STOCK_UNAVAILABLE","DESTINATION_UNSUPPORTED"]
+          let allowed = ["NO_DELIVERY_OFFERS","OFFER_UNAVAILABLE","CART_CHANGED","STOCK_UNAVAILABLE","DESTINATION_UNSUPPORTED","MARKETPLACE_NOT_READY","NOT_FOUND","UNAVAILABLE"]
           result(FlutterError(code:allowed.contains(code) ? code : "UNAVAILABLE",message:nil,details:nil))
           return
         }
@@ -482,11 +545,11 @@ private final class QAMobileAuth: NSObject, UIImagePickerControllerDelegate, UIN
           result(safe);return
         }
         guard self.exactBool(data["testOnly"], false) else { self.unavailable(result);return }
-        if path == "shipping/quote" || path == "checkout/quote" {
+        if path == "shipping/quote" || path == "shipping/review" || path == "checkout/quote" {
           let fields=Set(["testOnly","paymentTestOnly","paymentEnvironment","currency","method","previewOnly","checkoutReady","quoteId","expiresAt","subtotal","shippingTotal","discount","total","shops"])
           var safe=data.filter { fields.contains($0.key) }
           if let shops=data["shops"] as? [[String:Any]],shops.count <= 100 {
-            let shopFields=Set(["shopId","shopName","selectedOfferId","options"])
+            let shopFields=Set(["shopId","shopName","selectedOfferId","options","deliveryAvailable"])
             let offerFields=Set(["offerId","carrierName","serviceName","minDays","maxDays","fee","testOnly"])
             safe["shops"]=shops.map { shop in
               var clean=shop.filter{shopFields.contains($0.key)}
@@ -549,11 +612,12 @@ private final class QAMobileAuth: NSObject, UIImagePickerControllerDelegate, UIN
     return Tokens(access: access, refresh: refresh, provisional: false, expiresAt: Date().addingTimeInterval(Double(expires)))
   }
 
-  @discardableResult private func request(_ route: String, body: [String: Any]?, bearer: String?, method: String? = nil, completion: @escaping (Int, [String: Any]?) -> Void) -> URLSessionDataTask? {
+  @discardableResult private func request(_ route: String, body: [String: Any]?, bearer: String?, method: String? = nil, wishlistOwner:String? = nil, completion: @escaping (Int, [String: Any]?) -> Void) -> URLSessionDataTask? {
     var request = URLRequest(url: URL(string: "https://velshop.pages.dev/api/mobile-auth/" + route)!)
     request.setValue("application/json", forHTTPHeaderField: "Accept")
     request.setValue("no-store", forHTTPHeaderField: "Cache-Control")
     if let bearer = bearer { request.setValue("Bearer " + bearer, forHTTPHeaderField: "Authorization") }
+    if let owner=wishlistOwner { request.setValue(owner,forHTTPHeaderField:"X-Velnox-Wishlist-Owner") }
     request.httpMethod = method ?? (route == "provisional/logout" ? "POST" : body == nil ? "GET" : "POST")
     if let body = body {
       request.setValue("application/json", forHTTPHeaderField: "Content-Type")
@@ -567,7 +631,7 @@ private final class QAMobileAuth: NSObject, UIImagePickerControllerDelegate, UIN
         let failure=json["error"] as? [String:Any], let code=failure["code"] as? String {
         completion(status,["errorCode":code]); return
       }
-      guard error == nil, (status == 200 || status == 201 || status == 202), let bytes = bytes, bytes.count <= (route.hasPrefix("provisional/commerce/orders") ? 4 * 1024 * 1024 : route.hasPrefix("provisional/commerce/chat/") ? 1024 * 1024 : 64 * 1024),
+      guard error == nil, (status == 200 || status == 201 || status == 202), let bytes = bytes, bytes.count <= (route.hasPrefix("provisional/commerce/orders") ? 4 * 1024 * 1024 : (route.hasPrefix("provisional/commerce/chat/")||route.hasPrefix("provisional/commerce/wishlist/")) ? 1024 * 1024 : 64 * 1024),
         let json = (try? JSONSerialization.jsonObject(with: bytes)) as? [String: Any],
         json["success"] as? Bool == true else { completion(status, nil); return }
       completion(status, json["data"] as? [String: Any] ?? [:])

@@ -55,6 +55,9 @@ try{
  const q=await issue(a,[i,j],null,null,null);
  assert(q.quoteId);assert.equal(q.total,"411.00");assert.equal(q.checkoutReady,true);assert.equal(q.previewOnly,false);assert.equal(q.testOnly,false);
  assert(q.expiresInSeconds<=300&&q.expiresInSeconds>0);
+ // Apply the additive review migration after the quote is issued. The legacy strict preview fingerprint must remain identical across migration.
+ await owner.query(readFileSync(migrations+"/0050_primary_delivery_review.sql","utf8"));
+ await assert.rejects(runtime.query("SELECT velnox_marketplace_auth.primary_delivery_review(null,null,null,null,null,null,null,null)"),/permission denied/);
  assert.equal((await redeem(b,q.quoteId)).error,"QUOTE_INVALID");
  assert.equal((await redeem(a,q.quoteId,"mobile")).error,"UNAUTHORIZED");
  const rr=await Promise.all([redeem(a,q.quoteId),redeem(a,q.quoteId)]);

@@ -151,8 +151,10 @@ fun PrimaryDeliveryPreviewScreen(cartIds: List<String>?, buyNow: CheckoutLine?, 
                         if(errorText!=null)Text(errorText,style=TextXs,color=MaterialTheme.colorScheme.error)
                         if(selectedAddress==null)Text(stringResource(R.string.delivery_choose_address),style=TextXs)
                         if(cartIds.isNullOrEmpty()&&buyNow==null)Text(stringResource(R.string.delivery_cart_changed),color=MaterialTheme.colorScheme.error)
+                        if(!busy&&shops.any{it.offers.isEmpty()})OutlinedButton(onClick={if(!locked){choices=emptyMap();preview=null;shops=emptyList();retry++}},enabled=!locked){Text(stringResource(R.string.common_retry))}
                         shops.forEach { shop->
                             Text(shop.name,style=TextXs.copy(fontWeight=FontWeight.SemiBold))
+                            if(shop.offers.isEmpty())Text(stringResource(R.string.delivery_no_offers),style=TextXs,color=MaterialTheme.colorScheme.onSurfaceVariant)
                             shop.offers.forEach{offer->
                                 val select={if(!busy&&!locked){preview=null;choices=choices+(shop.id to offer.id)}}
                                 OutlinedCard(onClick=select,modifier=Modifier.fillMaxWidth(),enabled=!busy&&!locked){

@@ -1067,6 +1067,7 @@ export const en: Dict = {
   },
 
   checkout: {
+    noRealCarrier: "No verified delivery rate is available for this address.",
     eyebrow: "velshop · Checkout",
     title: "Checkout",
     desc: "Choose a delivery address and payment method, then confirm your order",

@@ -13,6 +13,9 @@ class PrimaryCustomerApi(client: OkHttpClient, private val ownerId: () -> String
     private val client = client.newBuilder().cookieJar(CookieJar.NO_COOKIES)
         .followRedirects(false).followSslRedirects(false).retryOnConnectionFailure(false).build()
     private val chat = PrimaryChatRemote(this.client,ownerId)
+    private val primaryWishlistRemote = PrimaryWishlistRemote(this.client,ownerId)
+    override suspend fun primaryWishlist(token:String,owner:String,cursor:String?)=primaryWishlistRemote.page(token,owner,cursor)
+    override suspend fun primaryWishlistSet(token:String,owner:String,productId:String,saved:Boolean)=primaryWishlistRemote.set(token,owner,productId,saved)
     override suspend fun primaryChatThreads(token:String,cursor:String?)=chat.threads(token,cursor)
     override suspend fun primaryChatMessages(token:String,thread:String,cursor:String?)=chat.thread(token,thread,cursor)
     override suspend fun primaryChatStart(token:String,shop:String)=chat.start(token,shop)
@@ -32,9 +35,9 @@ class PrimaryCustomerApi(client: OkHttpClient, private val ownerId: () -> String
                 .method(method, body?.toString()?.toRequestBody("application/json".toMediaType())).build()
             client.newCall(request).execute().use { res ->
                 if (!res.isSuccessful) {
-                    val code = if(path=="shipping/quote") runCatching {
+                    val code = if(path=="shipping/quote"||path=="shipping/review") runCatching {
                         JSONObject(res.peekBody(4096).string()).optJSONObject("error")?.optString("code")
-                    }.getOrNull()?.takeIf { it in setOf("NO_DELIVERY_OFFERS","OFFER_UNAVAILABLE","CART_CHANGED","STOCK_UNAVAILABLE","ADDRESS_NOT_FOUND","DESTINATION_UNSUPPORTED") } else null
+                    }.getOrNull()?.takeIf { it in setOf("NO_DELIVERY_OFFERS","OFFER_UNAVAILABLE","CART_CHANGED","STOCK_UNAVAILABLE","ADDRESS_NOT_FOUND","DESTINATION_UNSUPPORTED","MARKETPLACE_NOT_READY","NOT_FOUND","UNAVAILABLE") } else null
                     return@withContext CustomerResult.Failed(when (res.code) {
                     401 -> CustomerError.Unauthorized
                     404 -> CustomerError.NotFound
@@ -201,7 +204,10 @@ class PrimaryCustomerApi(client: OkHttpClient, private val ownerId: () -> String
     }
     override suspend fun deliveryPreview(token:String, request:DeliveryPreviewRequest):CustomerResult<DeliveryPreview> {
         val body = runCatching { DeliveryPreviewCodec.encode(request) }.getOrElse { return rejected() }
-        return this.request(token,"POST","shipping/quote",body) { data -> DeliveryPreviewCodec.decode(data,request) }
+        val review=this.request(token,"POST","shipping/review",body){data->DeliveryPreviewCodec.decode(data,request)}
+        return if(review is CustomerResult.Failed&&review.message in setOf("MARKETPLACE_NOT_READY","NOT_FOUND","UNAVAILABLE"))
+            this.request(token,"POST","shipping/quote",body){data->DeliveryPreviewCodec.decode(data,request)}
+        else review
     }
 
     private suspend fun <T> readOrders(token:String,suffix:String,parse:(JSONObject)->T):CustomerResult<T> = withContext(Dispatchers.IO){

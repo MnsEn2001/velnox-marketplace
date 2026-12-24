@@ -750,4 +750,6 @@
     <string name="checkout_choose_carrier">เลือกบริษัทขนส่ง</string>
     <string name="checkout_estimated_items">ราคาสินค้าจากหน้าสินค้า ยังไม่รวมค่าจัดส่งและยังไม่ใช่ยอดชำระ</string>
     <string name="checkout_test_payment">Stripe Sandbox เท่านั้น ไม่ตัดเงินจริง</string>
+    <string name="wishlist_product_unavailable">สินค้าไม่พร้อมใช้งาน</string>
+    <string name="wishlist_view_product">ดูสินค้า</string>
 </resources>

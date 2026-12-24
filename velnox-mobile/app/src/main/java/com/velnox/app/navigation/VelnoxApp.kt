@@ -45,6 +45,7 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -113,6 +114,9 @@ import com.velnox.app.feature.settings.SettingsPage
 import com.velnox.app.feature.settings.SettingsScreen
 import com.velnox.app.feature.wishlist.WishlistScreen
 import com.velnox.app.feature.wishlist.WishlistState
+import com.velnox.app.feature.wishlist.PrimaryWishlistState
+import com.velnox.app.feature.wishlist.PrimaryWishlistScreen
+import com.velnox.app.feature.wishlist.LocalWishlistSignIn
 import com.velnox.app.ui.components.PageGutter
 import com.velnox.app.ui.components.VelnoxSpacing
 import com.velnox.app.ui.components.velnoxClickable
@@ -272,7 +276,8 @@ private fun VelnoxNavHost(
     // signed in, dropped the moment it is not, so one account's data is never
     // shown to the next.
     val customer = rememberCustomerRepository()
-    LaunchedEffect(sessionState.user?.id) {
+    LaunchedEffect(sessionState.user?.id,sessionState.user?.accountType) {
+        if(BuildConfig.PRIMARY_MARKETPLACE_MODE){WishlistState.clear()}
         if (BuildConfig.PRIMARY_MARKETPLACE_MODE && sessionState.user?.accountType == "marketplace") {
             AddressBookState.clear()
             cart.clear()
@@ -293,6 +298,14 @@ private fun VelnoxNavHost(
             WishlistState.clear()
             notifications.clearAll()
             MessagesState.clear()
+        }
+    }
+
+    LaunchedEffect(sessionState.user?.id,sessionState.user?.accountType) {
+        if(BuildConfig.PRIMARY_MARKETPLACE_MODE){
+            val id=sessionState.user?.takeIf{it.accountType=="marketplace"}?.id
+            PrimaryWishlistState.bind(id)
+            if(id!=null)PrimaryWishlistState.load(customer,id){session.state.user?.takeIf{it.accountType=="marketplace"}?.id}
         }
     }
 
@@ -371,9 +384,9 @@ private fun VelnoxNavHost(
     fun requestOverlay(key: String) {
         val reason = AccessPolicy.reasonForOverlay(key)
         val primaryChat=key=="messages"||key.startsWith("thread:")||key.startsWith("chat-shop:")
-        if(BuildConfig.PRIMARY_MARKETPLACE_MODE&&primaryChat&&!sessionState.isAuthenticated){askForSignIn(LoginReason.Messages,overlayDestination(key));return}
+        if(BuildConfig.PRIMARY_MARKETPLACE_MODE&&(primaryChat||key=="wishlist")&&!sessionState.isAuthenticated){askForSignIn(if(primaryChat)LoginReason.Messages else LoginReason.Account,overlayDestination(key));return}
         if (BuildConfig.PRIMARY_MARKETPLACE_MODE && (reason != null || key == "notifications") &&
-            !((key in setOf("settings",SettingsPage.Addresses.key,SettingsPage.EditProfile.key,"checkout","delivery-buy-now") || key.startsWith("order:") || primaryChat) && sessionState.user?.accountType == "marketplace")) {
+            !((key in setOf("settings",SettingsPage.Addresses.key,SettingsPage.EditProfile.key,"checkout","delivery-buy-now","wishlist") || key.startsWith("order:") || primaryChat) && sessionState.user?.accountType == "marketplace")) {
             privateUnavailable()
             return
         }
@@ -700,6 +713,7 @@ private fun VelnoxNavHost(
 
     // A stored token that could not be checked is not a session: it is reported
     // through SessionNotice and the app keeps browsing as a guest.
+    CompositionLocalProvider(LocalWishlistSignIn provides {requestOverlay("wishlist")}){
     Box(
         modifier = Modifier
             .fillMaxSize()
@@ -831,7 +845,9 @@ private fun VelnoxNavHost(
                             },
                         )
 
-                        "wishlist" -> WishlistScreen(
+                        "wishlist" -> if(BuildConfig.PRIMARY_MARKETPLACE_MODE){
+                            sessionState.user?.takeIf{it.accountType=="marketplace"}?.id?.let{owner->PrimaryWishlistScreen(owner,::popOverlay,::openProduct)}
+                        } else WishlistScreen(
                             cartState = cart,
                             onBack = ::popOverlay,
                             onOpenProduct = ::openProduct,
@@ -1055,6 +1071,7 @@ private fun VelnoxNavHost(
         ) {
             VelnoxSplashScreen()
         }
+    }
     }
 }
 

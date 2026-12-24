@@ -155,7 +155,7 @@ interface BuyerDeliveryOption {
   offerId: string; carrierName: string; serviceName: string; fee: string;
   minDays: number; maxDays: number; testOnly: boolean;
 }
-interface BuyerDeliveryShop {shopId: string; shopName: string; options: BuyerDeliveryOption[]; selectedOfferId: string | null;}
+interface BuyerDeliveryShop {shopId: string; shopName: string; options: BuyerDeliveryOption[]; selectedOfferId: string | null; deliveryAvailable?:boolean;}
 type DeliveryOptionsPayload=Omit<ShippingQuotePayload,"quoteId"|"expiresAt"|"total"|"shippingTotal"|"discount"|"shops"> & {
   quoteId:string|null;expiresAt:string|null;total:string|null;shippingTotal:string|null;discount:string|null;
   shops:BuyerDeliveryShop[];testOnly:boolean;
@@ -171,6 +171,7 @@ export function BuyerDeliverySelector({shops,choices,onChoose,t,disabled,testOnl
   {testOnly&&<p className="rounded-lg bg-amber-50 px-3 py-2 text-xs text-amber-800">{t("checkout.shippingTestOnly")}</p>}
   {shops.map(shop=><fieldset key={shop.shopId} className="min-w-0 space-y-1.5" disabled={disabled}>
    <legend className="truncate text-xs font-semibold text-slate-600">{shop.shopName}</legend>
+   {shop.deliveryAvailable===false&&<p role="status" className="rounded-lg border border-slate-200 p-3 text-sm text-slate-600">{t("checkout.noRealCarrier")}</p>}
    {shop.options.map(opt=>{
     const checked=choices[shop.shopId]===opt.offerId;
     return <label key={opt.offerId} className={`flex min-w-0 cursor-pointer items-start gap-2.5 rounded-xl border p-3 ${checked?"border-brand bg-brand/5":"border-slate-200 bg-white"}`}>
@@ -412,10 +413,21 @@ function PrimaryCheckoutPreview({owner}:{owner:string}){
   const controller=new AbortController();
   setBusy(true);setFailure("");
   const timer=setTimeout(()=>{
-   fetch("/api/auth/provisional/commerce/shipping/quote",{method:"POST",headers:{"Content-Type":"application/json"},credentials:"same-origin",cache:"no-store",redirect:"error",
-    signal:controller.signal,body:JSON.stringify({...payload,selections:Object.entries(choices).map(([shopId,offerId])=>({shopId,offerId}))})})
-    .then(async response=>{
-      const body=await response.json(),preview=response.ok?primaryDeliveryPreview(body):null;
+   const request={method:"POST",headers:{"Content-Type":"application/json"},credentials:"same-origin" as const,cache:"no-store" as const,redirect:"error" as const,
+    signal:controller.signal,body:JSON.stringify({...payload,selections:Object.entries(choices).map(([shopId,offerId])=>({shopId,offerId}))})};
+   fetch("/api/auth/provisional/commerce/shipping/review",request)
+    .then(async initial=>{
+      const first=await initial.json();
+      // A previous deployment may not have the optional review endpoint yet.
+      // Only an explicit unavailable/unknown route allows strict read-only preview fallback.
+      if(!controller.signal.aborted&&((initial.status===503&&["MARKETPLACE_NOT_READY","UNAVAILABLE"].includes(first?.error?.code))||(initial.status===404&&first?.error?.code==="NOT_FOUND"))){
+        const response=await fetch("/api/auth/provisional/commerce/shipping/quote",request);
+        return {response,body:await response.json()};
+      }
+      return {response:initial,body:first};
+    })
+    .then(({response,body})=>{
+      const preview=response.ok?primaryDeliveryPreview(body,choices):null;
       if(controller.signal.aborted)return;
       if(!preview){setAnswer(null);setFailure(primaryPreviewMessage(response.status,body?.error?.code));if(body?.error?.code==="OFFER_UNAVAILABLE")setChoice(null);return;}
       setAnswer({key,signature,preview});
@@ -426,7 +438,7 @@ function PrimaryCheckoutPreview({owner}:{owner:string}){
  // The serialized request/selection is the exact preview identity.
  },[signature,retry]);
  const total=final&&!busy&&!failure&&final.total!==null?final:null;
- const payable=quote?.signature===signature?quote.value:null;
+ const payable=quote?.signature===signature&&total&&Date.parse(quote.value.expiresAt)>Date.now()?quote.value:null;
  const makeQuote=async()=>{
   if(payRef.current||pending||!payReady||!acceptTest||!total||!payload)return;
   payRef.current=true;setPayBusy(true);setPayError("");
@@ -484,6 +496,7 @@ function PrimaryCheckoutPreview({owner}:{owner:string}){
      </section>
      <section className="min-w-0 rounded-xl border border-slate-200 bg-white p-4">
       {options?<BuyerDeliverySelector shops={options.shops} choices={choices} onChoose={(shopId,offerId)=>{setQuote(null);setChoice({key,map:{...choices,[shopId]:offerId}})}} t={t} disabled={busy||payBusy||!!pending} testOnly={false}/>:<h2 className="font-semibold">{t("checkout.chooseCarrier")}</h2>}
+      {options?.shops.some(shop=>shop.deliveryAvailable===false)&&!busy&&<Button variant="outline" onClick={()=>setRetry(n=>n+1)}>{t("common.retry")}</Button>}
       {busy&&<p role="status" className="mt-2 flex gap-2 text-sm text-slate-600"><Loader2 className="size-4 animate-spin"/>กำลังตรวจสอบค่าจัดส่ง</p>}
       {failure&&<div role="alert" className="mt-2 space-y-2 text-sm text-rose-700"><p>{failure}</p><Button variant="outline" onClick={()=>setRetry(n=>n+1)}>{t("common.retry")}</Button></div>}
       {!payload&&!failure&&<p className="mt-2 text-sm text-slate-500">เลือกที่อยู่และสินค้าที่ต้องการก่อนตรวจสอบค่าจัดส่ง</p>}

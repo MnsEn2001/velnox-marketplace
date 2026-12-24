@@ -3,6 +3,7 @@ import {readFileSync} from "node:fs";
 import {randomBytes,randomUUID} from "node:crypto";
 import {createRequire} from "node:module";
 import {Hono} from "hono";
+import {createApplication} from "../../workers/api/src/app.ts";
 import {primaryBuyerGateway} from "../../packages/shared/cloudflare/primary-buyer-gateway.mjs";
 import {createPrimaryDeliveryPreviewRoutes} from "../../workers/api/src/routes/primary-delivery-preview.ts";
 import {BuyerShippingService} from "../../workers/api/src/modules/shipping/buyer-shipping.ts";
@@ -17,13 +18,13 @@ const client=new pg.Client({host:"127.0.0.1",port,user:"velnox_qa",database:"pos
 await client.connect();
 try{
  for(const sql of ["0001_identity.sql","0002_marketplace_core.sql","0003_commerce_core.sql","0004_payment_ledger.sql",
- "0010_identity_verification_limits.sql","0011_buyer_shipping.sql","0024_provisional_buyer_accounts.sql","0033_primary_marketplace_accounts.sql","0039_primary_delivery_preview.sql"])
+ "0010_identity_verification_limits.sql","0011_buyer_shipping.sql","0024_provisional_buyer_accounts.sql","0033_primary_marketplace_accounts.sql","0039_primary_delivery_preview.sql","0050_primary_delivery_review.sql"])
   await client.query(readFileSync("database/clean-migrations/"+sql,"utf8"));
  const db:IDatabaseClient={async query<T>(sql:string,params?:unknown[]){
   const r=await client.query(sql,params);return {rows:r.rows as T[],rowCount:r.rowCount??0};
  },async transaction(){throw new Error("No commerce transaction permitted here");}};
  const api=new Hono();api.route("/api/primary-delivery",createPrimaryDeliveryPreviewRoutes({database:()=>db}));
- const environment={AUTH_PRIMARY_MARKETPLACE_ENABLED:"1",PRIMARY_DELIVERY_PREVIEW_ENABLED:"0",AUTH_PROVISIONAL_DATABASE_URL:"injected-loopback"};
+ const environment={AUTH_PRIMARY_MARKETPLACE_ENABLED:"1",PRIMARY_DELIVERY_PREVIEW_ENABLED:"0",PRIMARY_DELIVERY_REVIEW_ENABLED:"0",AUTH_PROVISIONAL_DATABASE_URL:"injected-loopback"};
  const gatewayEnv={VELNOX_API:{fetch:(request:Request)=>api.fetch(request,environment)}},origin="https://velshop.pages.dev";
  async function account(email:string){
   const passwordHash="$velnox-bcrypt12-hmac-v1$$2a$12$"+".".repeat(53),web=randomBytes(32).toString("hex"),mobile=randomBytes(32).toString("hex");
@@ -42,10 +43,19 @@ try{
  await client.query("INSERT INTO public.products(id,shop_id,category_id,name,slug,price,status,total_quantity) VALUES($1,$2,'00000000-0000-0000-0000-000000000001','Fixture product',$1::uuid::text,10035,'published',10)",[product,shop]);
  const cart=(await client.query("INSERT INTO public.carts(user_id) VALUES($1) RETURNING id",[a.id])).rows[0].id;
  const item=(await client.query("INSERT INTO public.cart_items(cart_id,product_id,quantity) VALUES($1,$2,2) RETURNING id",[cart,product])).rows[0].id;
- const call=(body:unknown,token=a.web,mobile=false,base=origin)=>primaryBuyerGateway({request:new Request(base+
-  "/api/"+(mobile?"mobile-auth":"auth")+"/provisional/commerce/shipping/quote",{method:"POST",
+ const call=(body:unknown,token=a.web,mobile=false,base=origin,review=false)=>primaryBuyerGateway({request:new Request(base+
+  "/api/"+(mobile?"mobile-auth":"auth")+"/provisional/commerce/shipping/"+(review?"review":"quote"),{method:"POST",
   headers:{"Content-Type":"application/json",...(mobile?{Authorization:"Bearer "+token}:{Origin:base,Cookie:"velnox_provisional="+token})},
   body:JSON.stringify(body)}),env:gatewayEnv});
+ const liveApp=createApplication();
+ const liveEnv={ENVIRONMENT:"production",AUTH_PRIMARY_MARKETPLACE_ENABLED:"1",PRIMARY_DELIVERY_PREVIEW_ENABLED:"1",PRIMARY_DELIVERY_REVIEW_ENABLED:"0",AUTH_PROVISIONAL_DATABASE_URL:"unused-no-db"};
+ const live=()=>liveApp.request("https://velnox-identity.internal/api/primary-delivery/web/shipping/review",{method:"POST",headers:{Origin:"https://velshop.pages.dev","Content-Type":"application/json","X-Velnox-Primary-Buyer-Gateway":"1"},body:"{}"},liveEnv as any);
+ let gate=await live();assert.equal(gate.status,503);assert.equal((await gate.json()).error.code,"MARKETPLACE_NOT_READY");
+ liveEnv.PRIMARY_DELIVERY_REVIEW_ENABLED="1";gate=await live();assert.equal(gate.status,401);assert.equal((await gate.json()).error.code,"UNAUTHORIZED");
+ const fulfillmentUrl="https://velnox-identity.internal/api/primary-seller-fulfillment/shops/11111111-1111-4111-8111-111111111111/origin";
+ const sellerEnv={ENVIRONMENT:"production",AUTH_PRIMARY_MARKETPLACE_ENABLED:"1",PRIMARY_SELLER_FULFILLMENT_ENABLED:"1",PRIMARY_SELLER_FULFILLMENT_DATABASE_URL:"unused-no-db"};
+ const sellerGate=await liveApp.request(fulfillmentUrl,{headers:{Origin:"https://velseller.pages.dev","X-Velnox-Primary-Seller-Fulfillment-Gateway":"1"}},sellerEnv as any);
+ assert.equal(sellerGate.status,401);assert.equal((await sellerGate.json()).error.code,"UNAUTHORIZED");
  const request={addressId:a.address,cartItemIds:[item],selections:[]};
  assert.equal((await call(request)).status,503);
  environment.PRIMARY_DELIVERY_PREVIEW_ENABLED="1";
@@ -53,12 +63,24 @@ try{
  assert.equal((await call(request,b.web)).status,404);
  const noOffers=await call(request);
  assert.equal(noOffers.status,422);assert.equal((await noOffers.json()).error.code,"NO_DELIVERY_OFFERS");
+ assert.equal((await call(request,a.web,false,origin,true)).status,503);
+ environment.PRIMARY_DELIVERY_REVIEW_ENABLED="1";
+ const missing=await call(request,a.web,false,origin,true);assert.equal(missing.status,200);const review=(await missing.json()).data;
+ assert.equal(review.subtotal,"200.70");assert.equal(review.shippingTotal,null);assert.equal(review.total,null);assert.equal(review.discount,null);
+ assert.equal(review.shops[0].deliveryAvailable,false);assert.deepEqual(review.shops[0].options,[]);
+ assert.equal(review.checkoutReady,false);assert.equal(review.quoteId,null);
+ assert.equal((await call({...request,addressId:b.address},a.web,false,origin,true)).status,404);
+ assert.equal((await call(request,b.web,false,origin,true)).status,404);
+ assert.equal((await call(request,a.mobile,true,origin,true)).status,200);
  async function rate(carrier:string,fee:number,testOnly:boolean,prefix="10"){
   return (await client.query("INSERT INTO public.platform_delivery_offers(shop_id,carrier_code,service_code,carrier_name,service_name,postal_prefix,fee_satang,min_days,max_days,valid_until,active,is_test) VALUES($1,$2,'std',$2,'Standard',$3,$4,1,3,now()+interval '1 hour',true,$5) RETURNING id",[shop,carrier,prefix,fee,testOnly])).rows[0].id;
  }
  const excluded=await rate("qa",500,true),chosen=await rate("carrier_a",3000,false);
  await rate("carrier_b",4500,false);
  const discovery=(await (await call(request)).json()).data;
+ const discoveryReview=(await (await call(request,a.web,false,origin,true)).json()).data;
+ assert.equal(discoveryReview.shops[0].deliveryAvailable,true);assert.equal(discoveryReview.shops[0].options.length,2);
+ assert.equal(discoveryReview.subtotal,discovery.subtotal);
  assert.equal(discovery.testOnly,false);assert.equal(discovery.total,null);assert.equal(discovery.previewOnly,true);
  assert.equal(discovery.shops[0].options.length,2);
  const selection={...request,selections:[{shopId:shop,offerId:chosen}]};
@@ -67,6 +89,19 @@ try{
  assert.equal(selected.total,"230.00");assert.equal(selected.quoteId,null);assert.equal(selected.checkoutReady,false);
  assert.equal((await (await call(selection,a.mobile,true)).json()).data.total,"230.00");
  assert.equal((await call({...request,selections:[{shopId:shop,offerId:excluded}]})).status,409);
+ const paired=(await (await call(selection,a.web,false,origin,true)).json()).data;
+ assert.deepEqual({...paired,shops:paired.shops.map(({deliveryAvailable,...rest}:any)=>rest)},selected);
+ const shop2=randomUUID(),product2=randomUUID(),supplier2=randomUUID(),seller2=randomUUID();
+ await client.query("INSERT INTO public.users(id,email) VALUES($1,'supplier2@example.invalid')",[supplier2]);
+ await client.query("INSERT INTO public.sellers(id,user_id,business_name,business_type,verification_status) VALUES($1,$2,'Other supplier','individual','verified')",[seller2,supplier2]);
+ await client.query("INSERT INTO public.shops(id,seller_id,name,slug) VALUES($1,$2,'Other store',$1::uuid::text)",[shop2,seller2]);
+ {
+  await client.query("INSERT INTO public.products(id,shop_id,category_id,name,slug,price,status,total_quantity) VALUES($1,$2,'00000000-0000-0000-0000-000000000001','Other product',$1::uuid::text,5000,'published',10)",[product2,shop2]);
+  const line2=(await client.query("INSERT INTO public.cart_items(cart_id,product_id,quantity) VALUES($1,$2,1) RETURNING id",[cart,product2])).rows[0].id;
+  const partial=await call({...selection,cartItemIds:[item,line2]},a.web,false,origin,true);
+  assert.equal(partial.status,200);const p=(await partial.json()).data;assert.equal(p.subtotal,"250.70");assert.equal(p.total,null);assert.equal(p.shops.length,2);assert(p.shops.some((x:any)=>x.shopId===shop2&&x.deliveryAvailable===false&&x.options.length===0));
+  assert.equal((await call({...selection,cartItemIds:[item,line2]})).status,422);
+ }
  assert.equal((await call({...request,cartItemIds:[randomUUID()]})).status,409);
  assert.equal((await client.query("SELECT count(*)::int n FROM public.buyer_shipping_quotes")).rows[0].n,0);
  assert.equal((await client.query("SELECT count(*)::int n FROM public.orders")).rows[0].n,0);
@@ -76,10 +111,12 @@ try{
  assert.equal(comparison.total,selected.total);assert.equal(comparison.discount,selected.discount);
  await client.query("CREATE ROLE delivery_preview_api");
  await client.query("GRANT USAGE ON SCHEMA velnox_marketplace_auth TO delivery_preview_api");
- await client.query("GRANT EXECUTE ON FUNCTION velnox_marketplace_auth.primary_delivery_preview(text,text,uuid,uuid[],uuid,uuid,int,jsonb) TO delivery_preview_api");
+ await client.query("GRANT EXECUTE ON FUNCTION velnox_marketplace_auth.primary_delivery_preview(text,text,uuid,uuid[],uuid,uuid,int,jsonb),velnox_marketplace_auth.primary_delivery_review(text,text,uuid,uuid[],uuid,uuid,int,jsonb) TO delivery_preview_api");
  await client.query("SET ROLE delivery_preview_api");
  try{
   assert.equal((await call(selection)).status,200);
+  assert.equal((await call(selection,a.web,false,origin,true)).status,200);
+  await assert.rejects(client.query("SELECT velnox_marketplace_auth.primary_delivery_preview_impl(null,null,null,null,null,null,null,null,true)"),{code:"42501"});
   await assert.rejects(client.query("SELECT * FROM public.addresses"),{code:"42501"});
   await assert.rejects(client.query("UPDATE public.products SET reserved_quantity=1 WHERE id=$1",[product]),{code:"42501"});
  }finally{await client.query("RESET ROLE");}
