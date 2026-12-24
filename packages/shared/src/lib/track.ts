@@ -38,6 +38,7 @@ export type CustomerEventType =
 const ANON_KEY = "velnox_anon_id";
 
 export function getAnonymousId(): string {
+  if(publicOnly||!CUSTOMER_MEMORY_ENABLED)return "";
   try {
     let id = window.localStorage.getItem(ANON_KEY);
     if (!id) {
