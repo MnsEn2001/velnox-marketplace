@@ -16,7 +16,7 @@ const ownerMatches=(id:string)=>getAuthState().isAuthenticated&&getAuthState().u
 async function request(owner:string,path:string,signal:AbortSignal,body?:object){
  if(location.origin!=="https://velshop.pages.dev"||!chatId(owner)||!ownerMatches(owner))throw Error("Account changed");
  if(await chatIdentity("buyer",signal)!==owner||!ownerMatches(owner))throw Error("Account changed");
- const response=await fetch(base+path,{credentials:"same-origin",cache:"no-store",redirect:"error",signal:AbortSignal.any([signal,AbortSignal.timeout(15000)]),method:body?"POST":"GET",headers:body?{"Content-Type":"application/json"}:undefined,body:body?JSON.stringify(body):undefined});
+ const response=await fetch(base+path,{credentials:"same-origin",cache:"no-store",redirect:"error",signal:AbortSignal.any([signal,AbortSignal.timeout(15000)]),method:body?"POST":"GET",headers:{"X-Velnox-Wishlist-Owner":owner,...(body?{"Content-Type":"application/json"}:{})},body:body?JSON.stringify(body):undefined});
  if(!response.ok)throw Error("Wishlist unavailable");
  const json=record(await response.json()),data=json?.success===true?record(json.data):null;
  if(!data||await chatIdentity("buyer",signal)!==owner||!ownerMatches(owner)||signal.aborted)throw Error("Account changed");

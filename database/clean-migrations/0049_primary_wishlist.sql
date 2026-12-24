@@ -30,13 +30,14 @@ RETURNS jsonb LANGUAGE sql STABLE SET search_path=pg_catalog AS $$
  FROM public.velnox_original_storefront_products v WHERE v.id=p_id::text
 $$;
 
-CREATE FUNCTION velnox_marketplace_auth.primary_wishlist_list(p_token text,p_surface text,p_cursor uuid)
+CREATE FUNCTION velnox_marketplace_auth.primary_wishlist_list(p_token text,p_surface text,p_expected_owner uuid,p_cursor uuid)
 RETURNS jsonb LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path=pg_catalog AS $$
 DECLARE actor uuid; anchor velnox_marketplace_auth.primary_wishlist; items jsonb; next_id uuid;
 BEGIN
  IF p_surface NOT IN ('web','mobile') THEN RETURN jsonb_build_object('error','FORBIDDEN'); END IF;
  actor:=velnox_marketplace_auth.primary_wishlist_actor(p_token,p_surface);
  IF actor IS NULL THEN RETURN jsonb_build_object('error','UNAUTHORIZED'); END IF;
+ IF p_expected_owner IS NULL OR actor IS DISTINCT FROM p_expected_owner THEN RETURN jsonb_build_object('error','FORBIDDEN'); END IF;
  IF p_cursor IS NOT NULL THEN
   SELECT * INTO anchor FROM velnox_marketplace_auth.primary_wishlist WHERE buyer_id=actor AND product_id=p_cursor;
   IF NOT FOUND THEN RETURN jsonb_build_object('error','NOT_FOUND'); END IF;
@@ -55,7 +56,7 @@ BEGIN
  RETURN jsonb_build_object('items',items,'nextCursor',next_id);
 END $$;
 
-CREATE FUNCTION velnox_marketplace_auth.primary_wishlist_status(p_token text,p_surface text,p_product uuid)
+CREATE FUNCTION velnox_marketplace_auth.primary_wishlist_status(p_token text,p_surface text,p_expected_owner uuid,p_product uuid)
 RETURNS jsonb LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path=pg_catalog AS $$
 DECLARE actor uuid;
 BEGIN
@@ -63,10 +64,11 @@ BEGIN
  IF p_product IS NULL THEN RETURN jsonb_build_object('error','VALIDATION_ERROR'); END IF;
  actor:=velnox_marketplace_auth.primary_wishlist_actor(p_token,p_surface);
  IF actor IS NULL THEN RETURN jsonb_build_object('error','UNAUTHORIZED'); END IF;
+ IF p_expected_owner IS NULL OR actor IS DISTINCT FROM p_expected_owner THEN RETURN jsonb_build_object('error','FORBIDDEN'); END IF;
  RETURN jsonb_build_object('productId',p_product,'saved',EXISTS(SELECT 1 FROM velnox_marketplace_auth.primary_wishlist WHERE buyer_id=actor AND product_id=p_product));
 END $$;
 
-CREATE FUNCTION velnox_marketplace_auth.primary_wishlist_set(p_token text,p_surface text,p_product uuid,p_saved boolean)
+CREATE FUNCTION velnox_marketplace_auth.primary_wishlist_set(p_token text,p_surface text,p_expected_owner uuid,p_product uuid,p_saved boolean)
 RETURNS jsonb LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog AS $$
 DECLARE actor uuid; present boolean; w velnox_marketplace_auth.primary_wishlist_rate_guard;
 BEGIN
@@ -74,6 +76,7 @@ BEGIN
  IF p_product IS NULL OR p_saved IS NULL THEN RETURN jsonb_build_object('error','VALIDATION_ERROR'); END IF;
  actor:=velnox_marketplace_auth.primary_wishlist_actor(p_token,p_surface);
  IF actor IS NULL THEN RETURN jsonb_build_object('error','UNAUTHORIZED'); END IF;
+ IF p_expected_owner IS NULL OR actor IS DISTINCT FROM p_expected_owner THEN RETURN jsonb_build_object('error','FORBIDDEN'); END IF;
  INSERT INTO velnox_marketplace_auth.primary_wishlist_rate_guard(buyer_id) VALUES(actor) ON CONFLICT DO NOTHING;
  SELECT * INTO w FROM velnox_marketplace_auth.primary_wishlist_rate_guard WHERE buyer_id=actor FOR UPDATE;
  IF velnox_marketplace_auth.primary_wishlist_actor(p_token,p_surface) IS DISTINCT FROM actor THEN RETURN jsonb_build_object('error','UNAUTHORIZED'); END IF;
@@ -107,4 +110,4 @@ BEGIN
  RETURN jsonb_build_object('productId',p_product,'saved',p_saved);
 END $$;
 
-REVOKE ALL ON FUNCTION velnox_marketplace_auth.primary_wishlist_actor(text,text),velnox_marketplace_auth.primary_wishlist_product(uuid),velnox_marketplace_auth.primary_wishlist_list(text,text,uuid),velnox_marketplace_auth.primary_wishlist_status(text,text,uuid),velnox_marketplace_auth.primary_wishlist_set(text,text,uuid,boolean) FROM PUBLIC;
+REVOKE ALL ON FUNCTION velnox_marketplace_auth.primary_wishlist_actor(text,text),velnox_marketplace_auth.primary_wishlist_product(uuid),velnox_marketplace_auth.primary_wishlist_list(text,text,uuid,uuid),velnox_marketplace_auth.primary_wishlist_status(text,text,uuid,uuid),velnox_marketplace_auth.primary_wishlist_set(text,text,uuid,uuid,boolean) FROM PUBLIC;

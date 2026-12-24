@@ -4,7 +4,7 @@ import {hashToken} from "../core/security/password.js";
 import type {Bindings,Variables} from "../types.js";
 const U=/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/;
 const prefix="velnox_marketplace_auth.primary_wishlist_";
-const required=["list(text,text,uuid)","status(text,text,uuid)","set(text,text,uuid,boolean)"].map(x=>prefix+x);
+const required=["list(text,text,uuid,uuid)","status(text,text,uuid,uuid)","set(text,text,uuid,uuid,boolean)"].map(x=>prefix+x);
 const safe={"Cache-Control":"private, no-store","X-Content-Type-Options":"nosniff","Referrer-Policy":"no-referrer"};
 const reject=(status:number,code:string)=>Response.json({success:false,error:{code,message:"Wishlist unavailable."}},{status,headers:safe});
 const errorStatus:Record<string,number>={UNAUTHORIZED:401,FORBIDDEN:403,VALIDATION_ERROR:400,NOT_FOUND:404,WISHLIST_LIMIT:409,RATE_LIMITED:429};
@@ -53,6 +53,8 @@ export function createPrimaryWishlistRoutes(deps:{database?:(e:Bindings)=>IDatab
    token=/^velnox_provisional=([a-f0-9]{64})$/.exec(c.req.header("Cookie")??"")?.[1];
   }
   if(!token)return reject(401,"UNAUTHORIZED");
+  const expected=c.req.header("X-Velnox-Wishlist-Owner");
+  if(!expected||!U.test(expected))return reject(400,"VALIDATION_ERROR");
   let input:Record<string,unknown>={};
   if(write){
    try{input=await payload(c.req.raw)}catch{return reject(400,"VALIDATION_ERROR")}
@@ -60,7 +62,7 @@ export function createPrimaryWishlistRoutes(deps:{database?:(e:Bindings)=>IDatab
   }
   const db=deps.database?.(e)??createNeonClient(dsn,e.ENVIRONMENT);
   if(!await scoped(db))return reject(503,"MARKETPLACE_NOT_READY");
-  const digest=await hashToken(token),args:unknown[]=[digest,surface];let op:string;
+  const digest=await hashToken(token),args:unknown[]=[digest,surface,expected];let op:string;
   if(list){op="list";args.push(params[0]?.[1]??null)}else if(read){op="status";args.push(id)}else{op="set";args.push(input.productId,input.saved)}
   const data=(await db.query<{data:Record<string,unknown>}>(`SELECT ${prefix+op}(${args.map((_,i)=>"$"+(i+1)).join(",")}) data`,args)).rows[0]?.data;
   if(!data||typeof data!=="object"||Array.isArray(data))return reject(503,"MARKETPLACE_NOT_READY");

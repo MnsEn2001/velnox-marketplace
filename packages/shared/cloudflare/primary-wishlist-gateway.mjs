@@ -25,6 +25,9 @@ export async function primaryWishlistGateway({request,env}){
   if(cookies.length!==1||!/^velnox_provisional=[a-f0-9]{64}$/.test(cookies[0]))return reject(401,"UNAUTHORIZED");
   h.set("Origin",SHOP);h.set("Cookie",cookies[0]);
  }
+ const expected=request.headers.get("X-Velnox-Wishlist-Owner");
+ if(!idRe.test(expected??""))return reject(400,"VALIDATION_ERROR");
+ h.set("X-Velnox-Wishlist-Owner",expected);
  if(write){
   const type=request.headers.get("Content-Type")??"";
   if(!request.body||!/^application\/json(?:\s*;|$)/i.test(type)||Number(request.headers.get("Content-Length"))>2048)return reject(400,"VALIDATION_ERROR");

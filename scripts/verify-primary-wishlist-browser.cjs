@@ -13,7 +13,7 @@ const row=(n)=>({productId:n,savedAt:"2026-12-24T07:30:00Z",product:n===delisted
  const catalogShop={id:shop,sellerId:shop,name:"Fixture shop",slug:"fixture",description:"Fixture shop profile",logo:null,cover:null,imageUrl:null,announcement:null,status:"active",currency:"THB",createdAt:Date.now(),productCount:1,orderCount:0,rating:null,reviewCount:0};
  const ctx=await browser.newContext({viewport:{width:390,height:844},serviceWorkers:"block"});
  const sets=new Map([[buyer,new Set([delisted,...Array.from({length:32},(_,i)=>id(100+i))])],[other,new Set()]]);
- let active=buyer,unavailable=true,ambiguous=false,swapAfterRead=false,requests=[],legacy=[],pageReads=0;
+ let active=buyer,unavailable=true,ambiguous=false,swapAfterRead=false,swapBeforeWrite=false,rejectedMismatch=0,requests=[],legacy=[],pageReads=0;
  const origin="https://velshop.pages.dev",prefix="/api/auth/provisional/commerce/wishlist/items",publicOrigin="https://velnox-api.ma0979354966-js91934.workers.dev";
  await ctx.route("**/*",async route=>{
   const req=route.request(),url=new URL(req.url());
@@ -30,6 +30,8 @@ const row=(n)=>({productId:n,savedAt:"2026-12-24T07:30:00Z",product:n===delisted
   if(url.origin===origin&&url.pathname.startsWith(prefix)){
    assert.equal(req.headers().authorization,undefined);
    if(unavailable)return json(null,503);
+   if(req.method()==="POST"&&swapBeforeWrite){swapBeforeWrite=false;active=other;}
+   if(req.headers()["x-velnox-wishlist-owner"]!==active){rejectedMismatch++;return json(null,403);}
    const set=sets.get(active);assert(set);
    if(req.method()==="POST"){const data=req.postDataJSON();requests.push(data);assert.deepEqual(Object.keys(data).sort(),["productId","saved"]);assert.equal(typeof data.saved,"boolean");if(data.saved)set.add(data.productId);else set.delete(data.productId);if(ambiguous){ambiguous=false;return json(null,503)}return json(data)}
    pageReads++;
@@ -82,9 +84,14 @@ const row=(n)=>({productId:n,savedAt:"2026-12-24T07:30:00Z",product:n===delisted
  }
  await page.goto(origin+"/wishlist");await main.getByText("Fixture wishlist product",{exact:true}).waitFor();
  assert.equal(await main.getByText("฿123.45",{exact:true}).count()>=1,true);
+ // Swap shared cookie after /me and before actual state write: no other owner's mutation.
+ await page.goto(origin+"/products/"+productId);await heart.waitFor();await page.waitForFunction(()=>document.querySelector('button[aria-pressed="true"]')!==null);
+ const beforeMismatch=requests.length;swapBeforeWrite=true;await heart.click();await page.waitForFunction(()=>!document.querySelector('button[aria-pressed="true"]'));
+ assert.equal(rejectedMismatch,1);assert.equal(requests.length,beforeMismatch);assert(sets.get(buyer).has(productId));assert.equal(sets.get(other).size,0);
+ active=buyer;
  swapAfterRead=true;await page.goto(origin+"/wishlist");await retry.waitFor({timeout:15000});assert.equal(await main.getByText("Fixture wishlist product",{exact:true}).count(),0);
  await page.goto(origin+"/wishlist");await main.getByText(/ยังไม่มีสินค้าในรายการโปรด|Your wishlist is empty|ยังไม่มีรายการโปรด/i).waitFor({timeout:15000});
  assert.equal(await main.getByText("Fixture wishlist product",{exact:true}).count(),0);assert.deepEqual(legacy,[]);
- console.log("PASS actual built wishlist page, cursor 33 rows, null product removal only, exact price, home/catalog/detail/shop hearts, ambiguous mutation re-read, account switch hides old rows, responsive 4 widths, no legacy requests");
+ console.log("PASS actual built wishlist page, cursor 33 rows, null product removal only, exact price, home/catalog/detail/shop hearts, ambiguous mutation re-read, atomic expected-owner swap-before-write, account switch hides old rows, responsive 4 widths, no legacy requests");
  }finally{await browser.close()}
 })().catch(e=>{console.error(e);process.exitCode=1});
