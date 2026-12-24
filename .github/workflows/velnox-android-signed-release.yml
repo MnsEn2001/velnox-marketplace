@@ -1,6 +1,11 @@
 name: Velnox Android signed release
 on:
   workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - velnox-mobile/app/build.gradle.kts
+      - .github/workflows/velnox-android-signed-release.yml
 permissions:
   contents: read
 jobs:
