@@ -193,6 +193,11 @@ try{
  assert(!JSON.stringify(events).includes("Fixture Lane"));
  assert.equal((await one("SELECT velnox_marketplace_auth.buyer_notifications_list($1,'web',$2) data",[b.token,b.id])).data.items.length,0);
  assert.equal((await one("SELECT velnox_marketplace_auth.buyer_notifications_list($1,'web',$2) data",[b.token,a.id])).data.error,"FORBIDDEN");
+ await owner.query(readFileSync(migrations+"/0059_primary_order_expected_owner.sql","utf8"));
+ await owner.query(readFileSync(migrations+"/0064_primary_seller_notifications.sql","utf8"));
+ const sellerActivity=(await owner.query("SELECT * FROM velnox_marketplace_auth.seller_notification_events($1,$2)",[first.u,first.shop])).rows;
+ assert.equal(sellerActivity.length,1);assert.equal(sellerActivity[0].kind,"order");
+ assert.equal((await owner.query("SELECT * FROM velnox_marketplace_auth.seller_notification_events($1,$2)",[first.u,second.shop])).rowCount,0);
  console.log("PASS primary Sandbox order activity derived with buyer isolation and no shipping/payment details");
 
  assert.equal(Number((await one("SELECT count(*) FROM public.order_buyer_delivery WHERE quote_id=$1 AND selected_by_user_id=$2",[q.quoteId,a.id])).count),2);
