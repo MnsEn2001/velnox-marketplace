@@ -5,6 +5,8 @@
  */
 import { createNeonClient, type IDatabaseClient } from "./core/database/db-client.js";
 import { centerQaProductQueue, centerQaReviewDecision } from "./modules/staff-auth/product-review-qa.js";
+import { centerProductMedia,centerProductMediaReady } from "./modules/staff-auth/product-media-review.js";
+import type { ProductMediaBucket } from "./routes/primary-product-media.js";
 import { carrierTariffList, carrierTariffCreate, carrierTariffDisable, carrierTariffRuntimeReady } from "./modules/staff-auth/carrier-tariffs.js";
 import { loadCenterQaOverview } from "./modules/staff-auth/overview.js";
 import { PrimaryStaffAuthService,readPrimaryAllowlist } from "./modules/staff-auth/primary-service.js";
@@ -23,6 +25,8 @@ export interface CenterQaEnv {
   CENTER_QA_PASSWORD_KEY?: string;
   CENTER_QA_MODERATION_ENABLED?: string;
   CENTER_PRIMARY_MODERATION_ENABLED?: string;
+  CENTER_PRIMARY_PRODUCT_MEDIA_ENABLED?: string;
+  CENTER_PRIMARY_PRODUCT_MEDIA_BUCKET?: Pick<ProductMediaBucket,"get">;
   CENTER_PRIMARY_CARRIER_TARIFFS_ENABLED?: string;
   CENTER_PRIMARY_ENABLED?: string;
   CENTER_PRIMARY_DATABASE_URL?: string;
@@ -32,7 +36,7 @@ export interface CenterQaEnv {
   CENTER_PRIMARY_PASSWORD_PEPPER?: string;
   CENTER_PRIMARY_ALLOWED_EMAILS?: string;
 }
-const METHOD = new Map([["status","GET"],["login","POST"],["me","GET"],["overview","GET"],["product-review","GET"],["product-review/decision","POST"],["carrier-tariffs/list","POST"],["carrier-tariffs/create","POST"],["carrier-tariffs/disable","POST"],["logout","POST"]]);
+const METHOD = new Map([["status","GET"],["login","POST"],["me","GET"],["overview","GET"],["product-review","GET"],["product-review/decision","POST"],["product-review/media/list","POST"],["product-review/media/read","POST"],["carrier-tariffs/list","POST"],["carrier-tariffs/create","POST"],["carrier-tariffs/disable","POST"],["logout","POST"]]);
 const COOKIE=/^[0-9a-f]{64}$/;
 const MAX=4096;
 const EMAIL=/^[a-z0-9._%+-]{1,64}@[a-z0-9.-]*example\.invalid$/;
@@ -112,6 +116,7 @@ export function createCenterQaWorker(dbFactory:(databaseUrl:string,environment:s
       const configured=!modeInvalid&&env.ENVIRONMENT==="qa"&&allow!==null&&!!databaseUrl&&
         (primaryMode?databaseUrl!==env.DATABASE_URL:env.CENTER_QA_ENABLED==="1");
       const primaryReview=primaryMode&&env.CENTER_PRIMARY_MODERATION_ENABLED==="1";
+      const mediaMode=primaryReview&&env.CENTER_PRIMARY_PRODUCT_MEDIA_ENABLED==="1";
       const qaReview=!primaryMode&&env.CENTER_PRIMARY_MODERATION_ENABLED!=="1"&&env.CENTER_QA_MODERATION_ENABLED==="1";
       if(!configured){
         return route==="status"?Response.json({success:true,data:{serviceConfigured:false,staffLogin:false}},{headers:HEADERS}):unavailable();
@@ -136,7 +141,8 @@ export function createCenterQaWorker(dbFactory:(databaseUrl:string,environment:s
           catch{}
         }
         const carrierTariffs=ready&&carrierMode&&await carrierTariffRuntimeReady(db);
-        return Response.json({success:true,data:{serviceConfigured:ready,staffLogin:ready,...(carrierMode?{carrierTariffs}:{}),...(primaryMode?{identityScope:"primary_marketplace"}:{}),...((primaryReview||qaReview)?{productReview,...(primaryReview?{productReviewScope:"primary_marketplace"}:{})}:{})}},{headers:HEADERS});
+        const productMediaReview=ready&&productReview&&mediaMode&&!!env.CENTER_PRIMARY_PRODUCT_MEDIA_BUCKET&&await centerProductMediaReady(db);
+        return Response.json({success:true,data:{serviceConfigured:ready,staffLogin:ready,...(carrierMode?{carrierTariffs}:{}),...(mediaMode?{productMediaReview}:{}),...(primaryMode?{identityScope:"primary_marketplace"}:{}),...((primaryReview||qaReview)?{productReview,...(primaryReview?{productReviewScope:"primary_marketplace"}:{})}:{})}},{headers:HEADERS});
       }
       let body:unknown;
       if(method==="POST"){
@@ -160,12 +166,20 @@ export function createCenterQaWorker(dbFactory:(databaseUrl:string,environment:s
         const handler=route==="carrier-tariffs/list"?carrierTariffList:route==="carrier-tariffs/create"?carrierTariffCreate:carrierTariffDisable;
         return Response.json({success:true,data:await handler(db,marker,token,actor,body)},{headers:HEADERS});
       }
+      if(route.startsWith("product-review/media/")){
+        if(!mediaMode||!env.CENTER_PRIMARY_PRODUCT_MEDIA_BUCKET)return unavailable();
+        if(!token)return denied();
+        const actor=await service.authenticate(token,CENTER_ORIGIN);
+        if(!await centerProductMediaReady(db))return unavailable();
+        return await centerProductMedia(db,marker,token,actor,body,route==="product-review/media/read",env.CENTER_PRIMARY_PRODUCT_MEDIA_BUCKET);
+      }
       if(route==="product-review"||route==="product-review/decision"){
         if(!primaryReview&&!qaReview)return unavailable();
         if(!token)return denied();
         const actor=await service.authenticate(token,CENTER_ORIGIN);
+        if(mediaMode&&(!env.CENTER_PRIMARY_PRODUCT_MEDIA_BUCKET||!await centerProductMediaReady(db)))return unavailable();
         const data=route==="product-review"?await centerQaProductQueue(db,marker,token,actor,primaryReview):
-          await centerQaReviewDecision(db,marker,token,actor,body,primaryReview);
+          await centerQaReviewDecision(db,marker,token,actor,body,primaryReview,mediaMode);
         return Response.json({success:true,data},{headers:HEADERS});
       }
       if(route==="overview"){

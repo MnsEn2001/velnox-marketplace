@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { Loader2, RefreshCw } from "lucide-react";
+import CenterProductMediaReview from "./CenterProductMediaReview";
 import { canViewCenterQaOverview } from "./CenterQaOverview";
 
 const ID=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -26,18 +27,19 @@ export function decisionPayload(id:string,status:"published"|"delisted",reason:s
   if(!ID.test(id)||!["published","delisted"].includes(status)||reason.length>1000||(status==="delisted"&&!reason.trim()))return null;
   return {productId:id,status,...(reason.trim()?{reason:reason.trim()}:{})};
 }
-const request=async(route:"product-review"|"product-review/decision",body:Record<string,string>|undefined,signal:AbortSignal)=>{
+const request=async(route:"product-review"|"product-review/decision",body:Record<string,string|string[]>|undefined,signal:AbortSignal)=>{
   const r=await fetch("/api/center-qa/"+route,{method:body?"POST":"GET",credentials:"same-origin",cache:"no-store",redirect:"error",
     headers:body?{"Content-Type":"application/json",Accept:"application/json"}:{Accept:"application/json"},body:body?JSON.stringify(body):undefined,signal});
   return {status:r.status,ok:r.ok,payload:await r.json().catch(()=>null)};
 };
 type Choice={product:ReviewProduct;status:"published"|"delisted"};
-export default function CenterQaProductReview({role,sessionId,thai,onExpired,onChanged,primary=false}:{primary?:boolean;role:string;sessionId:string;thai:boolean;onExpired:(value:null)=>void;onChanged?:()=>void}){
+export default function CenterQaProductReview({role,sessionId,thai,onExpired,onChanged,primary=false,mediaReview=false}:{primary?:boolean;mediaReview?:boolean;role:string;sessionId:string;thai:boolean;onExpired:(value:null)=>void;onChanged?:()=>void}){
   const allowed=canViewCenterQaOverview(role);
   const [queue,setQueue]=useState<{user:string;products?:ReviewProduct[];error?:boolean}>({user:""});
   const [revision,setRevision]=useState(0);
   const [choice,setChoice]=useState<Choice|null>(null);
   const [reason,setReason]=useState("");
+  const [reviewedAssets,setReviewedAssets]=useState<string[]|null>(null);
   const [busy,setBusy]=useState(false);
   const [status,setStatus]=useState<"success"|"conflict"|"error"|null>(null);
   const inFlight=useRef(false),mounted=useRef(true);
@@ -46,7 +48,7 @@ export default function CenterQaProductReview({role,sessionId,thai,onExpired,onC
     if(!allowed)return;
     let active=true;
     const ctl=new AbortController(), timer=setTimeout(()=>ctl.abort(),15000);
-    setQueue({user:sessionId});setChoice(null);setReason("");
+    setQueue({user:sessionId});setChoice(null);setReason("");setReviewedAssets(null);
     (async()=>{
       try{
         const r=await request("product-review",undefined,ctl.signal);
@@ -63,9 +65,11 @@ export default function CenterQaProductReview({role,sessionId,thai,onExpired,onC
   async function confirm(){
     if(!allowed||inFlight.current||!choice||(primary&&choice.status==="published"&&choice.product.publishEligible!==true)||queue.user!==sessionId||!queue.products?.some(p=>p.id===choice.product.id))return;
     const body=decisionPayload(choice.product.id,choice.status,reason);if(!body)return;
+    if(primary&&mediaReview&&choice.status==="published"&&reviewedAssets===null)return;
+    const payload={...body,...(primary&&mediaReview&&choice.status==="published"?{reviewedAssets:reviewedAssets!}:{})};
     inFlight.current=true;setBusy(true);setStatus(null);
     try{
-      const r=await request("product-review/decision",body,AbortSignal.timeout(15000));
+      const r=await request("product-review/decision",payload,AbortSignal.timeout(15000));
       if(!mounted.current)return;
       if(r.status===401){onExpired(null);return;}
       if(r.status===409){setStatus("conflict");setRevision(n=>n+1);return;}
@@ -94,13 +98,14 @@ export default function CenterQaProductReview({role,sessionId,thai,onExpired,onC
     {current?.products?current.products.length===0?<p className="text-xs text-slate-600">{primary?t("ไม่มีสินค้าจริงรอตรวจ","No pending marketplace products."):t("ไม่มีสินค้าทดสอบรอตรวจ","No pending test products.")}</p>:
       <ul className="max-h-64 space-y-2 overflow-y-auto">{current.products.map(p=><li key={p.id} className="rounded-squircle-sm border p-2"><p className="break-words font-medium">{p.name}</p><p className="break-words text-xs text-slate-600">{p.shopName} · ฿{(p.price/100).toLocaleString(thai?"th-TH":"en-US",{minimumFractionDigits:2,maximumFractionDigits:2})}</p>
         {primary&&p.publishEligible!==true&&<p className="text-xs text-amber-700">{blockLabel(p.blockedReason)}</p>}
-        <div className="mt-2 flex gap-2"><button type="button" disabled={busy||(primary&&p.publishEligible!==true)} onClick={()=>{setChoice({product:p,status:"published"});setReason("");setStatus(null);}} className="rounded-squircle-sm border px-2 py-1 text-xs text-brand">{t("อนุมัติ","Approve")}</button>
-          <button type="button" disabled={busy} onClick={()=>{setChoice({product:p,status:"delisted"});setReason("");setStatus(null);}} className="rounded-squircle-sm border px-2 py-1 text-xs text-red-700">{t("ปฏิเสธ","Reject")}</button></div></li>)}</ul>:
+        <div className="mt-2 flex gap-2"><button type="button" disabled={busy||(primary&&p.publishEligible!==true)} onClick={()=>{if(choice?.product.id===p.id&&choice.status==="published")return;setChoice({product:p,status:"published"});setReason("");setReviewedAssets(null);setStatus(null);}} className="rounded-squircle-sm border px-2 py-1 text-xs text-brand">{t("อนุมัติ","Approve")}</button>
+          <button type="button" disabled={busy} onClick={()=>{setChoice({product:p,status:"delisted"});setReason("");setReviewedAssets(null);setStatus(null);}} className="rounded-squircle-sm border px-2 py-1 text-xs text-red-700">{t("ปฏิเสธ","Reject")}</button></div></li>)}</ul>:
       current?.error?<p role="alert" className="text-xs text-red-700">{t("ยังอ่านรายการไม่ได้","Queue unavailable.")}</p>:<div role="status" className="flex items-center gap-2 text-xs text-slate-500"><Loader2 className="size-4 animate-spin" aria-hidden/>{t("กำลังอ่านรายการ","Loading queue")}</div>}
     {choice&&<div className="mt-3 rounded-squircle-sm border border-amber-200 bg-amber-50 p-2"><p className="break-words font-medium">{choice.product.name}</p>
       <p className="text-xs text-amber-900">{choice.status==="published"?(primary?t("ยืนยันเผยแพร่สินค้าจริงนี้หรือไม่","Confirm publishing this marketplace product?"):t("ยืนยันเผยแพร่สินค้าทดสอบนี้หรือไม่","Confirm publishing this test product?")):t("ยืนยันปฏิเสธและระบุเหตุผล","Confirm rejection and provide reason.")}</p>
+      {primary&&mediaReview&&choice.status==="published"&&<CenterProductMediaReview key={sessionId+":"+choice.product.id} productId={choice.product.id} sessionId={sessionId} thai={thai} onExpired={onExpired} onReviewed={setReviewedAssets}/>}
       {choice.status==="delisted"&&<textarea aria-label={t("เหตุผลที่ปฏิเสธ","Rejection reason")} maxLength={1000} value={reason} disabled={busy} onChange={e=>setReason(e.target.value)} className="mt-1 w-full rounded-squircle-sm border bg-white px-2 py-1 text-xs"/>}
-      <div className="mt-2 flex gap-2"><button type="button" disabled={busy||!decisionPayload(choice.product.id,choice.status,reason)} onClick={()=>void confirm()} className="rounded-squircle-sm bg-brand px-3 py-1.5 text-xs text-white disabled:opacity-40">{busy?t("กำลังบันทึก","Saving"):t("ยืนยันผล","Confirm decision")}</button><button type="button" disabled={busy} className="rounded-squircle-sm border px-3 py-1.5 text-xs" onClick={()=>setChoice(null)}>{t("ยกเลิก","Cancel")}</button></div>
+      <div className="mt-2 flex gap-2"><button type="button" disabled={busy||!decisionPayload(choice.product.id,choice.status,reason)||(primary&&mediaReview&&choice.status==="published"&&reviewedAssets===null)} onClick={()=>void confirm()} className="rounded-squircle-sm bg-brand px-3 py-1.5 text-xs text-white disabled:opacity-40">{busy?t("กำลังบันทึก","Saving"):t("ยืนยันผล","Confirm decision")}</button><button type="button" disabled={busy} className="rounded-squircle-sm border px-3 py-1.5 text-xs" onClick={()=>setChoice(null)}>{t("ยกเลิก","Cancel")}</button></div>
     </div>}
   </section>;
 }

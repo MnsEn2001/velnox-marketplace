@@ -50,6 +50,7 @@ export default function PortalQaAuth({ portal }: { portal: RolePortal }) {
   const [ready, setReady] = useState(false);
   const [centerProductReview,setCenterProductReview]=useState(false);
   const [primaryReview,setPrimaryReview]=useState(false);
+  const [productMediaReview,setProductMediaReview]=useState(false);
   const [primaryIdentity,setPrimaryIdentity]=useState(false);
   const [carrierTariffs,setCarrierTariffs]=useState(false);
   const [centerOverviewRevision,setCenterOverviewRevision]=useState(0);
@@ -86,6 +87,7 @@ export default function PortalQaAuth({ portal }: { portal: RolePortal }) {
         setReady(available);
         setCenterProductReview(!seller&&available&&d?.productReview===true);
         setPrimaryReview(!seller&&d?.productReviewScope==="primary_marketplace");
+        setProductMediaReview(!seller&&available&&d?.productMediaReview===true);
         setPrimaryIdentity(!seller&&d?.identityScope==="primary_marketplace");
         setCarrierTariffs(!seller&&available&&d?.carrierTariffs===true);
         if (!available) return;
@@ -164,7 +166,7 @@ export default function PortalQaAuth({ portal }: { portal: RolePortal }) {
             {seller&&sellerDataOwner===session.id&&shops?.shops?.length?<SellerQaOrders key={session.id} sessionId={session.id} shops={shops.shops} thai={th} onExpired={()=>{setSession(null);setSellerDataOwner(null);setShops(null);setProducts(null)}}/>:null}
             {!seller&&!primaryIdentity&&<CenterQaOverviewPanel key={centerOverviewRevision} role={session.role} sessionId={session.id} thai={th} onExpired={setSession}/>}
             {!seller&&primaryIdentity&&carrierTariffs&&<CenterPrimaryCarrierTariffs key={session.id} role={session.role} sessionId={session.id} thai={th} onExpired={setSession}/>}
-            {!seller&&centerProductReview&&<CenterQaProductReview primary={primaryReview} role={session.role} sessionId={session.id} thai={th} onExpired={setSession} onChanged={()=>setCenterOverviewRevision(n=>n+1)}/>}
+            {!seller&&centerProductReview&&<CenterQaProductReview primary={primaryReview} mediaReview={productMediaReview} role={session.role} sessionId={session.id} thai={th} onExpired={setSession} onChanged={()=>setCenterOverviewRevision(n=>n+1)}/>}
             {!seller&&<p className="text-xs text-slate-500">{primaryIdentity?txt("แสดงเฉพาะฟังก์ชันที่เปิดใช้งานและได้รับสิทธิ์ การจัดการระบบส่วนอื่นยังไม่เปิด","Only provisioned capabilities are available. Other management functions are not yet enabled."):txt("ยืนยันสิทธิ์และ MFA แล้ว ส่วนเมนูจัดการจะเปิดเมื่อผ่านการทดสอบ API แต่ละส่วน","Session and MFA verified. Management features await dedicated API validation.")}</p>}
             <Button variant="outline" disabled={busy} onClick={logout}>{txt("ออกจากระบบ","Sign out")}</Button>
           </>:

@@ -36,7 +36,7 @@ try{
  await owner.query("CREATE TABLE public.velnox_qa_environment(marker text PRIMARY KEY)");
  await owner.query("INSERT INTO public.velnox_qa_environment VALUES($1)",[qaMarker]);
  await owner.query("CREATE ROLE velnox_center_primary_runtime LOGIN; CREATE ROLE center_qa_fixture_runtime LOGIN");
- const grants=["center_primary_staff_ready(text,text[])","center_primary_staff_begin(text,text,text,text,text)","center_primary_staff_finish(text,uuid,bigint,text)","center_primary_staff_principal(text,text)","center_primary_staff_logout(text,text)","center_primary_product_review_queue(text,text)","center_primary_product_review_decide(text,text,uuid,text,text)"];
+ const grants=["center_primary_staff_ready(text,text[])","center_primary_staff_begin(text,text,text,text,text)","center_primary_staff_finish(text,uuid,bigint,text)","center_primary_staff_principal(text,text)","center_primary_staff_logout(text,text)","center_primary_product_review_queue(text,text)","center_primary_product_review_decide(text,text,uuid,text,text)","center_primary_product_media_list(text,text,uuid)","center_primary_product_media_read(text,text,uuid,uuid)","center_primary_product_review_decide_media(text,text,uuid,text,text,uuid[])"];
  for(const f of grants)await owner.query("GRANT EXECUTE ON FUNCTION public."+f+" TO velnox_center_primary_runtime");
  await owner.query("GRANT USAGE ON SCHEMA public TO velnox_center_primary_runtime, center_qa_fixture_runtime");
  await owner.query("GRANT SELECT(id,email,name,status,role) ON users TO center_qa_fixture_runtime; GRANT EXECUTE ON FUNCTION center_staff_login_user(text) TO center_qa_fixture_runtime; GRANT SELECT,UPDATE(last_totp_counter) ON center_staff_credentials TO center_qa_fixture_runtime; GRANT SELECT,INSERT,UPDATE(revoked_at) ON center_staff_sessions TO center_qa_fixture_runtime; GRANT SELECT,INSERT,UPDATE ON center_staff_login_windows TO center_qa_fixture_runtime; GRANT SELECT ON velnox_qa_environment TO center_qa_fixture_runtime; GRANT EXECUTE ON FUNCTION center_qa_product_review_queue(text,text),center_qa_product_review_decide(text,text,uuid,text,text) TO center_qa_fixture_runtime");
@@ -103,7 +103,7 @@ try{
  assert.equal((await req("overview","GET",undefined,{Cookie:cookie})).status,503);
  assert.equal((await req("product-review","GET",undefined,{Cookie:cookie})).status,403);
  await owner.query("INSERT INTO public.center_primary_product_reviewer_grants(user_id,enabled) VALUES($1,true)",[admin]);
- async function draft(email:string,verified:boolean){
+ async function draft(email:string,verified:boolean,photos=false){
   const stored="$velnox-bcrypt12-hmac-v1$$2a$12$"+".".repeat(53);
   const web=crypto.randomUUID().replaceAll("-","").repeat(2),seller=crypto.randomUUID().replaceAll("-","").repeat(2);
   const id=(await owner.query("SELECT velnox_marketplace_auth.register_buyer($1,'Fixture',$2) id",[email,stored])).rows[0].id;
@@ -111,9 +111,18 @@ try{
   const shop=(await owner.query("SELECT velnox_marketplace_auth.enroll_shop($1,'Local fixture shop') shop",[await hashToken(web)])).rows[0].shop;
   assert((await owner.query("SELECT velnox_marketplace_auth.issue_session($1,$2,$3,'seller-web') ok",[id,stored,await hashToken(seller)])).rows[0].ok);
   const p=(await owner.query("SELECT velnox_marketplace_auth.seller_product_draft($1,$2,'00000000-0000-0000-0000-000000000001','Fixture primary product','',17900,NULL,10) product",[await hashToken(seller),shop.id])).rows[0].product;
+  const assets:string[]=[];
+  if(photos){
+   for(let i=0;i<2;i++){
+    const id=crypto.randomUUID(), digest=await hashToken(seller);
+    assert.equal((await owner.query("SELECT velnox_marketplace_auth.seller_product_media_reserve($1,$2,$3,'image/png',100) value",[digest,p.id,id])).rows[0].value.id,id);
+    assert.equal((await owner.query("SELECT velnox_marketplace_auth.seller_product_media_finish($1,$2,$3,true) value",[digest,p.id,id])).rows[0].value.items.length,i+1);
+    assets.push(id);
+   }
+  }
   await owner.query("SELECT velnox_marketplace_auth.seller_product_change($1,$2,'submit',NULL)",[await hashToken(seller),p.id]);
   if(verified)await owner.query("UPDATE public.sellers SET verification_status='verified' WHERE user_id=$1",[id]);
-  return {id:p.id,user:id};
+  return {id:p.id,user:id,assets};
  }
  const yes=await draft("fixture-primary-seller@example.test",true),no=await draft("fixture-unverified-seller@example.test",false);
  const q=(await json(await req("product-review","GET",undefined,{Cookie:cookie}))).data;
@@ -125,6 +134,55 @@ try{
  assert.equal((await decide(no.id,"delisted","Not verified")).status,200);
  assert.deepEqual((await Promise.all([decide(yes.id,"published"),decide(yes.id,"published")])).map(x=>x.status).sort(),[200,409]);
  assert.equal((await owner.query("SELECT count(*)::int n FROM product_moderation_events WHERE actor_user_id=$1 AND product_id IN ($2,$3)",[admin,yes.id,no.id])).rows[0].n,2);
+ // Only the MFA reviewer can inspect the pending gallery; old RPC cannot bypass it.
+ const gallery=await draft("fixture-gallery@example.test",true,true);
+ const tokenHash=await hashToken(cookie.split("=")[1]!);
+ const listSql="SELECT public.center_primary_product_media_list($1,$2,$3) value";
+ const readSql="SELECT public.center_primary_product_media_read($1,$2,$3,$4) value";
+ const decideSql="SELECT * FROM public.center_primary_product_review_decide_media($1,$2,$3,'published',NULL,$4)";
+ const imageBytes=new Uint8Array(100).fill(42);
+ const mediaEnv:CenterQaEnv={CENTER_PRIMARY_PRODUCT_MEDIA_ENABLED:"1",CENTER_PRIMARY_PRODUCT_MEDIA_BUCKET:{get:async key=>{
+  if(!gallery.assets.some(id=>key==="private/v1/"+gallery.user+"/"+id+".png"))return null;
+  return {size:100,body:new ReadableStream<Uint8Array>({start(c){c.enqueue(imageBytes);c.close();}})};
+ }}};
+ assert.equal((await json(await req("status","GET",undefined,{},mediaEnv))).data.productMediaReview,true);
+ await owner.query("GRANT SELECT(id) ON owned_private_media TO velnox_center_primary_runtime");
+ assert.equal((await json(await req("status","GET",undefined,{},mediaEnv))).data.productMediaReview,false);
+ assert.equal((await req("product-review/media/list","POST",{productId:gallery.id},{Cookie:cookie},mediaEnv)).status,503);
+ await owner.query("REVOKE SELECT(id) ON owned_private_media FROM velnox_center_primary_runtime");
+ assert.equal((await req("product-review/media/list","POST",{productId:gallery.id},{Cookie:cookie})).status,503);
+ assert.equal((await req("product-review/media/list","POST",{productId:gallery.id},{},mediaEnv)).status,401);
+ assert.equal((await req("product-review/media/list","POST",{productId:gallery.id},{Cookie:qaCookie},mediaEnv)).status,401);
+ const requested=await json(await req("product-review/media/list","POST",{productId:gallery.id},{Cookie:cookie},mediaEnv));
+ assert.deepEqual(requested.data.items.map((x:any)=>x.id),gallery.assets);
+ assert(!JSON.stringify(requested).includes("private/v1/"));
+ const image=await req("product-review/media/read","POST",{productId:gallery.id,assetId:gallery.assets[0]},{Cookie:cookie},mediaEnv);
+ assert.equal(image.status,200);assert.equal(image.headers.get("Content-Type"),"image/png");
+ assert.deepEqual(new Uint8Array(await image.arrayBuffer()),imageBytes);
+ assert.equal((await req("product-review/media/read","POST",{productId:gallery.id,assetId:crypto.randomUUID()},{Cookie:cookie},mediaEnv)).status,404);
+ assert.equal((await req("product-review/media/read","POST",{productId:gallery.id,assetId:gallery.assets[0]},{Cookie:cookie,Origin:"https://velshop.pages.dev"},mediaEnv)).status,403);
+ assert.equal((await req("product-review/decision","POST",{productId:gallery.id,status:"published"},{Cookie:cookie},mediaEnv)).status,400);
+ assert.equal((await req("product-review/decision","POST",{productId:gallery.id,status:"published",reviewedAssets:[gallery.assets[0]]},{Cookie:cookie},mediaEnv)).status,409);
+ const list=await primaryPool.query(listSql,[marker,tokenHash,gallery.id]);
+ assert.deepEqual(list.rows[0].value.items.map((x:any)=>x.id),gallery.assets);
+ assert.equal((await primaryPool.query(readSql,[marker,tokenHash,gallery.id,gallery.assets[0]])).rows[0].value.contentType,'image/png');
+ assert.equal((await primaryPool.query(readSql,[marker,tokenHash,gallery.id,crypto.randomUUID()])).rows[0].value,null);
+ assert.equal((await owner.query("SELECT public.primary_product_media_read($1) value",[gallery.assets[0]])).rows[0].value,null);
+ await assert.rejects(primaryPool.query(listSql,[marker,"a".repeat(64),gallery.id]),{code:"42501"});
+ await assert.rejects(qaPool.query(listSql,[marker,tokenHash,gallery.id]),{code:"42501"});
+ assert.equal((await decide(gallery.id,"published")).status,409);
+ await assert.rejects(primaryPool.query(decideSql,[marker,tokenHash,gallery.id,[gallery.assets[1],gallery.assets[0]]]),{code:"P0001"});
+ await assert.rejects(primaryPool.query(decideSql,[marker,tokenHash,gallery.id,[gallery.assets[0]]]),{code:"P0001"});
+ const response=await req("product-review/decision","POST",{productId:gallery.id,status:"published",reviewedAssets:gallery.assets},{Cookie:cookie},mediaEnv);
+ assert.equal(response.status,200);
+ const approval={rows:[(await json(response)).data]};
+ assert.equal(approval.rows[0].status,"published");
+ assert.deepEqual((await owner.query("SELECT reviewed_asset_ids FROM center_product_media_review_events WHERE audit_id=$1",[approval.rows[0].auditId])).rows[0].reviewed_asset_ids,gallery.assets);
+ assert.equal((await primaryPool.query(listSql,[marker,tokenHash,gallery.id])).rows[0].value,null);
+ assert.equal((await primaryPool.query(readSql,[marker,tokenHash,gallery.id,gallery.assets[0]])).rows[0].value,null);
+ assert.equal((await req("product-review/media/read","POST",{productId:gallery.id,assetId:gallery.assets[0]},{Cookie:cookie},mediaEnv)).status,404);
+ assert.equal((await owner.query("SELECT public.primary_product_media_read($1) value",[gallery.assets[0]])).rows[0].value.contentType,'image/png');
+ await assert.rejects(primaryPool.query("SELECT * FROM center_product_media_review_events"),{code:"42501"});
  await assert.rejects(primaryPool.query("SELECT * FROM users"),{code:"42501"});
  await assert.rejects(primaryPool.query("SELECT * FROM center_primary_staff_credentials"),{code:"42501"});
  await assert.rejects(primaryPool.query("INSERT INTO center_primary_operator_grants(user_id,enabled) VALUES($1,true)",[invalid]),{code:"42501"});
@@ -132,6 +190,7 @@ try{
  await assert.rejects(primaryPool.query("UPDATE products SET status='published'"),{code:"42501"});
  await owner.query("UPDATE public.center_primary_product_reviewer_grants SET enabled=false WHERE user_id=$1",[admin]);
  assert.equal((await req("product-review","GET",undefined,{Cookie:cookie})).status,403);
+ assert.equal((await req("product-review/media/list","POST",{productId:gallery.id},{Cookie:cookie},mediaEnv)).status,403);
  assert.equal((await req("me","GET",undefined,{Cookie:cookie})).status,200);
  await owner.query("UPDATE public.center_primary_operator_grants SET enabled=false WHERE user_id=$1",[admin]);
  await owner.query("UPDATE public.center_primary_operator_grants SET enabled=true WHERE user_id=$1",[admin]);
@@ -142,5 +201,5 @@ try{
  assert.equal((await req("me","GET",undefined,{Cookie:leadCookie})).status,401);
  assert.equal((await req("logout","POST",{},{Cookie:leadCookie})).status,200);
  Object.defineProperty(subtle,"deriveBits",{configurable:true,value:derive});
- console.log("PASS real primary Center human MFA via actual Pages gateway + private Worker + disposable PostgreSQL: separate marker/keys/runtime, bcrypt12, challenge and TOTP replay race, verified email and explicit grants, QA denied, moderation KYC and audit, revocation and no raw tables ("+migrations+")");
+ console.log("PASS real primary Center human MFA via actual Pages gateway + private Worker + disposable PostgreSQL: separate marker/keys/runtime, bcrypt12, challenge and TOTP replay race, verified email and explicit grants, QA denied, moderation KYC and audit, private gallery, ordered-ID publication and revocation, no raw tables ("+migrations+")");
 }finally{for(const p of pools)await p.end();await owner.end();}

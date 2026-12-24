@@ -6,5 +6,5 @@
   "compatibility_flags": ["nodejs_compat"],
   "workers_dev": false,
   "preview_urls": false,
-  "vars": {"ENVIRONMENT": "qa", "CENTER_QA_ENABLED": "0", "CENTER_QA_MACHINE_CREDENTIALS": "0"}
+  "vars": {"ENVIRONMENT": "qa", "CENTER_QA_ENABLED": "0", "CENTER_QA_MACHINE_CREDENTIALS": "0", "CENTER_PRIMARY_PRODUCT_MEDIA_ENABLED": "0"}
 }
