@@ -32,6 +32,7 @@ import {
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link, useLocation } from "react-router";
 import {primaryDeliveryPreview,primaryPreviewMessage,type PrimaryDeliveryPreview} from "@/lib/primary-delivery-preview";
+import {checkoutAvailable,checkoutOrder,checkoutQuote,checkoutRequest,PrimaryCheckoutError,type PrimaryQuote} from "@/lib/primary-checkout";
 import { toast } from "@velnox/shared/lib/flash-toast";
 
 /* ── Types ─────────────────────────────────────────────────────────────── */
@@ -374,6 +375,17 @@ function PrimaryCheckoutPreview(){
  const [answer,setAnswer]=useState<{key:string;signature:string;preview:PrimaryDeliveryPreview}|null>(null);
  const [failure,setFailure]=useState("");
  const [busy,setBusy]=useState(false);
+ const [payReady,setPayReady]=useState(false),[acceptTest,setAcceptTest]=useState(false);
+ const [quote,setQuote]=useState<{signature:string;value:PrimaryQuote}|null>(null);
+ const [payError,setPayError]=useState(""),[payBusy,setPayBusy]=useState(false);
+ const payRef=useRef(false);
+ const pendingKey="velnox.primary.checkout.pendingQuote";
+ const [pending,setPending]=useState<string|null>(()=>{try{const id=sessionStorage.getItem(pendingKey);return id&&/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(id)?id:null;}catch{return null;}});
+ const remember=(id:string|null)=>{setPending(id);try{if(id)sessionStorage.setItem(pendingKey,id);else sessionStorage.removeItem(pendingKey);}catch{}};
+
+ useEffect(()=>{const c=new AbortController();setPayReady(false);checkoutRequest("status",undefined,c.signal)
+  .then(v=>{if(!c.signal.aborted)setPayReady(checkoutAvailable(v));}).catch(()=>{});return()=>c.abort();},[retry]);
+
  useEffect(()=>{
   const controller=new AbortController();setAddressError(false);setAddresses(null);
   fetch("/api/auth/provisional/commerce/addresses",{credentials:"same-origin",cache:"no-store",redirect:"error",signal:controller.signal})
@@ -414,6 +426,35 @@ function PrimaryCheckoutPreview(){
  // The serialized request/selection is the exact preview identity.
  },[signature,retry]);
  const total=final&&!busy&&!failure&&final.total!==null?final:null;
+ const payable=quote?.signature===signature?quote.value:null;
+ const makeQuote=async()=>{
+  if(payRef.current||pending||!payReady||!acceptTest||!total||!payload)return;
+  payRef.current=true;setPayBusy(true);setPayError("");
+  try{
+    const v=checkoutQuote(await checkoutRequest("quote",{...payload,selections:Object.entries(choices).map(([shopId,offerId])=>({shopId,offerId})),acceptPaymentTestOnly:true}));
+    if(!v)throw Error("Quote unavailable");
+    setQuote({signature,value:v});
+  }catch{setPayError("ไม่สามารถยืนยันราคาได้ กรุณาตรวจสอบค่าจัดส่งแล้วลองใหม่");}
+  finally{payRef.current=false;setPayBusy(false);}
+ };
+ const startPay=async()=>{
+  const quoteId=pending??payable?.quoteId;
+  if(payRef.current||!payReady||!acceptTest||!quoteId)return;
+  payRef.current=true;setPayBusy(true);setPayError("");remember(quoteId);
+  try{
+    const o=checkoutOrder(await checkoutRequest("start",{quoteId,acceptPaymentTestOnly:true}));
+    if(!o)throw Error("Checkout unavailable");
+    remember(null);
+    if(o.checkoutUrl){window.location.assign(o.checkoutUrl);return;}
+    window.location.assign("/checkout/return?batchId="+encodeURIComponent(o.id));
+  }catch(e){
+    if(e instanceof PrimaryCheckoutError&&["QUOTE_INVALID","QUOTE_CHANGED","OFFER_UNAVAILABLE","STOCK_UNAVAILABLE","CART_CHANGED"].includes(e.code)){remember(null);setQuote(null);setRetry(n=>n+1);setPayError("ข้อมูลราคาเปลี่ยนหรือหมดอายุ กรุณาตรวจสอบยอดใหม่");}
+    else setPayError("ยังเปิดการชำระเงินไม่ได้ กรุณาลองรายการเดิมอีกครั้ง ไม่ต้องสร้างคำสั่งซื้อใหม่");
+  }
+  finally{payRef.current=false;setPayBusy(false);}
+ };
+ const displayed=payable?.preview??total;
+
  return <div className="min-h-screen bg-background text-slate-900"><ShopHeader/>
   <main className="mx-auto w-full max-w-6xl space-y-4 px-4 py-5 sm:px-6 sm:py-10">
    <div className="flex items-center gap-2"><Button asChild variant="ghost" size="icon"><Link to="/cart" aria-label={t("checkout.backToCart")}><ArrowLeft className="size-4"/></Link></Button><h1 className="text-xl font-bold sm:text-2xl">{t("checkout.title")}</h1></div>
@@ -423,22 +464,26 @@ function PrimaryCheckoutPreview(){
       <h2 className="mb-3 flex items-center gap-2 font-semibold"><MapPin className="size-4 text-brand"/>{t("checkout.compactAddress")}</h2>
       {addresses===null?<Skeleton className="h-20 rounded-xl"/>:addressError?<><p role="alert">{t("checkout.addressLoadFailed")}</p><Button variant="outline" onClick={()=>setRetry(n=>n+1)}>{t("common.retry")}</Button></>:
        addresses.length===0?<Link className="text-brand underline" to="/addresses">{t("checkout.addAddress")}</Link>:
-       <fieldset className="space-y-2">{addresses.map(a=><label key={a.id} className="flex cursor-pointer items-start gap-3 rounded-lg border p-3"><input className="mt-1" type="radio" name="primary-address" checked={a.id===address} onChange={()=>setAddress(a.id)}/><span className="min-w-0 break-words"><span className="block font-medium">{a.recipientName} · {a.phone}</span><span className="text-sm text-slate-600">{formatAddress(a)}</span></span></label>)}</fieldset>}
+       <fieldset className="space-y-2">{addresses.map(a=><label key={a.id} className="flex cursor-pointer items-start gap-3 rounded-lg border p-3"><input className="mt-1" type="radio" name="primary-address" checked={a.id===address} disabled={payBusy||!!pending} onChange={()=>{setQuote(null);setAddress(a.id);}}/><span className="min-w-0 break-words"><span className="block font-medium">{a.recipientName} · {a.phone}</span><span className="text-sm text-slate-600">{formatAddress(a)}</span></span></label>)}</fieldset>}
      </section>
      <section className="rounded-xl border border-slate-200 bg-white p-4"><h2 className="mb-3 font-semibold"><ShoppingBag className="mr-2 inline size-4"/>รายการสินค้า</h2>
       {buy?<p className="text-sm">{nav.buyNowItem?.name??"สินค้าที่เลือกซื้อ"} × {quantity}</p>:syncing?<p>กำลังตรวจสอบตะกร้า…</p>:!validCart?<Link className="text-brand underline" to="/cart">กลับไปตรวจสอบสินค้าในตะกร้า</Link>:<ul className="space-y-2 text-sm">{selected.map(line=><li key={line.id} className="flex justify-between gap-3"><span className="min-w-0 break-words">{line.name}</span><span className="shrink-0">× {line.qty}</span></li>)}</ul>}
      </section>
      <section className="min-w-0 rounded-xl border border-slate-200 bg-white p-4">
-      {options?<BuyerDeliverySelector shops={options.shops} choices={choices} onChoose={(shopId,offerId)=>setChoice({key,map:{...choices,[shopId]:offerId}})} t={t} disabled={busy} testOnly={false}/>:<h2 className="font-semibold">{t("checkout.chooseCarrier")}</h2>}
+      {options?<BuyerDeliverySelector shops={options.shops} choices={choices} onChoose={(shopId,offerId)=>{setQuote(null);setChoice({key,map:{...choices,[shopId]:offerId}})}} t={t} disabled={busy||payBusy||!!pending} testOnly={false}/>:<h2 className="font-semibold">{t("checkout.chooseCarrier")}</h2>}
       {busy&&<p role="status" className="mt-2 flex gap-2 text-sm text-slate-600"><Loader2 className="size-4 animate-spin"/>กำลังตรวจสอบค่าจัดส่ง</p>}
       {failure&&<div role="alert" className="mt-2 space-y-2 text-sm text-rose-700"><p>{failure}</p><Button variant="outline" onClick={()=>setRetry(n=>n+1)}>{t("common.retry")}</Button></div>}
       {!payload&&!failure&&<p className="mt-2 text-sm text-slate-500">เลือกที่อยู่และสินค้าที่ต้องการก่อนตรวจสอบค่าจัดส่ง</p>}
      </section>
     </div>
     <section className="self-start rounded-xl border border-slate-200 bg-white p-4"><h2 className="mb-3 font-semibold">สรุปยอดจากระบบ</h2>
-     {total?<dl className="space-y-2 text-sm"><div className="flex justify-between"><dt>ค่าสินค้า</dt><dd>฿{total.subtotal}</dd></div><div className="flex justify-between"><dt>ค่าส่ง</dt><dd>฿{total.shippingTotal}</dd></div><div className="flex justify-between"><dt>ส่วนลดจากการปัดเศษ</dt><dd>฿{total.discount}</dd></div><div className="flex justify-between border-t pt-2 text-base font-bold"><dt>ยอดรวม</dt><dd>฿{total.total}</dd></div></dl>:<p className="text-sm text-slate-500">เลือกขนส่งครบทุกร้านเพื่อดูยอดรวม</p>}
-     <p className="my-4 rounded-lg bg-amber-50 p-3 text-sm text-amber-900">ยอดนี้เป็นการตรวจสอบเบื้องต้น ยังไม่จองสต็อก สร้างคำสั่งซื้อ หรือเปิดชำระเงิน</p>
-     <Button disabled className="w-full">ระบบชำระเงินยังไม่พร้อม</Button>
+     {displayed?<dl className="space-y-2 text-sm"><div className="flex justify-between"><dt>ค่าสินค้า</dt><dd>฿{displayed.subtotal}</dd></div><div className="flex justify-between"><dt>ค่าส่ง</dt><dd>฿{displayed.shippingTotal}</dd></div><div className="flex justify-between"><dt>ส่วนลดจากการปัดเศษ</dt><dd>฿{displayed.discount}</dd></div><div className="flex justify-between border-t pt-2 text-base font-bold"><dt>ยอดรวม</dt><dd>฿{displayed.total}</dd></div></dl>:<p className="text-sm text-slate-500">เลือกขนส่งครบทุกร้านเพื่อดูยอดรวม</p>}
+     {payReady?<><p className="my-4 rounded-lg bg-amber-50 p-3 text-sm text-amber-900">จำลองการชำระเงินด้วย Stripe Sandbox เท่านั้น ไม่ตัดเงินจริง</p>
+      <label className="flex items-start gap-2 text-sm mb-3"><input type="checkbox" checked={acceptTest} disabled={payBusy} onChange={e=>setAcceptTest(e.target.checked)}/>ฉันเข้าใจว่าเป็นการชำระเงินทดสอบ</label>
+      {(pending||payable)?<><p className="text-sm mb-2">{pending?"มีรายการที่ยังรอตรวจสอบ กรุณาดำเนินการรายการเดิม":"ตรวจสอบยอดรวมจากระบบก่อนยืนยันคำสั่งซื้อ"}</p><Button className="w-full" disabled={payBusy||!acceptTest} onClick={startPay}>{pending?"ดำเนินการรายการเดิม":"ยืนยันและชำระเงินทดสอบ"}</Button></>:<Button className="w-full" disabled={payBusy||!acceptTest||!total} onClick={makeQuote}>ตรวจสอบยอดก่อนสั่งซื้อ</Button>}
+      {payError&&<p role="alert" className="text-sm text-rose-700 mt-2">{payError}</p>}
+      </>:<><p className="my-4 rounded-lg bg-amber-50 p-3 text-sm text-amber-900">ยอดนี้เป็นการตรวจสอบเบื้องต้น ยังไม่จองสต็อก สร้างคำสั่งซื้อ หรือเปิดชำระเงิน</p>
+     <Button disabled className="w-full">ระบบชำระเงินยังไม่พร้อม</Button></>}
     </section>
    </div>
   </main><ShopFooter/></div>;

@@ -24,9 +24,11 @@ export class SandboxCheckoutService {
  private readonly shipping:BuyerShippingService;
  constructor(private readonly db:IDatabaseClient,private readonly mode:"legacy-qa"|"primary"="legacy-qa"){this.shipping=new BuyerShippingService(db,mode==="legacy-qa");}
  private async lookup(userId:string,quoteId:string){
-  return (await this.db.query<BatchRow>("SELECT * FROM sandbox_checkout_batches WHERE user_id=$1 AND quote_id=$2 AND is_test",[userId,quoteId])).rows[0];
+  return (await this.db.query<BatchRow>("SELECT * FROM sandbox_checkout_batches WHERE user_id=$1 AND quote_id=$2 AND is_test AND EXISTS(SELECT 1 FROM buyer_shipping_quotes q WHERE q.id=sandbox_checkout_batches.quote_id AND q.is_test=$3 AND coalesce(q.breakdown->>'contract','')<>'primary_checkout_v1')",[userId,quoteId,this.mode==="legacy-qa"])).rows[0];
  }
  async prepare(userId:string,quoteId:string):Promise<SandboxBatch>{
+  const marker=(await this.db.query<{contract:string|null}>("SELECT breakdown->>'contract' AS contract FROM buyer_shipping_quotes WHERE id=$1 AND user_id=$2",[quoteId,userId])).rows[0];
+  if(marker?.contract==="primary_checkout_v1")fail("QUOTE_INVALID","Use primary checkout.");
   const existing=await this.lookup(userId,quoteId);
   if(existing)return asBatch(existing);
   try{
@@ -95,7 +97,7 @@ export class SandboxCheckoutService {
  async attachSession(userId:string,batchId:string,session:SandboxSession):Promise<void>{
   if(!/^cs_test_[A-Za-z0-9_]+$/.test(session.sessionId))fail("SESSION_INVALID","Sandbox session required.");
   await this.db.transaction(async tx=>{
-   const b=(await tx.query<BatchRow>("SELECT * FROM sandbox_checkout_batches WHERE user_id=$1 AND id=$2 AND is_test FOR UPDATE",[userId,batchId])).rows[0];
+   const b=(await tx.query<BatchRow>("SELECT * FROM sandbox_checkout_batches WHERE user_id=$1 AND id=$2 AND is_test AND EXISTS(SELECT 1 FROM buyer_shipping_quotes q WHERE q.id=sandbox_checkout_batches.quote_id AND q.is_test=$3 AND coalesce(q.breakdown->>'contract','')<>'primary_checkout_v1') FOR UPDATE",[userId,batchId,this.mode==="legacy-qa"])).rows[0];
    if(!b)fail("BATCH_NOT_FOUND","Checkout not found.",404);
    if(b.stripe_session_id===session.sessionId)return;
    if(b.status!=="reserved"||b.stripe_session_id!==null)fail("SESSION_CONFLICT","Checkout already has a session.");
@@ -104,7 +106,7 @@ export class SandboxCheckoutService {
  }
  /** Ownership-scoped status, independent of the redirect query string. */
  async status(userId:string,batchId:string){
-  const b=(await this.db.query<BatchRow>("SELECT * FROM sandbox_checkout_batches WHERE user_id=$1 AND id=$2 AND is_test",[userId,batchId])).rows[0];
+  const b=(await this.db.query<BatchRow>("SELECT * FROM sandbox_checkout_batches WHERE user_id=$1 AND id=$2 AND is_test AND EXISTS(SELECT 1 FROM buyer_shipping_quotes q WHERE q.id=sandbox_checkout_batches.quote_id AND q.is_test=$3 AND coalesce(q.breakdown->>'contract','')<>'primary_checkout_v1')",[userId,batchId,this.mode==="legacy-qa"])).rows[0];
   return b?{...asBatch(b),status:b.status}:null;
  }
 
@@ -113,7 +115,7 @@ export class SandboxCheckoutService {
   */
  async applyVerifiedEvent(event:VerifiedSandboxEvent):Promise<"duplicate"|"recorded">{
   return this.db.transaction(async tx=>{
-   const batch=(await tx.query<BatchRow>(`SELECT * FROM sandbox_checkout_batches WHERE id=$1 AND is_test FOR UPDATE`,[event.batchId])).rows[0];
+   const batch=(await tx.query<BatchRow>(`SELECT * FROM sandbox_checkout_batches WHERE id=$1 AND is_test AND EXISTS(SELECT 1 FROM buyer_shipping_quotes q WHERE q.id=sandbox_checkout_batches.quote_id AND q.is_test=$2 AND coalesce(q.breakdown->>'contract','')<>'primary_checkout_v1') FOR UPDATE`,[event.batchId,this.mode==="legacy-qa"])).rows[0];
    if(!batch||batch.stripe_session_id!==event.sessionId||batch.currency!==event.currency||Number(batch.amount_satang)!==event.amountSatang)
     fail("EVENT_MISMATCH","No matched sandbox checkout.");
    const receipt=await tx.query(`INSERT INTO sandbox_checkout_events(event_id,batch_id,event_type,stripe_session_id)

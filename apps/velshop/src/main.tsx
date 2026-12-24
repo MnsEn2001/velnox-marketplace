@@ -75,6 +75,7 @@ function SandboxReturn({children}:{children:React.ReactNode}){
 }
 const ShopCart = lazy(() => import("@/pages/ShopCart"));
 const ShopCheckout = lazy(() => import("@/pages/ShopCheckout"));
+const ShopPrimaryCheckoutReturn = lazy(() => import("@/pages/ShopPrimaryCheckoutReturn"));
 const ShopCheckoutSuccess = lazy(() => import("@/pages/ShopCheckoutSuccess"));
 const ShopCheckoutCancel = lazy(() => import("@/pages/ShopCheckoutCancel"));
 const MyOrders = lazy(() => import("@/pages/MyOrders"));
@@ -123,6 +124,7 @@ createRoot(document.getElementById("root")!).render(
               </RequireAuth>
             }
           />
+          <Route path="/checkout/return" element={<RequireAuth><ShopPrimaryCheckoutReturn/></RequireAuth>} />
           <Route path="/checkout/success" element={<ShopCheckoutSuccess />} />
           <Route path="/checkout/cancel" element={<ShopCheckoutCancel />} />
           <Route
