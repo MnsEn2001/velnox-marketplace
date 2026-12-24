@@ -34,7 +34,7 @@ class PrimaryChatTest {
         val api=PrimaryCustomerApi(OkHttpClient.Builder().addInterceptor{chain->
             val req=chain.request();calls++
             assertTrue(req.url.toString().startsWith("https://velshop.pages.dev/api/mobile-auth/provisional/commerce/chat/"))
-            assertEquals("Bearer "+token,req.header("Authorization"));assertNull(req.header("Origin"));assertNull(req.header("Cookie"))
+            assertEquals("Bearer "+token,req.header("Authorization"));assertEquals(owner,req.header("X-Velnox-Chat-Owner"));assertNull(req.header("Origin"));assertNull(req.header("Cookie"))
             if(req.body!=null){val buffer=Buffer();req.body!!.writeTo(buffer);bodies.add(buffer.readUtf8())}
             val value=when(calls){
                 1->{assertEquals("/api/mobile-auth/provisional/commerce/chat/threads/start",req.url.encodedPath);assertEquals(shop,JSONObject(bodies.last()).getString("shopId"));JSONObject().put("thread",row())}
@@ -45,14 +45,15 @@ class PrimaryChatTest {
             }
             Response.Builder().request(req).protocol(Protocol.HTTP_1_1).code(if(calls==4)503 else 200).message("fixture").body(JSONObject().put("success",true).put("data",value).toString().toResponseBody("application/json".toMediaType())).build()
         }.build()){owner}
-        assertTrue(api.primaryChatStart(token,shop) is CustomerResult.Ok)
-        assertTrue(api.primaryChatThreads(token,thread) is CustomerResult.Ok)
-        assertTrue(api.primaryChatMessages(token,thread) is CustomerResult.Ok)
-        assertTrue(api.primaryChatSend(token,thread,client,"ทดสอบ") is CustomerResult.Failed)
-        assertTrue(api.primaryChatSend(token,thread,client,"ทดสอบ") is CustomerResult.Ok)
+        assertTrue(api.primaryChatStart(token,owner,shop) is CustomerResult.Ok)
+        assertTrue(api.primaryChatThreads(token,owner,thread) is CustomerResult.Ok)
+        assertTrue(api.primaryChatMessages(token,owner,thread) is CustomerResult.Ok)
+        assertTrue(api.primaryChatSend(token,owner,thread,client,"ทดสอบ") is CustomerResult.Failed)
+        assertTrue(api.primaryChatSend(token,owner,thread,client,"ทดสอบ") is CustomerResult.Ok)
         assertEquals(bodies[1],bodies[2])
-        assertTrue(api.primaryChatThreads(token) is CustomerResult.Failed)
-        assertTrue(api.primaryChatStart(token,"slug") is CustomerResult.Failed)
+        assertTrue(api.primaryChatThreads(token,owner) is CustomerResult.Failed)
+        assertTrue(api.primaryChatStart(token,buyer,shop) is CustomerResult.Failed)
+        assertTrue(api.primaryChatStart(token,owner,"slug") is CustomerResult.Failed)
         assertEquals(6,calls)
     }
 }

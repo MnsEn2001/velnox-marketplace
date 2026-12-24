@@ -38,9 +38,9 @@ export function sent(x:unknown,id:string,side:Side,client:string,body:string){co
 export function mergeById<T extends{id:string}>(fresh:T[],old:T[]):T[]{const seen=new Set(fresh.map(x=>x.id));return [...fresh,...old.filter(x=>!seen.has(x.id))];}
 const base=(side:Side)=>side==="seller"?"/api/auth/provisional-seller":"/api/auth/provisional";
 const origin=(side:Side)=>side==="seller"?"https://velseller.pages.dev":"https://velshop.pages.dev";
-async function request(side:Side,path:string,signal:AbortSignal,body?:object):Promise<unknown>{
+async function request(side:Side,path:string,signal:AbortSignal,body?:object,expected?:string):Promise<unknown>{
  if(window.location.origin!==origin(side))throw new ChatAccessError("Wrong site");
- const r=await fetch(base(side)+path,{method:body?"POST":"GET",credentials:"same-origin",cache:"no-store",redirect:"error",signal:AbortSignal.any([signal,AbortSignal.timeout(15000)]),headers:body?{"Content-Type":"application/json"}:undefined,body:body?JSON.stringify(body):undefined});
+ const r=await fetch(base(side)+path,{method:body?"POST":"GET",credentials:"same-origin",cache:"no-store",redirect:"error",signal:AbortSignal.any([signal,AbortSignal.timeout(15000)]),headers:{...(body?{"Content-Type":"application/json"}:{}),...(expected?{"X-Velnox-Chat-Owner":expected}:{})},body:body?JSON.stringify(body):undefined});
  if(r.status===401||r.status===403)throw new ChatAccessError("Session unavailable");
  if(!r.ok)throw new ChatApiError(r.status);
  return r.json();
@@ -54,7 +54,8 @@ export async function chatIdentity(side:Side,signal:AbortSignal):Promise<string>
 }
 export async function chatRequest(side:Side,identity:string,path:string,signal:AbortSignal,body?:object):Promise<unknown>{
  if(await chatIdentity(side,signal)!==identity)throw new ChatAccessError("Account changed");
- const data=await request(side,(side==="buyer"?"/commerce":"")+"/chat/"+path,signal,body);
+ if(!chatId(identity))throw new ChatAccessError("Invalid owner");
+ const data=await request(side,(side==="buyer"?"/commerce":"")+"/chat/"+path,signal,body,identity);
  if(await chatIdentity(side,signal)!==identity)throw new ChatAccessError("Account changed");
  return data;
 }

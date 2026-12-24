@@ -49,7 +49,7 @@ fun PrimaryMessagesScreen(owner:String,onOpenThread:(String)->Unit,onBrowseProdu
     suspend fun load(more:Boolean=false){
         if(busy||!foreground)return
         val anchor=if(more)cursor?:return else null;busy=true
-        try{when(val r=repo.call{a,t->a.primaryChatThreads(t,anchor)}){
+        try{when(val r=repo.call{a,t->a.primaryChatThreads(t,owner,anchor)}){
             is CustomerResult.Ok->{if(anchor!=null&&r.value.nextCursor==anchor){rows=emptyList();cursor=null;loaded=false;failed=true}
                 else{rows=if(more)merge(rows,r.value.items){it.id}.take(300) else r.value.items;cursor=r.value.nextCursor;loaded=true;failed=false}}
             else->{rows=emptyList();cursor=null;loaded=false;failed=true}
@@ -80,7 +80,7 @@ fun PrimaryChatStartScreen(owner:String,shop:String,onThread:(String)->Unit,onBa
     var completed by remember{mutableStateOf(false)}
     LaunchedEffect(lifecycle,retry){lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED){
         if(completed)return@repeatOnLifecycle
-        failed=false;when(val r=repo.call{a,t->a.primaryChatStart(t,shop)}){
+        failed=false;when(val r=repo.call{a,t->a.primaryChatStart(t,owner,shop)}){
             is CustomerResult.Ok->{completed=true;onThread(r.value.id)}
             else->failed=true
         }
@@ -105,7 +105,7 @@ fun PrimaryConversationScreen(owner:String,threadId:String,onBack:()->Unit){
     suspend fun load(more:Boolean=false){
         if(!foreground||busy||sending)return
         val anchor=if(more)cursor?:return else null;busy=true
-        try{when(val r=repo.call{a,t->a.primaryChatMessages(t,threadId,anchor)}){
+        try{when(val r=repo.call{a,t->a.primaryChatMessages(t,owner,threadId,anchor)}){
             is CustomerResult.Ok->{if(anchor!=null&&r.value.nextCursor==anchor){clear();failed=true}
                 else{thread=r.value.thread;rows=if(more)merge(rows,r.value.items){it.id}.take(500) else if(older)merge(r.value.items,rows){it.id}.take(500) else r.value.items
                     if(more){older=true;cursor=r.value.nextCursor}else if(!older)cursor=r.value.nextCursor
@@ -118,7 +118,7 @@ fun PrimaryConversationScreen(owner:String,threadId:String,onBack:()->Unit){
         val client=retry?.takeIf{it.first==text}?.second?:UUID.randomUUID().toString()
         retry=text to client;sending=true;sendFailed=false
         sendJob=scope.launch{
-            try{when(val r=repo.call{a,t->a.primaryChatSend(t,threadId,client,text)}){
+            try{when(val r=repo.call{a,t->a.primaryChatSend(t,owner,threadId,client,text)}){
                 is CustomerResult.Ok->{rows=merge(listOf(r.value),rows){it.id}.take(500);retry=null;draft=""}
                 is CustomerResult.Failed->{sendFailed=true;if(r.error==CustomerError.Unauthorized||r.error==CustomerError.NotFound){clear();failed=true}}
             }}finally{sending=false}
