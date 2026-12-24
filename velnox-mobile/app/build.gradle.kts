@@ -13,8 +13,8 @@ android {
         applicationId = "com.velnox.app"
         minSdk = 26
         targetSdk = 35
-        versionCode = 17
-        versionName = "1.0.16"
+        versionCode = 18
+        versionName = "1.0.17"
         // Primary marketplace identity/commerce for every install; server gates remain authoritative.
         buildConfigField("boolean", "PRIMARY_MARKETPLACE_MODE", "true")
 

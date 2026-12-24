@@ -75,23 +75,31 @@ private fun PrimaryDeliveryPreviewContent(cartIds:List<String>?,buyNow:CheckoutL
         testReady=false
         if(testDelivery&&owner!=null)testReady=when(val r=repository.call{api,t->api.testPurchaseAvailable(t,owner)}){is CustomerResult.Ok->r.value;else->false}
     }
-    LaunchedEffect(retry){checkoutReady=when(val result=repository.call{api,t->api.primaryCheckoutAvailable(t)}){is CustomerResult.Ok->result.value;else->false}}
+    LaunchedEffect(retry,owner){
+        checkoutReady=false
+        val fence=repository.captureFence(owner,true)?:return@LaunchedEffect
+        checkoutReady=when(val result=repository.callScoped(fence){api,t->api.primaryCheckoutAvailable(t)}){
+            is CustomerResult.Ok->result.value&&app.session.state.user?.id==owner
+            else->false
+        }
+    }
     val addresses=AddressBookState.addresses.toList()
-    LaunchedEffect(Unit){AddressBookState.load(repository)}
+    LaunchedEffect(owner){AddressBookState.load(repository,owner)}
     LaunchedEffect(addresses){
         if(addresses.none{it.id==addressId}){
             addressId=(addresses.firstOrNull{it.isDefault}?:addresses.firstOrNull())?.id
             choices=emptyMap();preview=null;shops=emptyList()
         }
     }
-    LaunchedEffect(addressId,cartIds,buyNow,choices,retry,testDelivery) {
+    LaunchedEffect(addressId,cartIds,buyNow,choices,retry,testDelivery,owner) {
         val id=addressId
         preview=null;error=null;finalQuote=null
-        if(id==null||(cartIds.isNullOrEmpty()&&buyNow==null))return@LaunchedEffect
+        if(id==null||(cartIds.isNullOrEmpty()&&buyNow==null)){busy=false;return@LaunchedEffect}
+        val fence=repository.captureFence(owner,true)?:run{busy=false;return@LaunchedEffect}
         busy=true
         val query=DeliveryPreviewRequest(id,cartIds,buyNow,choices.map{DeliverySelection(it.key,it.value)},testDelivery)
         try{
-            when(val result=repository.call{api,token->api.deliveryPreview(token,query)}){
+            when(val result=repository.callScoped(fence){api,token->api.deliveryPreview(token,query)}){
                 is CustomerResult.Ok->{preview=result.value;shops=result.value.shops}
                 is CustomerResult.Failed->{preview=null;shops=emptyList();error=result.message?:if(result.error==CustomerError.Unauthorized)"UNAUTHORIZED" else "UNAVAILABLE"}
             }
@@ -196,29 +204,30 @@ private fun PrimaryDeliveryPreviewContent(cartIds:List<String>?,buyNow:CheckoutL
                 order?.let{Text("สถานะคำสั่งซื้อ: "+it.status+" · ฿"+it.amountSatang/100)}
                 if(paymentError)Text("ยังไม่สามารถตรวจสอบรายการนี้ได้ กรุณาลองรายการเดิมอีกครั้ง",color=MaterialTheme.colorScheme.error)
                 Button(onClick={
-                    if(paymentBusy||testDelivery)return@Button
+                    if(paymentBusy||testDelivery||owner==null||app.session.state.user?.id!=owner)return@Button
                     paymentBusy=true;paymentError=false
                     scope.launch{
                         try{
+                            val fence=repository.captureFence(owner,true)?:run{paymentError=true;return@launch}
                             val batch=order
                             val issue=pending?:finalQuote?.id
                             if(batch!=null&&batch.status!="open"){
-                                when(val r=repository.call{api,t->api.primaryCheckoutOrder(t,batch.id)}){
-                                    is CustomerResult.Ok->order=r.value
+                                when(val r=repository.callScoped(fence){api,t->api.primaryCheckoutOrder(t,batch.id)}){
+                                    is CustomerResult.Ok->if(app.session.state.user?.id==owner)order=r.value else paymentError=true
                                     else->paymentError=true
                                 }
                             }else if(issue!=null){
                                 pending=issue
-                                when(val r=repository.call{api,t->api.primaryCheckoutStart(t,issue)}){
-                                    is CustomerResult.Ok->{order=r.value; r.value.url?.let{runCatching{uri.openUri(it)}.onFailure{paymentError=true}}}
+                                when(val r=repository.callScoped(fence){api,t->api.primaryCheckoutStart(t,issue)}){
+                                    is CustomerResult.Ok->{if(app.session.state.user?.id==owner&&repository.isCurrent(fence)){order=r.value; r.value.url?.let{runCatching{uri.openUri(it)}.onFailure{paymentError=true}}}else paymentError=true}
                                     else->paymentError=true
                                 }
                             }else{
                                 val id=addressId
                                 if(id!=null){
                                     val query=DeliveryPreviewRequest(id,cartIds,buyNow,choices.map{DeliverySelection(it.key,it.value)})
-                                    when(val r=repository.call{api,t->api.primaryCheckoutQuote(t,query)}){
-                                        is CustomerResult.Ok->finalQuote=r.value
+                                    when(val r=repository.callScoped(fence){api,t->api.primaryCheckoutQuote(t,query)}){
+                                        is CustomerResult.Ok->if(app.session.state.user?.id==owner)finalQuote=r.value else paymentError=true
                                         else->paymentError=true
                                     }
                                 }

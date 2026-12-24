@@ -46,7 +46,20 @@ data class CartItem(
  * mutation syncs with `/api/customer/cart*`; while signed out, local in-memory
  * fallback keeps guest browsing functional and uploads pending lines on sign-in.
  */
-class CartState {
+class CartState(
+    private val expectedOwner: String? = null,
+    private val ownerScoped: Boolean = false,
+) {
+    private var generation = 0L
+    private suspend fun begin(repository: CustomerRepository): Pair<CustomerRepository.AccountFence,Long>? {
+        val lifetime = generation
+        val fence = repository.captureFence(expectedOwner,ownerScoped) ?: return null
+        return if(repository.isCurrent(fence) && lifetime==generation) fence to lifetime else null
+    }
+    private suspend fun stillCurrent(repository:CustomerRepository,fence:CustomerRepository.AccountFence,lifetime:Long) =
+        repository.isCurrent(fence)&&lifetime==generation
+    private fun stale()=CustomerResult.Failed(com.velnox.app.core.customer.CustomerError.Unauthorized)
+
 
     val items = mutableStateListOf<CartItem>()
 
@@ -69,8 +82,16 @@ class CartState {
 
     /** Fetch the authoritative server cart via `GET /api/customer/cart`. */
     suspend fun load(repository: CustomerRepository): CustomerResult<Unit> {
+        val (fence,lifetime)=begin(repository)?:return stale()
+        return loadScoped(repository,fence,lifetime)
+    }
+
+    private suspend fun loadScoped(repository:CustomerRepository,fence:CustomerRepository.AccountFence,lifetime:Long):CustomerResult<Unit>{
+        if(!stillCurrent(repository,fence,lifetime))return stale()
         status = LoadStatus.Loading
-        return when (val result = repository.call { api, token -> api.cart(token) }) {
+        val result=repository.callScoped(fence){api,token->api.cart(token)}
+        if(!stillCurrent(repository,fence,lifetime))return stale()
+        return when (result) {
             is CustomerResult.Ok -> {
                 applyRemote(result.value)
                 status = LoadStatus.Ready
@@ -89,13 +110,16 @@ class CartState {
      * reload the authoritative cart. Called once when a session becomes active.
      */
     suspend fun syncLocalAndLoad(repository: CustomerRepository): CustomerResult<Unit> {
+        val (fence,lifetime)=begin(repository)?:return stale()
         val pendingLocal = items.filter { it.remoteItemId == null }
         for (local in pendingLocal) {
-            repository.call { api, token ->
+            if(!stillCurrent(repository,fence,lifetime))return stale()
+            repository.callScoped(fence) { api, token ->
                 api.addToCart(token, local.productId, local.variantId, local.quantity)
             }
+            if(!stillCurrent(repository,fence,lifetime))return stale()
         }
-        return load(repository)
+        return loadScoped(repository,fence,lifetime)
     }
 
     /** Add a product/variant via `POST /api/customer/cart/add` and mirror the server response. */
@@ -105,9 +129,11 @@ class CartState {
         variantId: String? = null,
         quantity: Int = 1,
     ): CustomerResult<Unit> {
-        val result = repository.call { api, token ->
+        val (fence,lifetime)=begin(repository)?:return stale()
+        val result = repository.callScoped(fence) { api, token ->
             api.addToCart(token, productId, variantId, quantity)
         }
+        if(!stillCurrent(repository,fence,lifetime))return stale()
         return when (result) {
             is CustomerResult.Ok -> {
                 applyRemote(result.value, forceSelectProductId = productId, forceSelectVariantId = variantId)
@@ -147,7 +173,9 @@ class CartState {
             update(item.id) { it.copy(quantity = quantity) }
             return CustomerResult.Ok(Unit)
         }
-        val result = repository.call { api, token -> api.updateCartItem(token, remoteId, quantity) }
+        val (fence,lifetime)=begin(repository)?:return stale()
+        val result = repository.callScoped(fence) { api, token -> api.updateCartItem(token, remoteId, quantity) }
+        if(!stillCurrent(repository,fence,lifetime))return stale()
         return when (result) {
             is CustomerResult.Ok -> {
                 applyRemote(result.value)
@@ -167,7 +195,9 @@ class CartState {
             remove(lineId)
             return CustomerResult.Ok(Unit)
         }
-        val result = repository.call { api, token -> api.removeCartItem(token, remoteId) }
+        val (fence,lifetime)=begin(repository)?:return stale()
+        val result = repository.callScoped(fence) { api, token -> api.removeCartItem(token, remoteId) }
+        if(!stillCurrent(repository,fence,lifetime))return stale()
         return when (result) {
             is CustomerResult.Ok -> {
                 applyRemote(result.value)
@@ -202,6 +232,7 @@ class CartState {
     }
 
     fun clear() {
+        generation++
         items.clear()
         status = LoadStatus.Idle
     }

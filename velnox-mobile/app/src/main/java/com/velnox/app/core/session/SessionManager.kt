@@ -95,6 +95,16 @@ class SessionManager(
         }
     }
 
+    /** A late unauthorized response can expire only the token that produced it. */
+    suspend fun clearIfCurrent(expectedToken: String): Boolean = mutex.withLock {
+        ensureLoaded()
+        if (cached?.token != expectedToken) return@withLock false
+        cached = null
+        loaded = true
+        try { store.clear() } catch (_: Exception) { }
+        true
+    }
+
     /**
      * `true` when the access token is near or past expiry.
      */

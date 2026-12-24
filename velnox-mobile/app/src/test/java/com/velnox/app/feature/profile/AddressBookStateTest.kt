@@ -8,6 +8,8 @@ import com.velnox.app.core.customer.CustomerResult
 import com.velnox.app.core.customer.FakeCustomerApi
 import com.velnox.app.core.customer.LoadStatus
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.async
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -70,7 +72,7 @@ class AddressBookStateTest {
     fun setUp() = AddressBookState.reset()
 
     @After
-    fun tearDown() = AddressBookState.reset()
+    fun tearDown() = AddressBookState.configureOwnerScope(null)
 
     @Test
     fun `it starts empty - no seeded addresses`() {
@@ -198,5 +200,68 @@ class AddressBookStateTest {
             "99/1 Sukhumvit Floor 3 แขวงA เขตB Bangkok 10110",
             address.copy(subDistrict = "A", district = "B").fullAddressText,
         )
+    }
+    @Test
+    fun `old address rows hide immediately and delayed read cannot refill replacement book`() = runBlocking {
+        var owner="a";var token="token-a"
+        val entered=CompletableDeferred<Unit>();val gate=CompletableDeferred<Unit>()
+        val api=object:FakeCustomerApi(){
+            override suspend fun addresses(token:String):CustomerResult<List<CustomerAddress>>{
+                assertEquals("token-a",token);entered.complete(Unit);gate.await();return CustomerResult.Ok(listOf(row("old")))
+            }
+        }
+        val repository=CustomerRepository(api,token={token},rejectChangedSession=true,accountOwner={owner})
+        AddressBookState.configureOwnerScope{owner}
+        AddressBookState.reset(listOf(row("visible-old").toUserAddressForTest()))
+        val old=async{AddressBookState.load(repository,"a")}
+        entered.await();owner="b";token="token-b"
+        assertTrue(AddressBookState.addresses.isEmpty())
+        AddressBookState.clear()
+        gate.complete(Unit)
+        assertEquals(CustomerResult.Failed(CustomerError.Unauthorized),old.await())
+        assertTrue(AddressBookState.addresses.isEmpty())
+        assertEquals(LoadStatus.Idle,AddressBookState.status)
+    }
+
+    @Test
+    fun `old save cannot trigger a reload under replacement account`() = runBlocking {
+        var owner="a";var token="token-a";var reads=0
+        val entered=CompletableDeferred<Unit>();val gate=CompletableDeferred<Unit>()
+        val api=object:FakeCustomerApi(){
+            override suspend fun addresses(token:String):CustomerResult<List<CustomerAddress>>{reads++;return CustomerResult.Ok(emptyList())}
+            override suspend fun saveAddress(token:String,addressId:String?,input:AddressInput):CustomerResult<String>{
+                assertEquals("token-a",token);entered.complete(Unit);gate.await();return CustomerResult.Ok("old-id")
+            }
+        }
+        val repository=CustomerRepository(api,token={token},rejectChangedSession=true,accountOwner={owner})
+        AddressBookState.configureOwnerScope{owner}
+        val old=async{AddressBookState.save(repository,row("draft").toUserAddressForTest(),false,"a")}
+        entered.await();owner="b";token="token-b";AddressBookState.clear();gate.complete(Unit)
+        assertEquals(CustomerResult.Failed(CustomerError.Unauthorized),old.await())
+        assertEquals(0,reads)
+        assertTrue(AddressBookState.addresses.isEmpty())
+    }
+
+    private fun CustomerAddress.toUserAddressForTest()=UserAddress(
+      id=id,recipientName=recipientName,phone=phone,addressLine=addressLine,subDistrict=subDistrict,district=district,province=province,postalCode=postalCode,isDefault=isDefault,
+    )
+    @Test
+    fun `stale address dialog and late delete cannot act on replacement account`() = runBlocking {
+        var owner="a";var token="token-a";var writes=0;var reads=0
+        val entered=CompletableDeferred<Unit>();val gate=CompletableDeferred<Unit>()
+        val api=object:FakeCustomerApi(){
+            override suspend fun addresses(token:String):CustomerResult<List<CustomerAddress>>{reads++;return CustomerResult.Ok(emptyList())}
+            override suspend fun deleteAddress(token:String,id:String):CustomerResult<Unit>{
+                assertEquals("token-a",token);writes++;entered.complete(Unit);gate.await();return CustomerResult.Ok(Unit)
+            }
+            override suspend fun saveAddress(token:String,addressId:String?,input:AddressInput):CustomerResult<String>{writes++;return CustomerResult.Ok("bad")}
+        }
+        val repository=CustomerRepository(api,token={token},rejectChangedSession=true,accountOwner={owner})
+        AddressBookState.configureOwnerScope{owner}
+        val old=async{AddressBookState.delete(repository,"old","a")}
+        entered.await();owner="b";token="token-b";AddressBookState.clear();gate.complete(Unit)
+        assertEquals(CustomerResult.Failed(CustomerError.Unauthorized),old.await())
+        assertEquals(CustomerResult.Failed(CustomerError.Unauthorized),AddressBookState.save(repository,row("draft").toUserAddressForTest(),false,"a"))
+        assertEquals(1,writes);assertEquals(0,reads);assertTrue(AddressBookState.addresses.isEmpty())
     }
 }

@@ -174,6 +174,8 @@ class AuthRepository(
         }
     }
 
+    suspend fun expireIfCurrent(expectedToken: String): Boolean = sessions.clearIfCurrent(expectedToken)
+
     /** Drop the session locally, then revoke it on the server. Never throws. */
     suspend fun signOut() {
         val session = sessions.currentSession()

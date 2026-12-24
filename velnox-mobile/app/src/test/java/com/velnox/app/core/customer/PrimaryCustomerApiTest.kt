@@ -111,4 +111,15 @@ class PrimaryCustomerApiTest {
         owner=line
         assertTrue(api.profile(token) is CustomerResult.Failed)
     }
+    @Test fun configuredAccountProviderWithoutOwnerDoesNotSendCommerceRequest()=runBlocking {
+        var calls=0
+        val api=PrimaryCustomerApi(OkHttpClient.Builder().addInterceptor { chain->
+            calls++
+            Response.Builder().request(chain.request()).protocol(Protocol.HTTP_1_1).code(200).message("OK")
+                .body("""{"success":true,"data":{"items":[],"testOnly":false}}""".toResponseBody("application/json".toMediaType())).build()
+        }.build()){null}
+        assertTrue(api.cart(token) is CustomerResult.Failed)
+        assertTrue(api.addresses(token) is CustomerResult.Failed)
+        assertEquals(0,calls)
+    }
 }

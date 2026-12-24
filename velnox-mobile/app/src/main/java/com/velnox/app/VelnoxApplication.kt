@@ -133,7 +133,10 @@ class VelnoxApplication : Application(), ImageLoaderFactory {
             tokenRefresher = if (BuildConfig.PRIMARY_MARKETPLACE_MODE) null else refresher,
             sessions = if (BuildConfig.PRIMARY_MARKETPLACE_MODE) null else sessions,
             rejectChangedSession = BuildConfig.PRIMARY_MARKETPLACE_MODE,
+            accountOwner = if (BuildConfig.PRIMARY_MARKETPLACE_MODE) ({ session.state.user?.takeIf { it.accountType == "marketplace" }?.id }) else null,
+            onUnauthorizedForToken = if (BuildConfig.PRIMARY_MARKETPLACE_MODE) ({ token -> session.onUnauthorized(token) }) else null,
         )
+        if (BuildConfig.PRIMARY_MARKETPLACE_MODE) com.velnox.app.feature.profile.AddressBookState.configureOwnerScope { session.state.user?.takeIf { it.accountType == "marketplace" }?.id }
     }
 
     /**

@@ -86,68 +86,111 @@ fun UserAddress.toInput(): AddressInput = AddressInput(
  * addresses are never visible to the next.
  */
 object AddressBookState {
+    private val rows = mutableStateListOf<UserAddress>()
+    private var storedStatus by mutableStateOf(LoadStatus.Idle)
+    private var boundOwner by mutableStateOf<String?>(null)
+    private var ownerScope: (() -> String?)? = null
+    private var generation = 0L
 
-    val addresses = mutableStateListOf<UserAddress>()
-
-    var status by mutableStateOf(LoadStatus.Idle)
-        private set
-
+    // Hide old data synchronously when the session changes, even before the
+    // root LaunchedEffect has cleared and loaded the replacement account.
+    private fun visible(): Boolean = ownerScope?.let { boundOwner != null && it() == boundOwner } ?: true
+    val addresses: List<UserAddress> get() = if (visible()) rows else emptyList()
+    val status: LoadStatus get() = if (visible()) storedStatus else LoadStatus.Idle
     val defaultAddress: UserAddress?
         get() = addresses.firstOrNull { it.isDefault } ?: addresses.firstOrNull()
 
-    /** Replace the list with the server's. A failure keeps what is shown and flags [status]. */
-    suspend fun load(repository: CustomerRepository): CustomerResult<Unit> {
-        status = LoadStatus.Loading
-        return when (val result = repository.call { api, token -> api.addresses(token) }) {
+    internal fun configureOwnerScope(current: (() -> String?)?) {
+        ownerScope = current
+        clear()
+    }
+
+    private suspend fun begin(repository: CustomerRepository, expectedOwner: String?): Pair<CustomerRepository.AccountFence,Long>? {
+        val lifetime = generation
+        val fence = repository.captureFence(expectedOwner, ownerScope != null) ?: return null
+        if (!repository.isCurrent(fence) || lifetime != generation) return null
+        if (ownerScope != null && boundOwner != expectedOwner) {
+            rows.clear()
+            storedStatus = LoadStatus.Idle
+            boundOwner = expectedOwner
+        }
+        return fence to lifetime
+    }
+
+    private suspend fun stillCurrent(repository: CustomerRepository, fence: CustomerRepository.AccountFence, lifetime: Long): Boolean =
+        repository.isCurrent(fence) && lifetime == generation && visible()
+
+    private fun stale() = CustomerResult.Failed(com.velnox.app.core.customer.CustomerError.Unauthorized)
+
+    /** Replace the list with the server's, only for the same account and lifetime. */
+    suspend fun load(repository: CustomerRepository, expectedOwner: String? = ownerScope?.invoke()): CustomerResult<Unit> {
+        val (fence, lifetime) = begin(repository, expectedOwner) ?: return stale()
+        return loadScoped(repository, fence, lifetime)
+    }
+
+    private suspend fun loadScoped(repository: CustomerRepository, fence: CustomerRepository.AccountFence, lifetime: Long): CustomerResult<Unit> {
+        if (!stillCurrent(repository, fence, lifetime)) return stale()
+        storedStatus = LoadStatus.Loading
+        val result = repository.callScoped(fence) { api, token -> api.addresses(token) }
+        if (!stillCurrent(repository, fence, lifetime)) return stale()
+        return when (result) {
             is CustomerResult.Ok -> {
                 replaceAll(result.value.map { it.toUserAddress() })
-                status = LoadStatus.Ready
+                storedStatus = LoadStatus.Ready
                 CustomerResult.Ok(Unit)
             }
-
             is CustomerResult.Failed -> {
-                status = LoadStatus.Failed
+                storedStatus = LoadStatus.Failed
                 result
             }
         }
     }
 
-    /** Create ([existing] = false) or overwrite an address, then re-read the book. */
+    /** Create/edit then reload using exactly the same bearer and owner. */
     suspend fun save(
         repository: CustomerRepository,
         address: UserAddress,
         existing: Boolean,
+        expectedOwner: String? = ownerScope?.invoke(),
     ): CustomerResult<Unit> {
-        val saved = repository.call { api, token ->
+        val (fence, lifetime) = begin(repository, expectedOwner) ?: return stale()
+        val saved = repository.callScoped(fence) { api, token ->
             api.saveAddress(token, address.id.takeIf { existing }, address.toInput())
         }
+        if (!stillCurrent(repository, fence, lifetime)) return stale()
         if (saved is CustomerResult.Failed) return saved
-        return load(repository)
+        return loadScoped(repository, fence, lifetime)
     }
 
-    suspend fun setDefault(repository: CustomerRepository, address: UserAddress): CustomerResult<Unit> =
-        save(repository, address.copy(isDefault = true), existing = true)
+    suspend fun setDefault(repository: CustomerRepository, address: UserAddress, expectedOwner: String? = ownerScope?.invoke()): CustomerResult<Unit> =
+        save(repository, address.copy(isDefault = true), existing = true, expectedOwner = expectedOwner)
 
-    suspend fun delete(repository: CustomerRepository, id: String): CustomerResult<Unit> {
-        val deleted = repository.call { api, token -> api.deleteAddress(token, id) }
+    suspend fun delete(repository: CustomerRepository, id: String, expectedOwner: String? = ownerScope?.invoke()): CustomerResult<Unit> {
+        val (fence, lifetime) = begin(repository, expectedOwner) ?: return stale()
+        val deleted = repository.callScoped(fence) { api, token -> api.deleteAddress(token, id) }
+        if (!stillCurrent(repository, fence, lifetime)) return stale()
         if (deleted is CustomerResult.Failed) return deleted
-        return load(repository)
+        return loadScoped(repository, fence, lifetime)
     }
 
     fun clear() {
-        addresses.clear()
-        status = LoadStatus.Idle
+        generation++
+        rows.clear()
+        storedStatus = LoadStatus.Idle
+        boundOwner = null
     }
 
     /** Test seam: put the book into a known state without the network. */
     fun reset(initial: List<UserAddress> = emptyList()) {
+        clear()
+        boundOwner = ownerScope?.invoke()
         replaceAll(initial)
-        status = if (initial.isEmpty()) LoadStatus.Idle else LoadStatus.Ready
+        storedStatus = if (initial.isEmpty()) LoadStatus.Idle else LoadStatus.Ready
     }
 
     private fun replaceAll(items: List<UserAddress>) {
-        addresses.clear()
-        addresses.addAll(items)
+        rows.clear()
+        rows.addAll(items)
     }
 }
 
