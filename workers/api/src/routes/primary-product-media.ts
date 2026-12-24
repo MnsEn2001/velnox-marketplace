@@ -19,21 +19,22 @@ export interface ProductMediaBucket{
  get(key:string):Promise<{body:ReadableStream<Uint8Array>;size:number}|null>;
 }
 async function scoped(db:IDatabaseClient,seller:boolean){
- const required=seller?sellerFns:[publicFn],forbidden=seller?[publicFn]:sellerFns;
+ const required=seller?sellerFns:[publicFn];
  const role=seller?"velnox_primary_seller_media_runtime":"velnox_primary_public_media_reader";
  try{
  const r=(await db.query<{ok:boolean}>(`WITH fns AS (
- SELECT p.oid,replace(n.nspname||'.'||p.proname||'('||oidvectortypes(p.proargtypes)||')',' ','') signature,n.nspname,p.prosecdef
- FROM pg_catalog.pg_proc p JOIN pg_catalog.pg_namespace n ON n.oid=p.pronamespace
- WHERE n.nspname IN ('public','velnox_marketplace_auth')
+ SELECT p.oid,p.prosecdef,n.nspname,replace(n.nspname||'.'||p.proname||'('||oidvectortypes(p.proargtypes)||')',' ','') signature,p.proname
+ FROM pg_catalog.pg_proc p JOIN pg_catalog.pg_namespace n ON n.oid=p.pronamespace WHERE n.nspname IN ('public','velnox_marketplace_auth','velnox_provisional','velnox_sandbox')
  )
- SELECT current_user=$1 AND NOT EXISTS(SELECT 1 FROM pg_catalog.pg_roles WHERE rolname=current_user AND (rolsuper OR rolcreaterole OR rolcreatedb OR rolbypassrls OR rolreplication))
- AND NOT EXISTS(SELECT 1 FROM unnest($2::text[]) x(f) WHERE NOT EXISTS(SELECT 1 FROM fns p WHERE p.signature=x.f AND has_function_privilege(p.oid,'EXECUTE')))
- AND NOT EXISTS(SELECT 1 FROM unnest($3::text[]) x(f) JOIN fns p ON p.signature=x.f WHERE has_function_privilege(p.oid,'EXECUTE'))
- AND NOT EXISTS(SELECT 1 FROM fns p WHERE p.nspname='velnox_marketplace_auth' AND p.prosecdef AND NOT(p.signature=ANY($2::text[])) AND has_function_privilege(p.oid,'EXECUTE'))
+ SELECT current_user=$1
+ AND NOT EXISTS(SELECT 1 FROM pg_catalog.pg_roles WHERE rolname=current_user AND (rolsuper OR rolcreaterole OR rolcreatedb OR rolbypassrls OR rolreplication OR rolinherit))
+ AND NOT EXISTS(SELECT 1 FROM pg_catalog.pg_auth_members m JOIN pg_catalog.pg_roles r ON r.oid=m.member WHERE r.rolname=current_user)
+ AND NOT EXISTS(SELECT 1 FROM unnest($2::text[]) x(f) WHERE NOT EXISTS(SELECT 1 FROM fns p WHERE p.signature=x.f AND p.prosecdef AND has_function_privilege(p.oid,'EXECUTE')))
+ AND NOT EXISTS(SELECT 1 FROM fns p WHERE (p.nspname='velnox_marketplace_auth' OR p.prosecdef) AND NOT(p.signature=ANY($2::text[])) AND has_function_privilege(p.oid,'EXECUTE'))
  AND NOT EXISTS(SELECT 1 FROM pg_catalog.pg_class c JOIN pg_catalog.pg_namespace n ON n.oid=c.relnamespace
- WHERE n.nspname IN ('public','velnox_marketplace_auth','velnox_provisional','velnox_sandbox') AND c.relkind IN ('r','p','v','m','f')
- AND (has_table_privilege(c.oid,'SELECT,INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER') OR has_any_column_privilege(c.oid,'SELECT,INSERT,UPDATE,REFERENCES'))) AS ok`,[role,required,forbidden])).rows[0];
+ WHERE n.nspname IN ('public','velnox_marketplace_auth','velnox_provisional','velnox_sandbox') AND c.relkind IN ('r','p','v','m','f','S')
+ AND CASE WHEN c.relkind='S' THEN has_sequence_privilege(c.oid,'USAGE,SELECT,UPDATE') ELSE has_table_privilege(c.oid,'SELECT,INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER') OR has_any_column_privilege(c.oid,'SELECT,INSERT,UPDATE,REFERENCES') END)
+ AND NOT EXISTS(SELECT 1 FROM pg_catalog.pg_namespace n WHERE n.nspname IN ('public','velnox_marketplace_auth','velnox_provisional','velnox_sandbox') AND has_schema_privilege(n.oid,'CREATE')) AS ok`,[role,required])).rows[0];
  return r?.ok===true;
  }catch{return false;}
 }

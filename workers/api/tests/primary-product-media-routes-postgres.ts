@@ -51,6 +51,20 @@ try{
  const publicRead=(id:string,override:Partial<Bindings>={})=>app.request("https://velnox-identity.internal/public/"+id,{headers:{"X-Velnox-Primary-Product-Media-Gateway":"1"}},{...env,...override});
  assert.equal((await seller(a.product,"GET",a.raw,undefined,{PRIMARY_PRODUCT_MEDIA_ENABLED:"0"})).status,503);
  assert.equal((await seller(a.product,"POST",b.raw,png)).status,404);assert.equal(calls.puts,0);
+ // Fail closed when a runtime role accidentally receives extra privileges.
+ await owner.query("GRANT EXECUTE ON FUNCTION public.primary_product_media_read(uuid) TO "+roleSeller);
+ assert.equal((await seller(a.product)).status,503);
+ await owner.query("REVOKE EXECUTE ON FUNCTION public.primary_product_media_read(uuid) FROM "+roleSeller);
+ await owner.query("CREATE ROLE image_scope_fixture NOLOGIN; GRANT image_scope_fixture TO "+roleSeller);
+ assert.equal((await seller(a.product)).status,503);
+ await owner.query("REVOKE image_scope_fixture FROM "+roleSeller);
+ await owner.query("GRANT CREATE ON SCHEMA public TO "+rolePublic);
+ assert.equal((await publicRead(a.product)).status,503);
+ await owner.query("REVOKE CREATE ON SCHEMA public FROM "+rolePublic);
+ await owner.query("ALTER ROLE "+roleSeller+" INHERIT");
+ assert.equal((await seller(a.product)).status,503);
+ await owner.query("ALTER ROLE "+roleSeller+" NOINHERIT");
+ assert.equal(calls.puts,0);assert.equal(calls.gets,0);
  const invalid=png.slice();invalid[16]=0x7f;
  assert.equal((await seller(a.product,"POST",a.raw,invalid)).status,400);assert.equal(calls.puts,0);
  const first=await seller(a.product,"POST",a.raw,png);assert.equal(first.status,201,await first.clone().text());
