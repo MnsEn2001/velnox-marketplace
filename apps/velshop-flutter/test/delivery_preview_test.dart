@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:velshop_flutter/mobile_auth.dart';
 import 'package:velshop_flutter/delivery_preview.dart';
@@ -125,6 +126,46 @@ void main() {
     expect(ops.where((v) => v != 'checkoutStatus').toList(),
         ['addresses', 'deliveryPreview', 'deliveryPreview']);
     expect(ops.where((v) => v == 'checkoutStatus').length, 1);
+  });
+  testWidgets('no approved carrier remains a real blocked state',
+      (tester) async {
+    messenger.setMockMethodCallHandler(MobileAuth.channel, (c) async {
+      final args = Map<String, dynamic>.from(c.arguments as Map);
+      if (args['operation'] == 'addresses')
+        return {
+          'testOnly': false,
+          'items': [
+            {
+              'id': id,
+              'recipientName': 'Buyer',
+              'line1': 'Test',
+              'province': 'Bangkok'
+            }
+          ]
+        };
+      if (args['operation'] == 'deliveryPreview')
+        throw PlatformException(code: 'NO_DELIVERY_OFFERS');
+      if (args['operation'] == 'checkoutStatus')
+        return {
+          'testOnly': true,
+          'paymentEnvironment': 'stripe_sandbox',
+          'currency': 'THB',
+          'enabled': false,
+          'realRatesAvailable': false
+        };
+      throw StateError('unexpected operation');
+    });
+    await tester.pumpWidget(
+        const MaterialApp(home: DeliveryPreviewScreen(cartIds: [id])));
+    await tester.pumpAndSettle();
+    expect(
+        find.text('ยังไม่มีค่าจัดส่งจริงที่รองรับที่อยู่นี้'), findsOneWidget);
+    expect(
+        tester
+            .widget<FilledButton>(
+                find.widgetWithText(FilledButton, 'ยังไม่เปิดชำระเงิน'))
+            .onPressed,
+        isNull);
   });
   testWidgets(
       'serial native bridge, explicit Sandbox consent then quote then same order',
