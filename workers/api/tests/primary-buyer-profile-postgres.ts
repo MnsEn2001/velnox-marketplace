@@ -31,7 +31,7 @@ try{
     velnox_marketplace_auth.buyer_media_read(text,uuid,text,uuid) TO ${role}`);
  const password="$velnox-bcrypt12-hmac-v1$$2a$12$"+"a".repeat(53);
  const [a,b]=["a".repeat(64),"b".repeat(64)],native="c".repeat(64);
- const actors=[];
+ const actors:string[]=[];
  for(const [index,token] of [a,b].entries()){
     const email="fixture-"+index+"@example.invalid";
     const id=(await owner.query("SELECT velnox_marketplace_auth.register_buyer($1,'Buyer No Verification',$2) id",[email,password])).rows[0].id;
@@ -52,8 +52,8 @@ try{
  app.route("/api/primary-buyer",createPrimaryBuyerProfileRoutes({db:()=>db,bucket:()=>bucket}));
  const env={AUTH_PRIMARY_MARKETPLACE_ENABLED:"1",PRIMARY_BUYER_PROFILE_ENABLED:"1",AUTH_PROVISIONAL_DATABASE_URL:"local-only-fixture"} as Bindings;
  const binding={VELNOX_API:{fetch:(req:Request)=>app.fetch(req,env)}};
- const call=(path:string,method="GET",token?:string,body?:BodyInit,contentType?:string,surface="web",source=site)=>{
-   const h=new Headers();if(contentType)h.set("Content-Type",contentType);
+ const call=(path:string,method="GET",token?:string,body?:BodyInit,contentType?:string,surface="web",source=site,expected:string|null=surface==="web"&&token?(token===b?actors[1]:actors[0]):null)=>{
+   const h=new Headers();if(expected!==null)h.set("X-Velnox-Profile-Owner",expected);if(contentType)h.set("Content-Type",contentType);
    if(surface==="web"){h.set("Origin",source);if(token)h.set("Cookie","velnox_provisional="+token);}
    else if(token)h.set("Authorization","Bearer "+token);
    return primaryBuyerGateway({request:new Request(site+(surface==="web"?web:mobile)+path,{method,headers:h,body}),env:binding});
@@ -62,6 +62,13 @@ try{
  assert.equal((await call("profile","PUT",a,'{"name":"Malicious"}',"application/json","web","https://bad.invalid")).status,403);
  assert.equal((await call("profile","GET",native)).status,401);
  assert.equal((await call("profile","GET",a,undefined,undefined,"mobile")).status,401);
+ assert.equal((await call("profile","GET",a,undefined,undefined,"web",site,null)).status,400);
+ assert.equal((await call("profile","GET",b,undefined,undefined,"web",site,actors[0])).status,403);
+ assert.equal((await call("profile","PUT",b,'{"name":"Wrong owner"}',"application/json","web",site,actors[0])).status,403);
+ assert.equal((await call("upload/avatar","POST",b,png,"image/png","web",site,actors[0])).status,403);
+ assert.equal(storage.size,0);
+ assert.equal((await owner.query("SELECT name FROM public.users WHERE id=$1",[actors[1]])).rows[0].name,"Buyer No Verification");
+ assert.equal((await call("profile","GET",native,undefined,undefined,"mobile",site,actors[1])).status,403);
  assert.equal((await call("profile","PUT",a,'{"role":"admin"}',"application/json")).status,400);
  const updated=await call("profile","PUT",a,'{"name":"Thai Buyer","phone":"0812345678"}',"application/json");
  assert.equal(updated.status,200,await updated.clone().text());
@@ -71,12 +78,12 @@ try{
  assert.equal((await call("upload/avatar","POST",a,new Uint8Array([1,2]),"image/png")).status,400);
  assert.equal((await call("upload/avatar","POST",a,new Uint8Array(5242881),"image/png")).status,413);
  assert.equal((await call("upload/avatar","POST",a,png,"image/png")).status,201);
- const bMedia=await call("upload/cover","POST",native,png,"image/png","mobile"); assert.equal(bMedia.status,201,await bMedia.clone().text());
+ const bMedia=await call("upload/cover","POST",native,png,"image/png","mobile",site,actors[0]); assert.equal(bMedia.status,201,await bMedia.clone().text());
  const result=(await bMedia.json() as any).data;
  assert.match(result.coverUrl,/^\/api\/mobile-auth\/provisional\/commerce\/media\//);
  assert.match(result.avatarUrl,/^\/api\/mobile-auth\/provisional\/commerce\/media\//);
  const media=result.coverUrl.slice(mobile.length);
- assert.equal((await call(media,"GET",b)).status,404);assert.equal(reads,0);
+ assert.equal((await call(media,"GET",b,undefined,undefined,"web",site,null)).status,404);assert.equal(reads,0);
  const bytes=await call(media,"GET",native,undefined,undefined,"mobile");assert.equal(bytes.status,200);
  assert.equal(bytes.headers.get("Cache-Control"),"private, no-store");
  assert.deepEqual(new Uint8Array(await bytes.arrayBuffer()),png);

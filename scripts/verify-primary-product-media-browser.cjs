@@ -8,7 +8,7 @@ const product={id,shopId:shop,name:'Fixture Product',description:'Fixture only',
 (async()=>{
  const browser=await chromium.launch({executablePath:process.env.VELNOX_CHROMIUM||'/usr/bin/chromium',headless:true,args:['--no-sandbox','--disable-dev-shm-usage']});
  try{
- for(const width of [390,1280]){
+ for(const width of [320,390,768,1440]){
   const context=await browser.newContext({viewport:{width,height:820},locale:'th-TH'});
   let rows=[],writes=0,uploads=0,closed=false;
   const errors=[];
@@ -21,10 +21,12 @@ const product={id,shopId:shop,name:'Fixture Product',description:'Fixture only',
     if(p.endsWith('/products'))return respond([{...product,status:closed?'published':'draft'}]);
     if(p.endsWith('/categories'))return respond([{id:cat,name:'Fixture',nameTh:'ทดสอบ',slug:'fixture'}]);
     if(p.endsWith('/media')){
+     assert.equal(r.headers()['x-velnox-media-shop'],shop);
      if(r.method()==='POST'){assert.equal(r.headers()['content-type'],'image/png');assert.deepEqual(r.postDataBuffer(),png);const asset=ids[uploads++];writes++;rows.push({id:asset,contentType:'image/png',sizeBytes:png.length,isPrimary:rows.length===0});}
      return respond({items:rows},r.method()==='POST'?201:200);
     }
     if(p.includes('/media/')){
+     assert.equal(r.headers()['x-velnox-media-shop'],shop);
      const asset=p.split('/media/')[1].split('/')[0];
      if(p.endsWith('/primary')){writes++;rows=rows.map(x=>({...x,isPrimary:x.id===asset})).sort((a,b)=>Number(b.isPrimary)-Number(a.isPrimary));return respond({items:rows});}
      if(r.method()==='DELETE'){writes++;rows=rows.filter(x=>x.id!==asset).map((x,i)=>({...x,isPrimary:i===0}));return respond({items:rows});}

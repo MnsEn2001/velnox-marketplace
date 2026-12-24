@@ -24,6 +24,13 @@ export async function primaryBuyerGateway({request,env}){
    if(request.headers.has("Cookie")||request.headers.has("Origin")||request.headers.has("Sec-Fetch-Site"))return fail(403,"FORBIDDEN");
    const token=request.headers.get("Authorization");if(!/^Bearer [a-f0-9]{64}$/.test(token??""))return fail(401,"UNAUTHORIZED");h.set("Authorization",token);
  }
+ // Profile JSON and upload are bound to the owner rendered by the client. Existing
+ // signed mobile releases and asset-specific <img> reads remain compatible.
+ if(path==="profile"||imageWrite||imageRead){
+   const expected=request.headers.get("X-Velnox-Profile-Owner");
+   if((surface==="web"&&!imageRead||expected!==null)&&! /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(expected??""))return fail(400,"VALIDATION_ERROR");
+   if(expected!==null)h.set("X-Velnox-Profile-Owner",expected);
+ }
  if(write){
    const type=request.headers.get("Content-Type")??"";
    if(!(imageWrite?images.has(type):/^application\/json(?:;|$)/i.test(type))||!request.body||Number(request.headers.get("Content-Length"))>(imageWrite?maxImage:16384))return fail(400,"VALIDATION_ERROR");

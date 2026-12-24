@@ -1,6 +1,7 @@
 package com.velnox.app.core.catalog
 
 import com.velnox.app.BuildConfig
+import com.velnox.app.core.network.CanonicalProductImage
 import com.velnox.app.core.network.BackendConfig
 import com.velnox.app.core.network.BackendDialect
 import com.velnox.app.core.network.BackendEndpointRouter
@@ -335,14 +336,14 @@ class CatalogRemoteDataSource(
             for (i in 0 until array.length()) {
                 val str = (array.opt(i) as? String)?.trim().orEmpty()
                 if (str.isNotEmpty()) {
-                    val resolved = VelnoxMediaUrlResolver.resolve(str, host, dialect)
+                    val resolved = CanonicalProductImage.resolve(str, host, dialect)
                     if (resolved != null) {
                         images += CatalogImage(url = resolved, isPrimary = (i == 0))
                     }
                 } else {
                     val image = array.optJSONObject(i) ?: continue
                     val url = image.displayUrl() ?: continue
-                    val resolved = VelnoxMediaUrlResolver.resolve(url, host, dialect)
+                    val resolved = CanonicalProductImage.resolve(url, host, dialect)
                     if (resolved != null) {
                         images += CatalogImage(url = resolved, isPrimary = image.optBoolean("isPrimary", false))
                     }
@@ -417,7 +418,7 @@ class CatalogRemoteDataSource(
                         val vId = vObj.stringOrNull("id") ?: continue
                         val vVal = vObj.stringOrNull("value") ?: continue
                         val vLabel = vObj.stringOrNull("label") ?: vVal
-                        val vImg = VelnoxMediaUrlResolver.resolve(vObj.stringOrNull("imageUrl"), host, dialect)
+                        val vImg = CanonicalProductImage.resolve(vObj.stringOrNull("imageUrl"), host, dialect)
                         val vStock = vObj.numberOrNull("stock")?.toInt()
                         valsList += ProductOptionValue(id = vId, value = vVal, label = vLabel, imageUrl = vImg, stock = vStock)
                     }
@@ -459,7 +460,7 @@ class CatalogRemoteDataSource(
                             ?: blockObj.stringOrNull("url")
                             ?: blockObj.displayUrl()
                         if (!imgUrl.isNullOrBlank()) {
-                            val resolved = VelnoxMediaUrlResolver.resolve(imgUrl, host, dialect)
+                            val resolved = CanonicalProductImage.resolve(imgUrl, host, dialect)
                             if (resolved != null) {
                                 descBlocksList += DescriptionBlock.Image(id = bId, imageUrl = resolved)
                             }
@@ -481,12 +482,12 @@ class CatalogRemoteDataSource(
             for (i in 0 until detailImagesArray.length()) {
                 val str = detailImagesArray.optString(i).trim()
                 if (str.isNotEmpty()) {
-                    VelnoxMediaUrlResolver.resolve(str, host, dialect)?.let { detailImagesList += it }
+                    CanonicalProductImage.resolve(str, host, dialect)?.let { detailImagesList += it }
                 } else {
                     val dObj = detailImagesArray.optJSONObject(i)
                     val dUrl = dObj?.displayUrl() ?: dObj?.stringOrNull("url")
                     if (!dUrl.isNullOrBlank()) {
-                        VelnoxMediaUrlResolver.resolve(dUrl, host, dialect)?.let { detailImagesList += it }
+                        CanonicalProductImage.resolve(dUrl, host, dialect)?.let { detailImagesList += it }
                     }
                 }
             }
@@ -624,7 +625,7 @@ class CatalogRemoteDataSource(
                     else (0 until array.length()).mapNotNull { array.optJSONObject(it) }.firstNotNullOfOrNull { it.displayUrl() }
                 } else null
             }
-        return VelnoxMediaUrlResolver.resolve(raw, host, dialect)
+        return CanonicalProductImage.resolve(raw, host, dialect)
     }
 
     private fun JSONObject.displayUrl(): String? =

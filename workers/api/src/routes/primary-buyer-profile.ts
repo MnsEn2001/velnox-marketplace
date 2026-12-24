@@ -41,10 +41,14 @@ export function createPrimaryBuyerProfileRoutes(deps:{db?:(env:Bindings)=>IDatab
      token=/^Bearer ([a-f0-9]{64})$/.exec(c.req.header("Authorization")??"")?.[1];
    }else return err(404,"NOT_FOUND");
    if(!token)return err(401,"UNAUTHORIZED");
+   const expected=c.req.header("X-Velnox-Profile-Owner");
+   const isAssetRead=c.req.method==="GET"&&c.req.param("id")!==undefined;
+   if((surface==="web"&&!isAssetRead||expected!==undefined)&&(!expected||!uuid.test(expected)||expected!==expected.toLowerCase()))return err(400,"VALIDATION_ERROR");
    const digest=await hashToken(token);
    const actor=(await dbFactory(c.env).query<{user_id:string}>(
     "SELECT user_id FROM velnox_marketplace_auth.principal($1,$2)",[digest,surface])).rows[0];
    if(!actor||!uuid.test(actor.user_id))return err(401,"UNAUTHORIZED");
+   if(expected!==undefined&&actor.user_id!==expected)return err(403,"FORBIDDEN");
    c.set("profileActor",[digest,actor.user_id,surface]);
    await next();
  };

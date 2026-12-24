@@ -222,16 +222,17 @@ private final class QAMobileAuth: NSObject, UIImagePickerControllerDelegate, UIN
       }
       switch operation {
         case "get":
-          self.request("provisional/commerce/profile",body:nil,bearer:t.access,completion:complete)
+          self.request("provisional/commerce/profile",body:nil,bearer:t.access,profileOwner:owner,completion:complete)
         case "update":
           guard let name=args["name"] as? String, let phone=args["phone"] as? String,
             (2...80).contains(name.trimmingCharacters(in:.whitespacesAndNewlines).count),
             phone.isEmpty || phone.range(of:"^[0-9+() -]{6,20}$",options:.regularExpression) != nil else { finishError(); return }
-          self.request("provisional/commerce/profile",body:["name":name,"phone":phone],bearer:t.access,method:"PUT",completion:complete)
+          self.request("provisional/commerce/profile",body:["name":name,"phone":phone],bearer:t.access,method:"PUT",profileOwner:owner,completion:complete)
         case "media":
           guard let path=args["path"] as? String, self.validMedia(path) else { finishError(); return }
           var req=URLRequest(url:URL(string:"https://velshop.pages.dev"+path)!)
           req.setValue("Bearer "+t.access,forHTTPHeaderField:"Authorization")
+          req.setValue(owner,forHTTPHeaderField:"X-Velnox-Profile-Owner")
           req.setValue("no-store",forHTTPHeaderField:"Cache-Control")
           self.http.dataTask(with:req) { bytes,res,error in
             self.busy=false
@@ -257,6 +258,7 @@ private final class QAMobileAuth: NSObject, UIImagePickerControllerDelegate, UIN
             var req=URLRequest(url:URL(string:"https://velshop.pages.dev/api/mobile-auth/provisional/commerce/upload/"+kind)!)
             req.httpMethod="POST";req.httpBody=bytes;req.setValue("image/jpeg",forHTTPHeaderField:"Content-Type")
             req.setValue("Bearer "+t.access,forHTTPHeaderField:"Authorization")
+          req.setValue(owner,forHTTPHeaderField:"X-Velnox-Profile-Owner")
             req.setValue("no-store",forHTTPHeaderField:"Cache-Control")
             self.http.dataTask(with:req){ raw,response,error in
               let status=(response as? HTTPURLResponse)?.statusCode ?? 0
@@ -688,12 +690,13 @@ private final class QAMobileAuth: NSObject, UIImagePickerControllerDelegate, UIN
     return Tokens(access: access, refresh: refresh, provisional: false, expiresAt: Date().addingTimeInterval(Double(expires)))
   }
 
-  @discardableResult private func request(_ route: String, body: [String: Any]?, bearer: String?, method: String? = nil, wishlistOwner:String? = nil, testPurchaseOwner:String? = nil, chatOwner:String? = nil, completion: @escaping (Int, [String: Any]?) -> Void) -> URLSessionDataTask? {
+  @discardableResult private func request(_ route: String, body: [String: Any]?, bearer: String?, method: String? = nil, wishlistOwner:String? = nil, testPurchaseOwner:String? = nil, chatOwner:String? = nil, profileOwner:String? = nil, completion: @escaping (Int, [String: Any]?) -> Void) -> URLSessionDataTask? {
     var request = URLRequest(url: URL(string: "https://velshop.pages.dev/api/mobile-auth/" + route)!)
     request.setValue("application/json", forHTTPHeaderField: "Accept")
     request.setValue("no-store", forHTTPHeaderField: "Cache-Control")
     if let bearer = bearer { request.setValue("Bearer " + bearer, forHTTPHeaderField: "Authorization") }
     if let owner=testPurchaseOwner { request.setValue(owner,forHTTPHeaderField:"X-Velnox-Test-Purchase-Owner") }
+    if let owner=profileOwner {request.setValue(owner,forHTTPHeaderField:"X-Velnox-Profile-Owner")}
     if let owner=chatOwner { request.setValue(owner,forHTTPHeaderField:"X-Velnox-Chat-Owner") }
     if let owner=wishlistOwner { request.setValue(owner,forHTTPHeaderField:"X-Velnox-Wishlist-Owner") }
     request.httpMethod = method ?? (route == "provisional/logout" ? "POST" : body == nil ? "GET" : "POST")

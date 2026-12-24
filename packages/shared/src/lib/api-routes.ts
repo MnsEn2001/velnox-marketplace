@@ -216,13 +216,25 @@ function buildQuery(params: Record<string, string | number | undefined | null>):
   return query ? `?${query}` : "";
 }
 
+// The UI's rendered owner, rather than a newly switched cookie, authorizes profile changes.
+async function primaryProfileRequest(expectedOwner:unknown, update?:{name?:string;phone?:string}) {
+  const active=()=>getAuthState().user;
+  if(typeof expectedOwner!=="string"||! /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(expectedOwner)||active()?.id!==expectedOwner||active()?.accountType!=="marketplace"||window.location.origin!=="https://velshop.pages.dev")throw new Error("Profile session changed");
+  const res=await fetch("/api/auth/provisional/commerce/profile",{method:update?"PUT":"GET",credentials:"same-origin",cache:"no-store",redirect:"error",headers:{"X-Velnox-Profile-Owner":expectedOwner,...(update?{"Content-Type":"application/json"}:{})},...(update?{body:JSON.stringify(update)}:{})});
+  if(!res.ok)await throwApiError(res,"Profile unavailable");
+  const json=await res.json();
+  if(active()?.id!==expectedOwner||active()?.accountType!=="marketplace"||json?.success!==true||json.data?.id!==expectedOwner)throw new Error("Profile session changed");
+  if(update)invalidateGetCache();
+  return json.data;
+}
+
 const ACTION_MAP: Record<string, (args?: any) => Promise<any>> = {
   // Customer actions
-  "api.customer.myProfile": () => getAuthState().user?.accountType==="marketplace" ? apiGetFresh("/api/auth/provisional/commerce/profile") : firstPartyAuth && typeof window!=="undefined" && window.location.hostname==="velshop.pages.dev" ? apiGetFresh("/api/buyer-qa/profile") : apiGet("/api/customer/profile"),
+  "api.customer.myProfile": (a) => (a?.expectedOwner||getAuthState().user?.accountType==="marketplace") ? primaryProfileRequest(a?.expectedOwner) : firstPartyAuth && typeof window!=="undefined" && window.location.hostname==="velshop.pages.dev" ? apiGetFresh("/api/buyer-qa/profile") : apiGet("/api/customer/profile"),
   // Fresh (no 60s cache): it carries the chat-unread count behind the badge,
   // where a stale body is visible as a wrong number.
   "api.customer.accountSummary": () => apiGetFresh("/api/customer/account-summary"),
-  "api.customer.updateProfileAction": (a) => apiPut(getAuthState().user?.accountType==="marketplace" ? "/api/auth/provisional/commerce/profile" : firstPartyAuth && typeof window!=="undefined" && window.location.hostname==="velshop.pages.dev" ? "/api/buyer-qa/profile" : "/api/customer/profile", a),
+  "api.customer.updateProfileAction": (a) => (a?.expectedOwner||getAuthState().user?.accountType==="marketplace") ? primaryProfileRequest(a?.expectedOwner,{name:a?.name,phone:a?.phone}) : apiPut(firstPartyAuth && typeof window!=="undefined" && window.location.hostname==="velshop.pages.dev" ? "/api/buyer-qa/profile" : "/api/customer/profile", a),
   "api.customer.getProfileImageUploadIntent": (a) => apiPost("/api/customer/profile-image/upload-intent", a),
   "api.customer.saveProfileImage": (a) => apiPost("/api/customer/profile-image/save", a),
   "api.customer.directProfileImage": (a) => apiPost("/api/customer/profile-image/direct", a),

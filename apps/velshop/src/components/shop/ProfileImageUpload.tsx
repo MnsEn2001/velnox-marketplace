@@ -60,6 +60,7 @@ function cacheBust(url: string): string {
 
 interface ProfileImageUploadProps {
   kind: "avatar" | "cover";
+  expectedOwner?:string;
   /** Called with the new URL after a successful upload. */
   onUploaded: (url: string) => void;
   /** Called when upload state changes (for spinner overlay on parent). */
@@ -87,6 +88,7 @@ interface ProfileImageUploadProps {
  */
 export function ProfileImageUpload({
   kind,
+  expectedOwner,
   onUploaded,
   onUploadingChange,
   children,
@@ -172,16 +174,18 @@ export function ProfileImageUpload({
         // Canonical buyer: only the private, session-scoped image endpoint.
         // Never fall back to legacy presign/public object paths in this mode.
         if (typeof window !== "undefined" && window.location.hostname === "velshop.pages.dev") {
-          const primary=getAuthState().user?.accountType==="marketplace";
+          const current=getAuthState().user;
+          const primary=expectedOwner!==undefined||current?.accountType==="marketplace";
+          if(primary&&(!expectedOwner||current?.id!==expectedOwner||current?.accountType!=="marketplace"))throw new Error("Profile session changed");
           const base=primary?"/api/auth/provisional/commerce":"/api/buyer-qa";
           const response = await fetch(base+"/upload/" + kind, {
             method:"POST", credentials:"same-origin", cache:"no-store", redirect:"error",
-            headers:{"Content-Type":uploadFile.type,Accept:"application/json"}, body:uploadFile,
+            headers:{"Content-Type":uploadFile.type,Accept:"application/json",...(primary?{"X-Velnox-Profile-Owner":expectedOwner!}:{})}, body:uploadFile,
             signal:AbortSignal.timeout(25000),
           });
           const result = await response.json().catch(()=>null);
           const url=kind==="cover"?result?.data?.coverUrl:result?.data?.avatarUrl;
-          if (!response.ok || result?.success!==true || typeof url!=="string" || !url.startsWith(base+"/media/") || !/^[a-f0-9-]{36}$/.test(url.slice((base+"/media/").length))) {
+          if ((primary&&(getAuthState().user?.id!==expectedOwner||result?.data?.id!==expectedOwner)) || !response.ok || result?.success!==true || typeof url!=="string" || !url.startsWith(base+"/media/") || !/^[a-f0-9-]{36}$/.test(url.slice((base+"/media/").length))) {
             toast.error(t("profile.imageUploadFailed")); return;
           }
           onUploaded(url);
@@ -428,7 +432,7 @@ export function ProfileImageUpload({
         resetInput();
       }
     },
-    [kind, onUploaded, onUploadingChange, resetInput, t, getUploadIntent, saveProfileImage, directProfileImage],
+    [kind, expectedOwner, onUploaded, onUploadingChange, resetInput, t, getUploadIntent, saveProfileImage, directProfileImage],
   );
 
   return (

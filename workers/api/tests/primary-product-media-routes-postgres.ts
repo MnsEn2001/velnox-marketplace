@@ -29,7 +29,7 @@ try{
  for(const f of readdirSync(lineage).filter(x=>x.endsWith(".sql")).sort())await owner.query(readFileSync(lineage+"/"+f,"utf8"));
  await owner.query(`CREATE ROLE ${roleSeller} LOGIN NOINHERIT; CREATE ROLE ${rolePublic} LOGIN NOINHERIT;
  GRANT USAGE ON SCHEMA velnox_marketplace_auth TO ${roleSeller};
- GRANT EXECUTE ON FUNCTION velnox_marketplace_auth.seller_product_media_list(text,uuid),velnox_marketplace_auth.seller_product_media_reserve(text,uuid,uuid,text,int),velnox_marketplace_auth.seller_product_media_finish(text,uuid,uuid,boolean),velnox_marketplace_auth.seller_product_media_read(text,uuid,uuid),velnox_marketplace_auth.seller_product_media_remove(text,uuid,uuid),velnox_marketplace_auth.seller_product_media_primary(text,uuid,uuid) TO ${roleSeller};
+ GRANT EXECUTE ON FUNCTION velnox_marketplace_auth.seller_product_media_owned_list(text,uuid,uuid),velnox_marketplace_auth.seller_product_media_owned_reserve(text,uuid,uuid,uuid,text,integer),velnox_marketplace_auth.seller_product_media_owned_finish(text,uuid,uuid,uuid,boolean),velnox_marketplace_auth.seller_product_media_owned_read(text,uuid,uuid,uuid),velnox_marketplace_auth.seller_product_media_owned_remove(text,uuid,uuid,uuid),velnox_marketplace_auth.seller_product_media_owned_primary(text,uuid,uuid,uuid) TO ${roleSeller};
  GRANT EXECUTE ON FUNCTION public.primary_product_media_read(uuid) TO ${rolePublic};`);
  async function fixture(raw:string,n:string){
   const d=digest(raw),id=await q("SELECT velnox_marketplace_auth.register_buyer($1,'Fixture seller',$2) value",["media"+n+"@fixture-domain.org",hash]);
@@ -45,18 +45,38 @@ try{
   return {id,shop,product,raw};
  }
  const a=await fixture("a".repeat(64),"a"),b=await fixture("b".repeat(64),"b");
+ const alternateShop=await q("INSERT INTO shops(seller_id,name,slug,status) SELECT seller_id,'Second shop','fixture-media-second-shop','active' FROM shops WHERE id=$1 RETURNING id value",[a.shop]);
  const env={ENVIRONMENT:"test",AUTH_PRIMARY_MARKETPLACE_ENABLED:"1",AUTH_PROVISIONAL_SELLER_WEB:"1",PRIMARY_SELLER_PRODUCTS_ENABLED:"1",PRIMARY_PRODUCT_MEDIA_ENABLED:"1",PRIMARY_PUBLIC_PRODUCT_MEDIA_ENABLED:"1",PRIMARY_SELLER_MEDIA_DATABASE_URL:"fixture-seller-media",PRIMARY_PUBLIC_MEDIA_DATABASE_URL:"fixture-public-media"} as unknown as Bindings;
  const app=createPrimaryProductMediaRoutes({database:(_,seller)=>db(seller?sellerDb:publicDb),bucket:()=>storage});
- const seller=(path:string,method="GET",raw=a.raw,body?:Uint8Array,override:Partial<Bindings>={})=>app.request("https://velnox-identity.internal/seller/"+path,{method,headers:{"X-Velnox-Primary-Product-Media-Gateway":"1",Origin:"https://velseller.pages.dev",Cookie:"velnox_provisional_seller="+raw,...(body?{"Content-Type":"image/png"}:{})},...(body?{body:body as BodyInit}:{})},{...env,...override});
+ const seller=(path:string,method="GET",raw=a.raw,body?:Uint8Array,override:Partial<Bindings>={},expectedShop=a.shop)=>app.request("https://velnox-identity.internal/seller/"+path,{method,headers:{"X-Velnox-Primary-Product-Media-Gateway":"1",Origin:"https://velseller.pages.dev","X-Velnox-Media-Shop":expectedShop,Cookie:"velnox_provisional_seller="+raw,...(body?{"Content-Type":"image/png"}:{})},...(body?{body:body as BodyInit}:{})},{...env,...override});
  const publicRead=(id:string,override:Partial<Bindings>={})=>app.request("https://velnox-identity.internal/public/"+id,{headers:{"X-Velnox-Primary-Product-Media-Gateway":"1"}},{...env,...override});
  assert.equal((await seller(a.product,"GET",a.raw,undefined,{PRIMARY_PRODUCT_MEDIA_ENABLED:"0"})).status,503);
  assert.equal((await seller(a.product,"POST",b.raw,png)).status,404);assert.equal(calls.puts,0);
+ // Fail closed when a runtime role accidentally receives extra privileges.
+ await owner.query("GRANT EXECUTE ON FUNCTION public.primary_product_media_read(uuid) TO "+roleSeller);
+ assert.equal((await seller(a.product)).status,503);
+ await owner.query("REVOKE EXECUTE ON FUNCTION public.primary_product_media_read(uuid) FROM "+roleSeller);
+ await owner.query("CREATE ROLE image_scope_fixture NOLOGIN; GRANT image_scope_fixture TO "+roleSeller);
+ assert.equal((await seller(a.product)).status,503);
+ await owner.query("REVOKE image_scope_fixture FROM "+roleSeller);
+ await owner.query("GRANT CREATE ON SCHEMA public TO "+rolePublic);
+ assert.equal((await publicRead(a.product)).status,503);
+ await owner.query("REVOKE CREATE ON SCHEMA public FROM "+rolePublic);
+ await owner.query("ALTER ROLE "+roleSeller+" INHERIT");
+ assert.equal((await seller(a.product)).status,503);
+ await owner.query("ALTER ROLE "+roleSeller+" NOINHERIT");
+ assert.equal(calls.puts,0);assert.equal(calls.gets,0);
+ assert.equal((await seller(a.product,"POST",a.raw,png,{},b.shop)).status,404);assert.equal(calls.puts,0);
+ assert.equal((await seller(a.product,"GET",a.raw,undefined,{},b.shop)).status,404);assert.equal(calls.gets,0);
+ assert.equal((await seller(a.product,"POST",a.raw,png,{},alternateShop)).status,404);assert.equal(calls.puts,0);
  const invalid=png.slice();invalid[16]=0x7f;
  assert.equal((await seller(a.product,"POST",a.raw,invalid)).status,400);assert.equal(calls.puts,0);
  const first=await seller(a.product,"POST",a.raw,png);assert.equal(first.status,201,await first.clone().text());
  const one=(await payload(first)).data.items[0];assert.equal(one.isPrimary,true);assert(!("key" in one));assert.equal(calls.puts,1);
  assert.equal((await seller(a.product+"/"+one.id,"GET",b.raw)).status,404);assert.equal(calls.gets,0);
  assert.equal((await publicRead(one.id)).status,404);assert.equal(calls.gets,0);
+ assert.equal((await seller(a.product+"/"+one.id,"GET",a.raw,undefined,{},alternateShop)).status,404);assert.equal(calls.gets,0);
+ assert.equal((await seller(a.product+"/"+one.id,"DELETE",a.raw,undefined,{},alternateShop)).status,404);
  const img=await seller(a.product+"/"+one.id);assert.equal(img.status,200);assert.equal(img.headers.get("Content-Type"),"image/png");assert.deepEqual(new Uint8Array(await img.arrayBuffer()),png);
  const second=await seller(a.product,"POST",a.raw,png);assert.equal(second.status,201);const two=(await payload(second)).data.items.find((x:any)=>x.id!==one.id);assert(two);
  const primary=await seller(a.product+"/"+two.id+"/primary","POST");assert.equal(primary.status,200);assert.equal((await payload(primary)).data.items[0].id,two.id);
