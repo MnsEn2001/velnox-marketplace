@@ -111,7 +111,15 @@ class PrimaryCustomerApi(client: OkHttpClient, private val accountOwnerProvider:
     override suspend fun cart(token: String)=request(token,"GET","cart",parse=::cart)
     override suspend fun addToCart(token: String,productId: String,variantId: String?,quantity:Int): CustomerResult<RemoteCart> =
         if(!uuid.matches(productId)||(variantId!=null&&!uuid.matches(variantId))||quantity !in 1..99) rejected()
-        else request(token,"POST","cart/add",JSONObject().put("productId",productId).put("variantId",variantId ?: JSONObject.NULL).put("quantity",quantity),parse=::cart)
+        else request(token,"POST","cart/add",JSONObject().put("productId",productId).put("variantId",variantId ?: JSONObject.NULL).put("quantity",quantity)) { data ->
+            val confirmed=cart(data)
+            val lineId=data.id("id")
+            val total=data.getInt("quantity")
+            require(total in quantity..99)
+            val matching=confirmed.items.filter { it.productId==productId&&it.variantId==variantId }
+            require(matching.size==1&&matching.single().id==lineId&&matching.single().quantity==total&&matching.single().price!=null)
+            confirmed
+        }
     override suspend fun updateCartItem(token:String,itemId:String,quantity:Int): CustomerResult<RemoteCart> =
         if(!uuid.matches(itemId)||quantity !in 1..99) rejected()
         else request(token,"PUT","cart/item/$itemId",JSONObject().put("quantity",quantity),parse=::cart)

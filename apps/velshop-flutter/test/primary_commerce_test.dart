@@ -17,6 +17,41 @@ void main() {
     await expectLater(const PrimaryCommerce().call('cart', {'ownerId': owner}),
         throwsFormatException);
   });
+  test('cart add requires exact confirmed item and selection', () async {
+    const product = '33333333-3333-4333-8333-333333333333';
+    const variant = '44444444-4444-4444-8444-444444444444';
+    const line = '55555555-5555-4555-8555-555555555555';
+    var wrong = false;
+    messenger.setMockMethodCallHandler(MobileAuth.channel, (call) async {
+      final args = Map<String, dynamic>.from(call.arguments as Map);
+      expect(args['variantId'], variant);
+      return {
+        'ownerId': owner,
+        'testOnly': false,
+        'id': line,
+        'quantity': 2,
+        'items': [
+          {
+            'id': line,
+            'productId': product,
+            'variantId': wrong ? null : variant,
+            'quantity': 2,
+            'eligible': true
+          }
+        ]
+      };
+    });
+    final args = {
+      'ownerId': owner,
+      'productId': product,
+      'variantId': variant,
+      'quantity': 1
+    };
+    expect((await const PrimaryCommerce().call('add', args))['id'], line);
+    wrong = true;
+    await expectLater(
+        const PrimaryCommerce().call('add', args), throwsFormatException);
+  });
   test('missing or mismatched owner cannot expose commerce data', () async {
     var calls = 0;
     messenger.setMockMethodCallHandler(MobileAuth.channel, (call) async {

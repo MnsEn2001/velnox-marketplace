@@ -31,7 +31,8 @@ class PrimaryCustomerApiTest {
                     """{"item":$a,"testOnly":false}"""
                 }
                 "addresses/$addr" -> """{"deleted":true,"testOnly":false}"""
-                "cart","cart/add","cart/item/$line" -> """{"items":[$c],"testOnly":false}"""
+                "cart/add" -> """{"items":[$c],"id":"$line","quantity":2,"testOnly":false}"""
+                "cart","cart/item/$line" -> """{"items":[$c],"testOnly":false}"""
                 else -> error("unexpected $path")
             }
             Response.Builder().request(r).protocol(Protocol.HTTP_1_1).code(200).message("OK")
@@ -51,6 +52,21 @@ class PrimaryCustomerApiTest {
         assertTrue(api.addToCart(token,"invalid",null,1) is CustomerResult.Failed)
         assertTrue(api.cart("wrong-token") is CustomerResult.Failed)
         assertEquals(8,seen.size)
+    }
+    @Test fun onlyConfirmedExactCartAddIsSuccessful()=runBlocking {
+        val c="""{"id":"$line","productId":"$product","variantId":"$addr","quantity":2,"variantName":"Blue","productName":"Product","priceSnapshot":123.45,"availableStock":8,"shopId":"$product","shopName":"Shop","productImageUrl":null,"eligible":true}"""
+        val valid="""{"items":[$c],"id":"$line","quantity":2,"testOnly":false}"""
+        for((data,ok) in listOf(valid to true,
+            valid.replace(""" "id":"$line","quantity":2 """.trim(),""" "id":"$addr","quantity":2 """.trim()) to false,
+            valid.replace(""" "eligible":true """.trim(),""" "eligible":false """.trim()) to false,
+            valid.replace(""" "variantId":"$addr" """.trim(),""" "variantId":null """.trim()) to false,
+            """{"items":[],"testOnly":false}""" to false)) {
+            val api=PrimaryCustomerApi(OkHttpClient.Builder().addInterceptor{chain->
+                Response.Builder().request(chain.request()).protocol(Protocol.HTTP_1_1).code(200).message("ok")
+                    .body("""{"success":true,"data":$data}""".toResponseBody("application/json".toMediaType())).build()
+            }.build()){product}
+            assertEquals(ok,api.addToCart(token,product,addr,2) is CustomerResult.Ok)
+        }
     }
     @Test fun canonicalCartImageOnly()=runBlocking {
         val good="https://velshop.pages.dev/api/product-media/$product"

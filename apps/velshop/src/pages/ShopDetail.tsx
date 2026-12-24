@@ -1,3 +1,4 @@
+import {cartAddMessage} from "@/lib/cart-add-result";
 import {useWishlist} from "@/lib/primary-wishlist";
 import { ShopFooter } from "@/components/shop/ShopFooter";
 import { ShopHeader } from "@/components/shop/ShopHeader";
@@ -129,11 +130,13 @@ export default function ShopDetail() {
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [shop?.id]);
 
-  const handleAdd = (product: StoreProduct) => {
-    add(
+  const handleAdd = async (product: StoreProduct) => {
+    if(window.location.origin==="https://velshop.pages.dev"){navigate(`/products/${product.id}`);return;}
+    const result=await add(
       { id: product.id, name: product.name, unit: product.unit, price: product.price, stock: product.inventory?.available ?? product.inventory?.quantity ?? 0 },
       1,
     );
+    if(!result.ok){toast.error(t(cartAddMessage(result)));return;}
     toast.success(t("shopDetail.added"));
   };
 
@@ -360,7 +363,7 @@ export default function ShopDetail() {
                 <ProductCard
                   key={product.id}
                   product={product}
-                  onOpen={() => setSelectedProduct(product)}
+                  onOpen={() => window.location.origin==="https://velshop.pages.dev"?navigate(`/products/${product.id}`):setSelectedProduct(product)}
                   onAdd={handleAdd}
                   wishlisted={wishlistIds.has(product.id)}
                   onWishlist={handleWishlist}
@@ -373,12 +376,12 @@ export default function ShopDetail() {
         </section>
       </main>
 
-      <ProductSelectionSheet
+      {selectedProduct&&<ProductSelectionSheet
         product={selectedProduct}
         open={selectedProduct !== null}
         onOpenChange={(open) => { if (!open) setSelectedProduct(null); }}
         entryMode="options"
-      />
+      />}
       <ShopFooter />
     </div>
   );

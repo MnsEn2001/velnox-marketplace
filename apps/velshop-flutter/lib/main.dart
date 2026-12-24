@@ -12,16 +12,20 @@ import 'primary_wishlist.dart';
 import 'primary_notifications.dart';
 
 typedef SearchProducts = Future<List<Product>> Function(String);
+typedef LoadPurchaseChoices = Future<List<PurchaseChoice>> Function(String);
 
 void main() {
   final catalog = Catalog(const String.fromEnvironment('VELNOX_CATALOG_ORIGIN',
       defaultValue: publicCatalogOrigin));
-  runApp(VelShop(search: catalog.endpoint('') == null ? null : catalog.search));
+  runApp(VelShop(
+      search: catalog.endpoint('') == null ? null : catalog.search,
+      detail: catalog.detail));
 }
 
 class VelShop extends StatelessWidget {
-  const VelShop({super.key, this.search});
+  const VelShop({super.key, this.search, this.detail});
   final SearchProducts? search;
+  final LoadPurchaseChoices? detail;
   @override
   Widget build(BuildContext context) => MaterialApp(
         title: 'VelShop',
@@ -30,13 +34,14 @@ class VelShop extends StatelessWidget {
           scaffoldBackgroundColor: const Color(0xfff8fafc),
           useMaterial3: true,
         ),
-        home: Market(search: search),
+        home: Market(search: search, detail: detail),
       );
 }
 
 class Market extends StatefulWidget {
-  const Market({super.key, required this.search});
+  const Market({super.key, required this.search, this.detail});
   final SearchProducts? search;
+  final LoadPurchaseChoices? detail;
   @override
   State<Market> createState() => _MarketState();
 }
@@ -44,6 +49,7 @@ class Market extends StatefulWidget {
 class _MarketState extends State<Market> {
   final query = TextEditingController();
   Future<List<Product>>? pending;
+  final _adding = <String>{};
   @override
   void initState() {
     super.initState();
@@ -251,12 +257,51 @@ class _MarketState extends State<Market> {
                                         throw const FormatException(
                                             'Buyer account required');
                                       }
-                                      await const PrimaryCommerce().call(
-                                          'add', {
-                                        'ownerId': account!['id']!,
-                                        'productId': productId,
-                                        'quantity': 1
-                                      });
+                                      if (widget.detail == null ||
+                                          _adding.contains(productId)) return;
+                                      _adding.add(productId);
+                                      try {
+                                        final choices =
+                                            await widget.detail!(productId);
+                                        if (!context.mounted) return;
+                                        final choice = choices.length == 1 &&
+                                                choices.single.variantId == null
+                                            ? choices.single
+                                            : await showDialog<PurchaseChoice>(
+                                                context: context,
+                                                builder: (ctx) => SimpleDialog(
+                                                        title: const Text(
+                                                            'เลือกตัวเลือกสินค้า'),
+                                                        children: [
+                                                          for (final option
+                                                              in choices)
+                                                            SimpleDialogOption(
+                                                                onPressed: option
+                                                                            .stock >
+                                                                        0
+                                                                    ? () => Navigator
+                                                                        .pop(
+                                                                            ctx,
+                                                                            option)
+                                                                    : null,
+                                                                child: Text(
+                                                                    '${option.label} · ${option.price} · ${option.stock > 0 ? "เหลือ ${option.stock}" : "หมด"}'))
+                                                        ]));
+                                        if (choice == null || !context.mounted)
+                                          return;
+                                        if (choice.stock < 1)
+                                          throw const FormatException(
+                                              'Stock unavailable');
+                                        await const PrimaryCommerce()
+                                            .call('add', {
+                                          'ownerId': account!['id']!,
+                                          'productId': productId,
+                                          'variantId': choice.variantId,
+                                          'quantity': 1
+                                        });
+                                      } finally {
+                                        _adding.remove(productId);
+                                      }
                                       if (context.mounted)
                                         ScaffoldMessenger.of(context)
                                             .showSnackBar(const SnackBar(

@@ -489,7 +489,12 @@ private final class QAMobileAuth: NSObject, UIImagePickerControllerDelegate, UIN
       case "addresses": path = "addresses"
       case "add":
         guard let product = id(args["productId"]), let qty = args["quantity"] as? Int, (1...99).contains(qty) else { unavailable(result); return }
-        path = "cart/add"; method = "POST"; body = ["productId":product, "quantity":qty]
+        var variant:Any=NSNull()
+        if let v=args["variantId"], !(v is NSNull) {
+          guard let valid=id(v) else {unavailable(result);return}
+          variant=valid
+        }
+        path = "cart/add"; method = "POST"; body = ["productId":product, "variantId":variant,"quantity":qty]
       case "quantity":
         guard let item = id(args["id"]), let qty = args["quantity"] as? Int, (1...99).contains(qty) else { unavailable(result); return }
         path = "cart/item/" + item; method = "PUT"; body = ["quantity":qty]
@@ -669,6 +674,17 @@ private final class QAMobileAuth: NSObject, UIImagePickerControllerDelegate, UIN
         var safe: [String:Any] = ["testOnly":false,"ownerId":expectedOwner]
         let cartFields = Set(["id","productId","variantId","quantity","variantName","variantSku","productName","unit","priceSnapshot","availableStock","shopId","shopName","productImageUrl","eligible"])
         let addressFields = Set(["id","label","recipientName","phone","line1","line2","subdistrict","district","province","postalCode","country","latitude","longitude","isDefault","createdAt"])
+        if operation=="add" {
+          guard let product=id(args["productId"]),let requested=args["quantity"] as? Int,
+            let line=id(data["id"]),let qty=data["quantity"] as? Int,(requested...99).contains(qty),
+            let items=data["items"] as? [[String:Any]],items.count<=100 else {self.unavailable(result);return}
+          let variant=id(args["variantId"])
+          let matches=items.filter{row in id(row["productId"])==product &&
+            (variant != nil ? id(row["variantId"])==variant : row["variantId"] is NSNull)}
+          guard matches.count==1,let row=matches.first,id(row["id"])==line,row["quantity"] as? Int==qty,
+            self.exactBool(row["eligible"],true) else {self.unavailable(result);return}
+          safe["id"]=line;safe["quantity"]=qty
+        }
         let fields = path.hasPrefix("addresses") ? addressFields : cartFields
         if let items = data["items"] as? [[String:Any]], items.count <= 100 {
           safe["items"] = items.map { $0.filter { fields.contains($0.key) } }

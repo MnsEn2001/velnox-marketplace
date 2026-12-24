@@ -1,3 +1,4 @@
+import {cartAddMessage} from "@/lib/cart-add-result";
 import {useWishlist} from "@/lib/primary-wishlist";
 import { publicOnly } from "@velnox/shared/lib/public-catalog";
 import { loadPublicProducts } from "@velnox/shared/lib/public-catalog";
@@ -281,8 +282,10 @@ export default function ShopHome() {
     track("CATEGORY_VIEW", { entityId: id, value: id, context: { label: catNameMap.get(id) ?? PRODUCT_CATEGORY_META[id]?.label ?? id } });
   };
 
-  const handleAdd = (product: StoreProduct, qty = 1) => {
-    add({ id: product.id, name: product.name, unit: product.unit, price: product.price, stock: product.inventory?.available ?? product.inventory?.quantity ?? 0 }, qty);
+  const handleAdd = async (product: StoreProduct, qty = 1) => {
+    if(window.location.origin==="https://velshop.pages.dev"){navigate(`/products/${product.id}`);return;}
+    const result=await add({ id: product.id, name: product.name, unit: product.unit, price: product.price, stock: product.inventory?.available ?? product.inventory?.quantity ?? 0 }, qty);
+    if(!result.ok)toast.error(t(cartAddMessage(result)));
   };
 
   const openProduct = (product: StoreProduct, source: string) => {

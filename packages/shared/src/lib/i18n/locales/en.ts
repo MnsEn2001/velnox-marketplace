@@ -512,6 +512,11 @@ export const en: Dict = {
   },
 
   cart: {
+    addStockChanged: "Available stock changed. Please check again.",
+    addProductUnavailable: "This product or option is unavailable. Please select again.",
+    addAccountChanged: "Your account changed or expired. Please check your sign-in.",
+    addBusy: "Adding to your cart. Please wait.",
+    addFailed: "We could not confirm the add. Check your cart before trying again.",
     title: "Your cart",
     empty: "Your cart is empty",
     emptyCta: "Start shopping",
