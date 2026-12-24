@@ -64,6 +64,48 @@ try{
  const simulatedChoices=simulated.shops.map((s:any)=>({shopId:s.shopId,offerId:s.options[0].offerId}));
  assert.equal((await issue(a,[i,j],null,null,null,simulatedChoices)).error,"OFFER_UNAVAILABLE");
  await assert.rejects(runtime.query("SELECT velnox_marketplace_auth.primary_test_delivery_preview(null,null,null,null,null,null,null,null)"),/permission denied/);
+ // Simulated shipping is never a production quote, stock hold or fulfillment order.
+ await owner.query(readFileSync(migrations+"/0053_primary_test_purchase_ledger.sql","utf8"));
+ await owner.query("CREATE ROLE fixture_test_buyer LOGIN; CREATE ROLE fixture_test_reconciler LOGIN; GRANT USAGE ON SCHEMA velnox_marketplace_auth TO fixture_test_buyer,fixture_test_reconciler");
+ const testBuyer=new Pool({...dbConfig,user:"fixture_test_buyer"}),testReconciler=new Pool({...dbConfig,user:"fixture_test_reconciler"});
+ try{
+  const args=[a.token,"web",a.address,[i,j],null,null,null,JSON.stringify(simulatedChoices),randomUUID(),42100];
+  const tsql="SELECT velnox_marketplace_auth.test_purchase_issue($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) data";
+  const statusSql="SELECT velnox_marketplace_auth.test_purchase_status($1,$2,$3) data";
+  const attachSql="SELECT velnox_marketplace_auth.test_purchase_attach($1,$2,$3,$4) data";
+  const eventSql="SELECT velnox_marketplace_auth.test_purchase_reconcile($1,$2,$3,$4,$5,$6,$7,$8) data";
+  const tb=async(sql:string,params:unknown[])=> (await testBuyer.query(sql,params)).rows[0].data;
+  const tr=async(params:unknown[])=> (await testReconciler.query(eventSql,params)).rows[0].data;
+  await assert.rejects(testBuyer.query(tsql,args),/permission denied/);
+  await owner.query("GRANT EXECUTE ON FUNCTION velnox_marketplace_auth.test_purchase_issue(text,text,uuid,uuid[],uuid,uuid,int,jsonb,uuid,bigint),velnox_marketplace_auth.test_purchase_status(text,text,uuid),velnox_marketplace_auth.test_purchase_attach(text,text,uuid,text) TO fixture_test_buyer; GRANT EXECUTE ON FUNCTION velnox_marketplace_auth.test_purchase_reconcile(text,text,uuid,text,bigint,text,text,text) TO fixture_test_reconciler");
+  await assert.rejects(testBuyer.query("SELECT * FROM velnox_marketplace_auth.test_purchase_batches"),/permission denied/);
+  await assert.rejects(testReconciler.query(tsql,args),/permission denied/);
+  assert.equal((await tb(tsql,[...args.slice(0,9),42000])).error,"QUOTE_CHANGED");
+  assert.equal((await tb(tsql,[b.token,...args.slice(1)])).error,"ADDRESS_NOT_FOUND");
+  assert.equal((await tb(tsql,[qa.token,...args.slice(1)])).error,"UNAUTHORIZED");
+  const [t1,t2]=await Promise.all([tb(tsql,args),tb(tsql,args)]);
+  assert.equal(t1.id,t2.id);assert.equal(t1.amountSatang,42100);assert.equal(t1.fulfillable,false);assert.equal(t1.status,"reserved");
+  assert.equal((await tb(tsql,[...args.slice(0,9),42000])).error,"REQUEST_CONFLICT");
+  assert.equal((await tb(statusSql,[b.token,"web",t1.id])).error,"BATCH_NOT_FOUND");
+  assert.equal((await tb(attachSql,[a.token,"web",t1.id,"cs_live_bad"])).error,"SESSION_INVALID");
+  const session="cs_test_fixture1";
+  assert.equal((await tb(attachSql,[a.token,"web",t1.id,session])).status,"open");
+  assert.equal((await tb(attachSql,[a.token,"web",t1.id,"cs_test_other"])).error,"SESSION_CONFLICT");
+  const event=["evt_fixture1","checkout.session.completed",t1.id,session,42100,"THB","paid","pi_fixture1"];
+  await assert.rejects(testBuyer.query(eventSql,event),/permission denied/);
+  assert.equal((await tr([...event.slice(0,4),42000,...event.slice(5)])).error,"EVENT_MISMATCH");
+  assert.equal((await tr(event)).result,"recorded");
+  assert.equal((await tr(event)).result,"duplicate");
+  assert.equal((await tr([...event.slice(0,7),"pi_conflict"])).error,"EVENT_MISMATCH");
+  assert.equal((await tb(statusSql,[a.token,"web",t1.id])).status,"paid");
+  const snap=(await one("SELECT snapshot FROM velnox_marketplace_auth.test_purchase_batches WHERE id=$1",[t1.id])).snapshot;
+  assert.equal(snap.lines.length,2);assert.equal(snap.shops.length,2);assert.equal(snap.testOnly,true);assert(!JSON.stringify(snap).includes("Fixture Lane"));
+  assert.equal(Number((await one("SELECT count(*) FROM public.orders")).count),0);
+  assert.equal(Number((await one("SELECT count(*) FROM public.payments")).count),0);
+  assert.equal(Number((await one("SELECT count(*) FROM public.inventory_reservations")).count),0);
+  assert.equal((await one("SELECT reserved_quantity FROM public.products WHERE id=$1",[first.p])).reserved_quantity,0);
+  assert.equal(Number((await one("SELECT count(*) FROM public.cart_items WHERE cart_id=$1",[a.cart])).count),3);
+ }finally{await testBuyer.end();await testReconciler.end();}
  assert.equal((await redeem(b,q.quoteId)).error,"QUOTE_INVALID");
  assert.equal((await redeem(a,q.quoteId,"mobile")).error,"UNAUTHORIZED");
  const rr=await Promise.all([redeem(a,q.quoteId),redeem(a,q.quoteId)]);
