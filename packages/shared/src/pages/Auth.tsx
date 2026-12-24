@@ -259,6 +259,7 @@ function Auth() {
   const [submitting, setSubmitting] = useState(false);
   const [signingIn, setSigningIn] = useState(false); // Google flow in progress
   const signingInRef = useRef(false); // double-click / double-start guard
+  const passwordSubmitRef = useRef(false); // synchronous guard: React state updates may batch
   // Member login (VelCenter only). The form is always visible there — there is
   // no toggle any more, because VelCenter has no other way in.
   const [memberIdentifier, setMemberIdentifier] = useState("");
@@ -497,13 +498,14 @@ function Auth() {
     if (googleIntent) return;
     if (provisional ? !provisionalEnabled : !firstPartyAuth || !readiness.passwordLogin) { setError(t("auth.serviceUnavailable")); return; }
     // Double-submit guard (a second Enter press while in flight).
-    if (submitting || signingIn || memberLoading) return;
+    if (passwordSubmitRef.current || submitting || signingIn || memberLoading) return;
     // Real gate: no token, no request. There is no placeholder token any more.
     const token = passwordChallengeRequired ? resolveTurnstileToken() : "";
     if (passwordChallengeRequired && !token) {
       requireTurnstile(setError);
       return;
     }
+    passwordSubmitRef.current=true;
     setSubmitting(true);
     setError(null);
     try {
@@ -552,13 +554,14 @@ function Auth() {
       // solved before the next attempt.
       turnstile.consume();
     } finally {
+      passwordSubmitRef.current=false;
       setSubmitting(false);
     }
   };
 
   const handleEmailPasswordRegister = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (submitting || signingIn || memberLoading || googleIntent) return;
+    if (passwordSubmitRef.current || submitting || signingIn || memberLoading || googleIntent) return;
     if (provisional ? !provisionalEnabled : !firstPartyAuth || (!readiness.verifiedSignup&&!qaPasswordSignup)) { setError(t("auth.serviceUnavailable")); return; }
     const token = passwordChallengeRequired ? resolveTurnstileToken() : "";
     if (passwordChallengeRequired && !token) { requireTurnstile(setError); return; }
@@ -569,6 +572,7 @@ function Auth() {
         setError(t("auth.registrationInvalid"));return;
       }
     }
+    passwordSubmitRef.current=true;
     setSubmitting(true);setError(null);
     try {
       const body = directSignup ? {email:email.trim().toLowerCase(),name:displayName.trim(),password,turnstileToken:token??""} : verificationSent ? {
@@ -597,7 +601,7 @@ function Auth() {
       setError(err instanceof Error && !(err instanceof TypeError)?err.message:t("auth.serviceUnavailable"));
     } finally {
       // Both requests spend their own Turnstile token; never reuse it.
-      turnstile.consume();setSubmitting(false);
+      turnstile.consume();passwordSubmitRef.current=false;setSubmitting(false);
     }
   };
 
