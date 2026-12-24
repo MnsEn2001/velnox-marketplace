@@ -11,11 +11,14 @@ const paths=[
 ];
 let calls=0;
 for(const [handler,url,headers,surface] of paths){
- const binding={fetch:async req=>{calls++;assert.equal(req.url,'https://velnox-identity.internal/api/primary-chat/'+surface+'/threads?cursor='+id);assert.equal(req.headers.get('X-Velnox-Primary-Chat-Gateway'),'1');return Response.json({success:true,data:{items:[],nextCursor:null}})}};
+ headers['X-Velnox-Chat-Owner']=id;
+ const binding={fetch:async req=>{calls++;assert.equal(req.url,'https://velnox-identity.internal/api/primary-chat/'+surface+'/threads?cursor='+id);assert.equal(req.headers.get('X-Velnox-Primary-Chat-Gateway'),'1');assert.equal(req.headers.get('X-Velnox-Chat-Owner'),id);return Response.json({success:true,data:{items:[],nextCursor:null}})}};
  const off=await handler({request:new Request(url+'?cursor='+id,{headers}),env:{VELNOX_API:binding,PRIMARY_CHAT_ENABLED:'0'}});
  assert.equal(off.status,503);assert.equal((await off.json()).error.code,'MARKETPLACE_NOT_READY');
  const missing=await handler({request:new Request(url),env:{VELNOX_API:binding,PRIMARY_CHAT_ENABLED:'1'}});
  assert.equal(missing.status,401);
+ const noOwner={...headers};delete noOwner['X-Velnox-Chat-Owner'];
+ assert.equal((await handler({request:new Request(url,{headers:noOwner}),env:{VELNOX_API:binding,PRIMARY_CHAT_ENABLED:'1'}})).status,400);
  const on=await handler({request:new Request(url+'?cursor='+id,{headers}),env:{VELNOX_API:binding,PRIMARY_CHAT_ENABLED:'1'}});assert.equal(on.status,200);
 }
 assert.equal(calls,3);

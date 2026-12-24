@@ -54,11 +54,11 @@ internal class PrimaryChatRemote(client:OkHttpClient,private val ownerId:()->Str
     private val tokenRegex=Regex("^[a-f0-9]{64}$")
     private fun unavailable()=CustomerResult.Failed(CustomerError.Server)
     private fun rejected()=CustomerResult.Failed(CustomerError.Rejected)
-    private suspend fun <T> request(token:String,path:String,body:JSONObject?=null,parse:(JSONObject)->T):CustomerResult<T>{
-        val owner=ownerId()?.takeIf{PrimaryChatCodec.uuid.matches(it)}?:return rejected()
+    private suspend fun <T> request(token:String,owner:String,path:String,body:JSONObject?=null,parse:(JSONObject)->T):CustomerResult<T>{
+        if(!PrimaryChatCodec.uuid.matches(owner)||ownerId()!=owner)return rejected()
         if(!tokenRegex.matches(token))return CustomerResult.Failed(CustomerError.Unauthorized)
         val req=Request.Builder().url("https://velshop.pages.dev/api/mobile-auth/provisional/commerce/chat/"+path)
-            .header("Authorization","Bearer "+token).header("Accept","application/json").header("Cache-Control","no-store")
+            .header("Authorization","Bearer "+token).header("X-Velnox-Chat-Owner",owner).header("Accept","application/json").header("Cache-Control","no-store")
             .method(if(body==null)"GET" else "POST",body?.toString()?.toRequestBody("application/json".toMediaType())).build()
         return suspendCancellableCoroutine { cont->
             val call=client.newCall(req)
@@ -82,20 +82,20 @@ internal class PrimaryChatRemote(client:OkHttpClient,private val ownerId:()->Str
             })
         }
     }
-    suspend fun threads(token:String,cursor:String?):CustomerResult<PrimaryChatThreads>{
+    suspend fun threads(token:String,owner:String,cursor:String?):CustomerResult<PrimaryChatThreads>{
         if(cursor!=null&&!PrimaryChatCodec.uuid.matches(cursor))return rejected()
-        return request(token,"threads"+(cursor?.let{"?cursor=$it"}?:""),parse=PrimaryChatCodec::threads)
+        return request(token,owner,"threads"+(cursor?.let{"?cursor=$it"}?:""),parse=PrimaryChatCodec::threads)
     }
-    suspend fun thread(token:String,id:String,cursor:String?):CustomerResult<PrimaryChatMessages>{
+    suspend fun thread(token:String,owner:String,id:String,cursor:String?):CustomerResult<PrimaryChatMessages>{
         if(!PrimaryChatCodec.uuid.matches(id)||cursor!=null&&!PrimaryChatCodec.uuid.matches(cursor))return rejected()
-        return request(token,"threads/$id/messages"+(cursor?.let{"?cursor=$it"}?:"")){PrimaryChatCodec.messages(it,id)}
+        return request(token,owner,"threads/$id/messages"+(cursor?.let{"?cursor=$it"}?:"")){PrimaryChatCodec.messages(it,id)}
     }
-    suspend fun start(token:String,shop:String):CustomerResult<PrimaryChatThread>{
+    suspend fun start(token:String,owner:String,shop:String):CustomerResult<PrimaryChatThread>{
         if(!PrimaryChatCodec.uuid.matches(shop))return rejected()
-        return request(token,"threads/start",JSONObject().put("shopId",shop)){PrimaryChatCodec.started(it,shop)}
+        return request(token,owner,"threads/start",JSONObject().put("shopId",shop)){PrimaryChatCodec.started(it,shop)}
     }
-    suspend fun send(token:String,id:String,client:String,body:String):CustomerResult<PrimaryChatText>{
+    suspend fun send(token:String,owner:String,id:String,client:String,body:String):CustomerResult<PrimaryChatText>{
         if(runCatching{PrimaryChatCodec.id(id);PrimaryChatCodec.id(client);PrimaryChatCodec.body(body);require(body==body.trim())}.isFailure)return rejected()
-        return request(token,"threads/$id/messages",JSONObject().put("clientId",client).put("body",body)){PrimaryChatCodec.sent(it,id,client,body)}
+        return request(token,owner,"threads/$id/messages",JSONObject().put("clientId",client).put("body",body)){PrimaryChatCodec.sent(it,id,client,body)}
     }
 }

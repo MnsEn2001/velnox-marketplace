@@ -28,6 +28,7 @@ export async function primaryChatGateway({request,env}){
   if(cookies.length!==1||!new RegExp("^"+name+"=[a-f0-9]{64}$").test(cookies[0]))return fail(401,"UNAUTHORIZED");
   h.set("Origin",origin);h.set("Cookie",cookies[0]);
  }
+ const expected=request.headers.get("X-Velnox-Chat-Owner");if(!idRe.test(expected??""))return fail(400,"VALIDATION_ERROR");h.set("X-Velnox-Chat-Owner",expected);
  if(write){
   const type=request.headers.get("Content-Type")??"";
   if(!request.body||!/^application\/json(?:\s*;|$)/i.test(type)||Number(request.headers.get("Content-Length"))>20000)return fail(400,"VALIDATION_ERROR");

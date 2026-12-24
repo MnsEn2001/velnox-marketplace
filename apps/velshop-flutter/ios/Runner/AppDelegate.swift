@@ -324,7 +324,7 @@ private final class QAMobileAuth: NSObject, UIImagePickerControllerDelegate, UIN
     }
     chatTask=request("provisional/me",body:nil,bearer:token.access){status,data in
       guard !self.chatCancelled,status==200,self.tokens?.access==token.access,self.parseProvisionalUser(data?["user"] as? [String:Any])?["id"]==owner else{finish(nil);return}
-      self.chatTask=self.request("provisional/commerce/chat/"+path,body:body,bearer:token.access){status,data in
+      self.chatTask=self.request("provisional/commerce/chat/"+path,body:body,bearer:token.access,chatOwner:owner){status,data in
         guard !self.chatCancelled,(status==200||status==201),let data=data,self.tokens?.access==token.access else{finish(nil);return}
         if op=="start" {
           guard let r=cleanThread(data["thread"]),r["shopId"] as? String==shopId else{finish(nil);return}
@@ -688,12 +688,13 @@ private final class QAMobileAuth: NSObject, UIImagePickerControllerDelegate, UIN
     return Tokens(access: access, refresh: refresh, provisional: false, expiresAt: Date().addingTimeInterval(Double(expires)))
   }
 
-  @discardableResult private func request(_ route: String, body: [String: Any]?, bearer: String?, method: String? = nil, wishlistOwner:String? = nil, testPurchaseOwner:String? = nil, completion: @escaping (Int, [String: Any]?) -> Void) -> URLSessionDataTask? {
+  @discardableResult private func request(_ route: String, body: [String: Any]?, bearer: String?, method: String? = nil, wishlistOwner:String? = nil, testPurchaseOwner:String? = nil, chatOwner:String? = nil, completion: @escaping (Int, [String: Any]?) -> Void) -> URLSessionDataTask? {
     var request = URLRequest(url: URL(string: "https://velshop.pages.dev/api/mobile-auth/" + route)!)
     request.setValue("application/json", forHTTPHeaderField: "Accept")
     request.setValue("no-store", forHTTPHeaderField: "Cache-Control")
     if let bearer = bearer { request.setValue("Bearer " + bearer, forHTTPHeaderField: "Authorization") }
     if let owner=testPurchaseOwner { request.setValue(owner,forHTTPHeaderField:"X-Velnox-Test-Purchase-Owner") }
+    if let owner=chatOwner { request.setValue(owner,forHTTPHeaderField:"X-Velnox-Chat-Owner") }
     if let owner=wishlistOwner { request.setValue(owner,forHTTPHeaderField:"X-Velnox-Wishlist-Owner") }
     request.httpMethod = method ?? (route == "provisional/logout" ? "POST" : body == nil ? "GET" : "POST")
     if let body = body {

@@ -13,7 +13,7 @@ const original={id:id(9),threadId,clientId:null,senderRole:"seller",own:false,bo
  const catalogProduct=mapProduct({id:productId,title:"Fixture chat product",shop_id:shop,seller_id:shop,store_name:"Fixture shop",shop_slug:"fixture",category_slug:"general",description:"Fixture only",price_satang:10000,original_price:null,stock:5,rating:0,review_count:0,created_at:"2026-01-01",updated_at:"2026-01-01"},[],true);
  const catalogShop={id:shop,sellerId:shop,name:"Fixture shop",slug:"fixture",description:"Fixture shop profile",logo:null,cover:null,imageUrl:null,announcement:null,status:"active",currency:"THB",createdAt:Date.now(),productCount:1,orderCount:0,rating:null,reviewCount:0};
  const ctx=await browser.newContext({viewport:{width:390,height:844},serviceWorkers:"block"});
- let activeBuyer=buyer,activeSeller=shop,unavailable=true,sendAmbiguous=true,swapAfterRead=false,requests=[],foreign=[],stored=new Map(),readCount=0;
+ let activeBuyer=buyer,activeSeller=shop,unavailable=true,sendAmbiguous=true,swapAfterRead=false,swapBeforeWrite=false,rejectedMismatch=0,requests=[],foreign=[],stored=new Map(),readCount=0;
  await ctx.route("**/*",async route=>{
   const req=route.request(),url=new URL(req.url()),seller=url.origin==="https://velseller.pages.dev";
   if([ "https://velshop.pages.dev","https://velnox-api.ma0979354966-js91934.workers.dev"].includes(url.origin)&&([ "/api/shops/"+shop,"/api/products/"+productId].includes(url.pathname))){
@@ -28,6 +28,10 @@ const original={id:id(9),threadId,clientId:null,senderRole:"seller",own:false,bo
   const prefix=seller?"/api/auth/provisional-seller/chat/":"/api/auth/provisional/commerce/chat/";
   if(url.pathname.startsWith(prefix)){
    assert.equal(req.headers().authorization,undefined);
+   if(req.method()==="POST"&&swapBeforeWrite){swapBeforeWrite=false;activeBuyer=other;}
+   const expected=seller?activeSeller:activeBuyer;
+   if(req.headers()["x-velnox-chat-owner"]!==expected){rejectedMismatch++;return json(null,403);}
+
    const suffix=url.pathname.slice(prefix.length);requests.push([seller,suffix,req.method(),req.postDataJSON()]);
    if(unavailable)return json(null,503);
    const item=seller?{...thread,counterpartyName:"Fixture buyer"}:thread;
@@ -102,6 +106,16 @@ const original={id:id(9),threadId,clientId:null,senderRole:"seller",own:false,bo
  await page.getByRole("button",{name:/แชทกับร้าน|พูดคุยกับร้าน|Chat with shop|Chat with store/i}).click();
  await page.waitForURL("**/chat?conv="+threadId);
  assert.equal(requests.filter(r=>r[1]==="threads/start").length,2);
+ // The user clicked start with a valid account; change the cookie after /me.
+ await page.goto("https://velshop.pages.dev/shops/"+shop);
+ await page.getByRole("button",{name:/แชทกับร้าน|พูดคุยกับร้าน|Chat with shop|Chat with store/i}).waitFor({timeout:15000});
+ swapBeforeWrite=true;
+ await page.getByRole("button",{name:/แชทกับร้าน|พูดคุยกับร้าน|Chat with shop|Chat with store/i}).click();
+ await page.waitForFunction(()=>!document.querySelector('button[aria-busy="true"]'));
+ await page.waitForTimeout(1000);
+ assert.equal(rejectedMismatch,1);assert.equal(requests.filter(r=>r[1]==="threads/start").length,2);
+ activeBuyer=buyer;
+
  const sp=await ctx.newPage();await sp.goto("https://velseller.pages.dev/seller/chat");
  await sp.getByText("Fixture buyer",{exact:true}).waitFor();
  await sp.getByText("Fixture buyer",{exact:true}).click();
