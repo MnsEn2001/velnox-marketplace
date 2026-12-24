@@ -1,3 +1,4 @@
+import {isPrimaryProductMediaSellerRequest,primaryProductMediaGateway} from "../../../packages/shared/cloudflare/primary-product-media-gateway.mjs";
 import {isPrimaryOrderRequest,primaryOrderGateway} from "../../../packages/shared/cloudflare/primary-order-gateway.mjs";
 import {primaryCheckoutGateway} from "../../../packages/shared/cloudflare/primary-checkout-gateway.mjs";
 import {primaryBuyerGateway} from "../../../packages/shared/cloudflare/primary-buyer-gateway.mjs";
@@ -6,7 +7,8 @@ import {provisionalSandboxGateway} from "../../../packages/shared/cloudflare/pro
 import {provisionalAuthGateway} from "../../../packages/shared/cloudflare/provisional-auth-gateway.mjs";
 // The Git-connected Pages build uses a repository-root functions directory.
 import {identityGateway} from "../../../packages/shared/cloudflare/identity-gateway.mjs";
-export const onRequest = context => isPrimaryOrderRequest(context.request)
+export const onRequest = context => isPrimaryProductMediaSellerRequest(context.request)
+  ? primaryProductMediaGateway(context) : isPrimaryOrderRequest(context.request)
   ? primaryOrderGateway(context) : new URL(context.request.url).pathname.startsWith("/api/auth/provisional-seller/")
   ? provisionalSellerGateway(context)
   : new URL(context.request.url).pathname.startsWith("/api/auth/provisional/commerce/checkout/")

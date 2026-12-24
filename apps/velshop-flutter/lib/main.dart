@@ -2,6 +2,7 @@ import 'dart:io';
 import 'package:flutter/material.dart';
 import 'mobile_auth.dart';
 import 'catalog.dart';
+import 'public_catalog_image.dart';
 import 'primary_commerce.dart';
 import 'delivery_preview.dart';
 import 'primary_profile.dart';
@@ -105,6 +106,7 @@ class _MarketState extends State<Market> {
                     return ListView.builder(
                       itemCount: products.length,
                       itemBuilder: (_, i) => ListTile(
+                          leading: products[i].imageUrl == null ? null : PublicCatalogImage(url: products[i].imageUrl!),
                           title: Text(products[i].name),
                           onTap: Platform.isIOS && products[i].available == true
                               ? () {

@@ -6,13 +6,23 @@ const publicCatalogOrigin =
 
 class Product {
   const Product(this.name, this.satang,
-      {this.id = '', this.shopName = '', this.available, this.category = ''});
+      {this.id = '', this.shopName = '', this.available, this.category = '', this.imageUrl});
   final String name, id, shopName, category;
   final int satang;
   final bool? available;
+  final String? imageUrl;
   String get price => satang % 100 == 0
       ? '฿${satang ~/ 100}'
       : '฿${satang ~/ 100}.${(satang % 100).toString().padLeft(2, '0')}';
+}
+
+/// Only server-issued opaque image URLs from the canonical published-media gateway.
+String? canonicalCatalogImage(Object? value) {
+  if (value is! String) return null;
+  final u=Uri.tryParse(value);
+  if (u == null || u.scheme!='https'||u.host!='velshop.pages.dev'||u.hasPort||u.userInfo.isNotEmpty||u.hasQuery||u.hasFragment||
+      !RegExp(r'^/api/product-media/[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$').hasMatch(u.path)||u.toString()!=value) return null;
+  return value;
 }
 
 class Catalog {
@@ -69,7 +79,8 @@ class Catalog {
           category: item['categorySlug'] is String
               ? item['categorySlug'] as String
               : '',
-          available: stock is int && stock >= 0 ? stock > 0 : null));
+          available: stock is int && stock >= 0 ? stock > 0 : null,
+          imageUrl: item['primaryImage'] is Map ? canonicalCatalogImage((item['primaryImage'] as Map)['url']) : null));
     }
     return products;
   }

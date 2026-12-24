@@ -41,3 +41,14 @@ test("public shop detail: published products only, scoped shop id, safe fields",
  assert.equal((await call(makeLegacy(async()=>publicShop([])),req(path))).status,404);
  assert.throws(()=>publicShop([row,{...row,shop_id:"different-shop"}]));
 });
+
+test("published media IDs are mapped only when explicitly enabled and never expose a raw key",()=>{
+ const id="abcdefab-cdef-abcd-efab-cdefabcdefab",second="abcdefab-cdef-abcd-efab-cdefabcdefac";
+ const row={id:"product",title:"Published",price_satang:10000,stock:3,original_price:null,created_at:"2026-01-01",updated_at:"2026-01-01",review_count:0,image_media_ids:[id,second]};
+ assert.deepEqual(product(row).images,[]);
+ const p=product(row,undefined,true);
+ assert.equal(p.primaryImage.url,"https://velshop.pages.dev/api/product-media/"+id);
+ assert.equal(p.primaryImage.storageKey,null);assert.equal(p.images[1].isPrimary,false);assert.equal(p.images[1].sortOrder,1);
+ assert.deepEqual(product({...row,image_media_ids:[id,"https://other.example/private"]},undefined,true).images,[]);
+ assert.deepEqual(product({...row,image_media_ids:[id,id]},undefined,true).images,[]);
+});

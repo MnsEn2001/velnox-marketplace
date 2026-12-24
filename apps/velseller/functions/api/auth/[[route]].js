@@ -1,6 +1,8 @@
+import {isPrimaryProductMediaSellerRequest,primaryProductMediaGateway} from "../../../../../packages/shared/cloudflare/primary-product-media-gateway.mjs";
 import {isPrimaryOrderRequest,primaryOrderGateway} from "../../../../../packages/shared/cloudflare/primary-order-gateway.mjs";
 import {provisionalSellerGateway} from "../../../../../packages/shared/cloudflare/provisional-seller-gateway.mjs";
 import { identityGateway } from "../../../../../packages/shared/cloudflare/identity-gateway.mjs";
-export const onRequest = context => isPrimaryOrderRequest(context.request)
+export const onRequest = context => isPrimaryProductMediaSellerRequest(context.request)
+  ? primaryProductMediaGateway(context) : isPrimaryOrderRequest(context.request)
   ? primaryOrderGateway(context) : new URL(context.request.url).pathname.startsWith("/api/auth/provisional-seller/")
   ? provisionalSellerGateway(context) : identityGateway(context);
