@@ -5,13 +5,24 @@ import {
   registerResponseSchema,
   tokenRefreshResponseSchema,
 } from "@velnox/api-contract";
-import { loginInputSchema, registerInputSchema } from "@velnox/validation";
+import { loginInputSchema, registerInputSchema, emailSchema, passwordSchema, phoneSchema, z } from "@velnox/validation";
 import { REFRESH_COOKIE_NAME } from "@velnox/config";
 import { createClearSessionCookies, createRefreshCookie, createSessionCookie, parseCookies } from "../core/security/cookies.js";
 import { authMiddleware } from "../middleware/auth.js";
 import { InMemoryIdentityRepository, SqlIdentityRepository } from "../modules/identity/identity-repository.js";
+import {qaPasswordEmail,qaWebPasswordChallengeRequired,requireQaDatabase} from "../modules/identity/qa-database.js";
+import {configuredSignupMailer} from "../modules/identity/signup-mailer.js";
+import { EmailSignupService } from "../modules/identity/email-verification.js";
+import { SqlAuthRateLimiter, type AuthAction } from "../modules/identity/rate-limiter.js";
 import { IdentityService } from "../modules/identity/identity-service.js";
 import { createNeonClient } from "../core/database/db-client.js";
+import { identitySecret, isLocalIdentity, identityUnavailable, isTrustedAuthOrigin } from "../core/security/identity-policy.js";
+import {identityReadiness} from "../modules/identity/readiness.js";
+import {passwordHasher,requirePasswordKdf} from "../core/security/password-kdf.js";
+import {verifyTurnstileToken,type AuthTurnstileAction} from "../core/security/turnstile.js";
+import {qaGoogleConfig,startQaGoogle,consumeQaGoogle,exchangeQaGoogleCode,resolveQaGoogleBuyer,GOOGLE_STATE_COOKIE,GOOGLE_ORIGIN,googleStateCookie} from "../modules/identity/qa-google.js";
+import {createQaPasswordBuyer} from "../modules/identity/qa-password-signup.js";
+import { verifyJwt } from "../core/security/jwt.js";
 import type { Bindings, Variables } from "../types.js";
 
 export const authRoutes = new Hono<{ Bindings: Bindings; Variables: Variables }>();
@@ -22,18 +33,15 @@ let cachedJwtSecret: string | null = null;
 
 function getIdentityService(c: any): IdentityService {
   const env = c.env as Bindings | undefined;
-  const jwtSecret = env?.JWT_SECRET || "velnox-default-development-jwt-secret-at-least-32-chars";
+  const jwtSecret=identitySecret(env);
+  // Never share a DB service instance or credentials across requests/environments.
+  if(env?.DATABASE_URL)return new IdentityService(new SqlIdentityRepository(createNeonClient(env.DATABASE_URL,env.ENVIRONMENT),qaPasswordEmail(env)),jwtSecret,!isLocalIdentity(env),qaPasswordEmail(env),passwordHasher(env));
 
   if (identityServiceInstance && cachedJwtSecret === jwtSecret) return identityServiceInstance;
 
   let repo;
-  if (env?.DATABASE_URL) {
-    const dbClient = createNeonClient(env.DATABASE_URL, env.ENVIRONMENT);
-    repo = new SqlIdentityRepository(dbClient);
-  } else {
-    // Isolated in-memory repository for development/test without DB
-    repo = new InMemoryIdentityRepository();
-  }
+  if(!isLocalIdentity(env))throw identityUnavailable();
+  repo = new InMemoryIdentityRepository();
 
   identityServiceInstance = new IdentityService(repo, jwtSecret);
   cachedJwtSecret = jwtSecret;
@@ -45,37 +53,105 @@ export function setTestIdentityService(service: IdentityService | null) {
   cachedJwtSecret = null;
 }
 
-async function verifyTurnstileToken(token: string | undefined, secretKey: string | undefined, ip?: string): Promise<boolean> {
-  if (!token) return false;
-  // Cloudflare test tokens or unset secret key in development
-  if (
-    !secretKey ||
-    secretKey.startsWith("1x0000") ||
-    secretKey.startsWith("2x0000") ||
-    token.startsWith("XXXX.") ||
-    token === "test-turnstile-token"
-  ) {
-    return true;
-  }
-  try {
-    const formData = new FormData();
-    formData.append("secret", secretKey);
-    formData.append("response", token);
-    if (ip) formData.append("remoteip", ip);
-
-    const res = await fetch("https://challenges.cloudflare.com/turnstile/v0/siteverify", {
-      method: "POST",
-      body: formData,
-    });
-    const outcome = (await res.json()) as any;
-    return Boolean(outcome.success);
-  } catch (err) {
-    console.error("Turnstile verification error:", err);
-    return true; // Fail-open on transient network error to avoid lockout
-  }
+async function requireTurnstile(c:any,rawBody:any,action:AuthTurnstileAction) {
+  if(isLocalIdentity(c.env))return;
+  // Production password flows stay closed unless explicitly enabled, with verified challenge.
+  identitySecret(c.env);
+  const origin=c.req.header("Origin");
+  if(!c.env?.TURNSTILE_SECRET_KEY||!isTrustedAuthOrigin(origin,c.env))throw identityUnavailable();
+  if(!await verifyTurnstileToken(rawBody.turnstileToken,c.env.TURNSTILE_SECRET_KEY,c.req.header("CF-Connecting-IP"),origin,action))
+    throw Object.assign(new Error("Bot verification failed."),{status:400,code:"VALIDATION_ERROR"});
 }
 
+async function requireBuyerPasswordChallenge(c:any,body:any,action:"password_login"|"password_register",email:string) {
+  const env=c.env as Bindings;
+  // Only the configured canonical prelaunch allowlisted buyer can omit the challenge.
+  if(!qaWebPasswordChallengeRequired(env,c.req.header("Origin"))){
+    identitySecret(env);
+    if(email!==qaPasswordEmail(env))throw Object.assign(new Error("Invalid credentials."),{status:401,code:"UNAUTHORIZED"});
+    if(!env.DATABASE_URL)throw identityUnavailable();
+    await requireQaDatabase(env,createNeonClient(env.DATABASE_URL,env.ENVIRONMENT));
+    return;
+  }
+  await requireTurnstile(c,body,action);
+}
+
+async function rateLimit(c:any,action:AuthAction,subject:string) {
+  if(isLocalIdentity(c.env))return;
+  identitySecret(c.env);
+  const key=c.env?.AUTH_RATE_LIMIT_KEY;
+  const ip=c.req.header("CF-Connecting-IP");
+  if(typeof key!=="string"||key.length<32||key===c.env.JWT_SECRET||!ip)throw identityUnavailable();
+  const db=createNeonClient(c.env.DATABASE_URL,c.env.ENVIRONMENT);
+  const limiter=new SqlAuthRateLimiter(db,key);
+  let allowed:boolean;
+  try{allowed=await limiter.consume(action,ip,subject);}catch{throw identityUnavailable();}
+  if(!allowed){
+    c.header("Retry-After","900");
+    throw Object.assign(new Error("Too many attempts. Please try again later."),{status:429,code:"RATE_LIMITED"});
+  }
+}
+async function signupService(c:any) {
+  identitySecret(c.env);
+  requirePasswordKdf(c.env);
+  if(c.env?.AUTH_QA_PASSWORD_SIGNUP==="1")throw identityUnavailable();
+  const mailer=configuredSignupMailer(c.env);
+  if(!c.env?.DATABASE_URL||!mailer)throw identityUnavailable();
+  const db=createNeonClient(c.env.DATABASE_URL,c.env.ENVIRONMENT);
+  await requireQaDatabase(c.env,db);
+  return {service:new EmailSignupService(db,mailer,passwordHasher(c.env)),accepts:mailer.accepts};
+}
+authRoutes.get("/status",async c=>c.json({success:true,data:await identityReadiness(c.env,c.req.header("Origin"))}));
+const verifyEmailSchema=emailSchema.refine(value=>value.length<=254);
+const completeEmailSchema=z.object({
+  token:z.string().regex(/^[a-f0-9]{64}$/),name:z.string().trim().min(1).max(100),
+  password:passwordSchema.min(15,"Use at least 15 characters."),phone:phoneSchema.optional()
+});
+authRoutes.post("/email/start",async c=>{
+  const body=await c.req.json().catch(()=>null);
+  const parsed=verifyEmailSchema.safeParse(body?.email);
+  if(!parsed.success)return c.json({success:false,error:{code:"VALIDATION_ERROR",message:"Invalid email."}},400);
+  // Validate provider even for existing accounts; never send an actual message in local fixture mode.
+  if(isLocalIdentity(c.env))throw identityUnavailable();
+  const {service,accepts}=await signupService(c);
+  await rateLimit(c,"email_start",parsed.data);
+  await requireTurnstile(c,body,"email_signup_start");
+  // Return the same response without waiting for provider delivery or account lookup.
+  // The candidate is a real Worker; waitUntil keeps the bounded provider operation alive.
+  if(accepts(parsed.data))c.executionCtx.waitUntil(service.start(parsed.data).catch(()=>console.warn("signup verification delivery unavailable")));
+  return c.json({success:true,data:{message:"If the address is eligible, a verification code will be sent."}},202);
+});
+authRoutes.post("/email/complete",async c=>{
+  const raw=await c.req.json().catch(()=>null);
+  const parsed=completeEmailSchema.safeParse(raw);
+  if(!parsed.success)return c.json({success:false,error:{code:"VALIDATION_ERROR",message:"Invalid verification or registration details."}},400);
+  if(isLocalIdentity(c.env))throw identityUnavailable();
+  const {service}=await signupService(c);
+  await rateLimit(c,"email_complete",parsed.data.token);
+  await requireTurnstile(c,raw,"email_signup_complete");
+  if(!await service.complete(parsed.data))return c.json({success:false,error:{code:"VALIDATION_ERROR",message:"Verification invalid or expired."}},400);
+  return c.json({success:true,data:{message:"Email verified. Sign in to continue."}},201);
+});
+
 async function handleRegister(c: any, isPasswordRegister = false) {
+  if(!isLocalIdentity(c.env)){
+    const emailAllowed=qaPasswordEmail(c.env);
+    if(!isPasswordRegister||!emailAllowed||c.req.header("Origin")!=="https://velshop.pages.dev")throw identityUnavailable();
+    identitySecret(c.env);
+    requirePasswordKdf(c.env);
+    const body=await c.req.json().catch(()=>null);
+    const schema=z.object({email:verifyEmailSchema,name:z.string().trim().min(1).max(100),password:passwordSchema.min(8).max(128),turnstileToken:z.string().max(2048)}).strict();
+    const checked=schema.safeParse(body);
+    if(!checked.success)return c.json({success:false,error:{code:"VALIDATION_ERROR",message:"Invalid registration details."}},400);
+    const {email,name,password}=checked.data;
+    if(email.toLowerCase()!==emailAllowed)throw identityUnavailable();
+    const db=createNeonClient(c.env.DATABASE_URL,c.env.ENVIRONMENT);
+    await requireQaDatabase(c.env,db);
+    await rateLimit(c,"email_start",emailAllowed); // registration shares the existing signup throttle
+    await requireBuyerPasswordChallenge(c,body,"password_register",email);
+    if(!await createQaPasswordBuyer(db,c.env,{email,name,password},passwordHasher(c.env)))return c.json({success:false,error:{code:"CONFLICT",message:"Account already exists."}},409);
+    return c.json({success:true,data:{message:"Test account created; sign in to continue."}},201);
+  }
   const rawBody = (await c.req.json().catch(() => ({}))) || {};
   const email = typeof rawBody.email === "string" ? rawBody.email.trim().toLowerCase() : "";
   const name =
@@ -85,16 +161,7 @@ async function handleRegister(c: any, isPasswordRegister = false) {
         ? email.split("@")[0]
         : "Customer";
 
-  // Check Turnstile token if configured
-  const env = c.env as Bindings | undefined;
-  const turnstileSecret = env?.TURNSTILE_SECRET_KEY;
-  const turnstileToken = rawBody.turnstileToken;
-  if (turnstileSecret && turnstileToken) {
-    const passed = await verifyTurnstileToken(turnstileToken, turnstileSecret, c.req.header("CF-Connecting-IP"));
-    if (!passed) {
-      return c.json({ success: false, error: { code: "TURNSTILE_INVALID", message: "Bot verification failed" } }, 400);
-    }
-  }
+  await requireTurnstile(c, rawBody,"password_register");
 
   const validated = registerInputSchema.parse({
     ...rawBody,
@@ -106,7 +173,7 @@ async function handleRegister(c: any, isPasswordRegister = false) {
   const service = getIdentityService(c);
   const session = await service.register(validated);
 
-  const isProd = c.env?.ENVIRONMENT === "production";
+  const isProd = !isLocalIdentity(c.env);
   c.header("Set-Cookie", createSessionCookie(session.tokens.accessToken, isProd));
   c.header("Set-Cookie", createRefreshCookie(session.tokens.refreshToken!, isProd), { append: true });
 
@@ -118,26 +185,17 @@ async function handleLogin(c: any) {
   const rawBody = (await c.req.json().catch(() => ({}))) || {};
   const email = typeof rawBody.email === "string" ? rawBody.email.trim().toLowerCase() : "";
 
-  // Check Turnstile token if configured
-  const env = c.env as Bindings | undefined;
-  const turnstileSecret = env?.TURNSTILE_SECRET_KEY;
-  const turnstileToken = rawBody.turnstileToken;
-  if (turnstileSecret && turnstileToken) {
-    const passed = await verifyTurnstileToken(turnstileToken, turnstileSecret, c.req.header("CF-Connecting-IP"));
-    if (!passed) {
-      return c.json({ success: false, error: { code: "TURNSTILE_INVALID", message: "Bot verification failed" } }, 400);
-    }
-  }
-
-  const validated = loginInputSchema.parse({
-    ...rawBody,
-    email,
-  });
+  requirePasswordKdf(c.env);
+  const checked = loginInputSchema.safeParse({...rawBody,email});
+  if(!checked.success||checked.data.password.length>128)return c.json({success:false,error:{code:"VALIDATION_ERROR",message:"Invalid login details."}},400);
+  await rateLimit(c,"login",checked.data.email);
+  await requireBuyerPasswordChallenge(c,rawBody,"password_login",checked.data.email);
+  const validated=checked.data;
 
   const service = getIdentityService(c);
   const session = await service.login(validated);
 
-  const isProd = c.env?.ENVIRONMENT === "production";
+  const isProd = !isLocalIdentity(c.env);
   c.header("Set-Cookie", createSessionCookie(session.tokens.accessToken, isProd));
   c.header("Set-Cookie", createRefreshCookie(session.tokens.refreshToken!, isProd), { append: true });
 
@@ -170,6 +228,7 @@ authRoutes.post("/password-login", async (c) => handleLogin(c));
  */
 authRoutes.post("/member-login", async (c) => {
   const rawBody = (await c.req.json().catch(() => ({}))) || {};
+  if(!isLocalIdentity(c.env))throw identityUnavailable();
   const identifier = typeof rawBody.identifier === "string" ? rawBody.identifier.trim().toLowerCase() : "";
   const password = typeof rawBody.password === "string" ? rawBody.password : "";
 
@@ -180,7 +239,7 @@ authRoutes.post("/member-login", async (c) => {
   const service = getIdentityService(c);
   const session = await service.login({ email: identifier, password });
 
-  const isProd = c.env?.ENVIRONMENT === "production";
+  const isProd = !isLocalIdentity(c.env);
   c.header("Set-Cookie", createSessionCookie(session.tokens.accessToken, isProd));
   c.header("Set-Cookie", createRefreshCookie(session.tokens.refreshToken!, isProd), { append: true });
 
@@ -192,23 +251,57 @@ authRoutes.post("/member-login", async (c) => {
  */
 authRoutes.post("/preauth", async (c) => {
   const rawBody = (await c.req.json().catch(() => ({}))) || {};
-  const token = rawBody.turnstileToken;
-  const env = c.env as Bindings | undefined;
-  if (env?.TURNSTILE_SECRET_KEY && token) {
-    const passed = await verifyTurnstileToken(token, env.TURNSTILE_SECRET_KEY, c.req.header("CF-Connecting-IP"));
-    if (!passed) {
-      return c.json({ success: false, error: { code: "TURNSTILE_INVALID", message: "Bot verification failed" } }, 400);
-    }
-  }
-  const isProd = c.env?.ENVIRONMENT === "production";
+  if(!isLocalIdentity(c.env))throw identityUnavailable();
+  const isProd = !isLocalIdentity(c.env);
   c.header("Set-Cookie", `velnox_preauth=1; Path=/; HttpOnly; ${isProd ? "Secure; SameSite=None" : "SameSite=Lax"}; Max-Age=300`);
   return c.json({ success: true, data: { preauth: true } }, 200);
 });
+
+/** Dedicated same-origin Google QA start. No legacy preauth cookie or token is accepted. */
+authRoutes.post("/google/start",async c=>{
+  const config=qaGoogleConfig(c.env);
+  if(!config||c.req.path!=="/api/auth/google/start"||c.req.header("Origin")!==GOOGLE_ORIGIN||
+     !(await identityReadiness(c.env,GOOGLE_ORIGIN)).qaGoogleLogin)throw identityUnavailable();
+  const raw=await c.req.json().catch(()=>null);
+  const checked=z.object({turnstileToken:z.string().min(1).max(2048)}).strict().safeParse(raw);
+  if(!checked.success)return c.json({success:false,error:{code:"VALIDATION_ERROR",message:"Invalid request."}},400);
+  // Sharing the existing signup IP throttle keeps state creation bounded.
+  await rateLimit(c,"email_start","google:"+config.email);
+  await requireTurnstile(c,checked.data,"google_start");
+  const db=createNeonClient(c.env.DATABASE_URL!,c.env.ENVIRONMENT);
+  const result=await startQaGoogle(db,c.env);
+  c.header("Set-Cookie",result.cookie);
+  c.header("Referrer-Policy","no-referrer");
+  return c.json({success:true,data:{authorizationUrl:result.authorizationUrl}});
+});
+
+async function handleQaGoogleCallback(c:any){
+  const config=qaGoogleConfig(c.env);
+  if(!config||c.req.path!=="/api/auth/google/callback"||c.req.header("Origin")!==GOOGLE_ORIGIN||
+    !(await identityReadiness(c.env,GOOGLE_ORIGIN)).qaGoogleLogin)throw identityUnavailable();
+  c.header("Referrer-Policy","no-referrer");
+  const finish=(error?:string)=>c.redirect(GOOGLE_ORIGIN+"/auth?qa=1"+(error?"&error="+error:""),303);
+  const q=new URL(c.req.url).searchParams;
+  if(q.getAll("state").length!==1||q.getAll("code").length>1||q.getAll("error").length>1)return finish("google_failed");
+  const db=createNeonClient(c.env.DATABASE_URL,c.env.ENVIRONMENT);
+  try{
+    const state=await consumeQaGoogle(db,c.env,q.get("state")??"",parseCookies(c.req.header("Cookie"))[GOOGLE_STATE_COOKIE]??"");
+    c.header("Set-Cookie",googleStateCookie(""));
+    if(q.has("error"))return finish(q.get("error")==="access_denied"&&!q.has("code")?"google_cancelled":"google_failed");
+    const identity=await exchangeQaGoogleCode(config,q.get("code")??"",state);
+    const user=await resolveQaGoogleBuyer(db,c.env,identity);
+    const session=await getIdentityService(c).issueQaGoogleSession(user);
+    c.header("Set-Cookie",createSessionCookie(session.tokens.accessToken,true),{append:true});
+    c.header("Set-Cookie",createRefreshCookie(session.tokens.refreshToken!,true),{append:true});
+    return finish();
+  }catch(err){return finish((err as {status?:number})?.status===409?"google_conflict":"google_failed");}
+}
 
 /**
  * GET /api/v1/auth/google (OAuth redirect entry point)
  */
 authRoutes.get("/google", async (c) => {
+  if(!isLocalIdentity(c.env))throw identityUnavailable();
   const env = c.env as Bindings | undefined;
   const clientId = env?.GOOGLE_CLIENT_ID;
   let returnTo = c.req.query("returnTo") || "/";
@@ -253,6 +346,7 @@ authRoutes.get("/google", async (c) => {
  * GET /api/v1/auth/google/callback (OAuth exchange and session issuance)
  */
 authRoutes.get("/google/callback", async (c) => {
+  if(!isLocalIdentity(c.env))return handleQaGoogleCallback(c);
   const env = c.env as Bindings | undefined;
   const clientId = env?.GOOGLE_CLIENT_ID;
   const clientSecret = env?.GOOGLE_CLIENT_SECRET;
@@ -313,7 +407,7 @@ authRoutes.get("/google/callback", async (c) => {
       userInfo.picture || ""
     );
 
-    const isProd = c.env?.ENVIRONMENT === "production";
+    const isProd = !isLocalIdentity(c.env);
     c.header("Set-Cookie", createSessionCookie(session.tokens.accessToken, isProd));
     c.header("Set-Cookie", createRefreshCookie(session.tokens.refreshToken!, isProd), { append: true });
 
@@ -335,6 +429,7 @@ authRoutes.get("/google/callback", async (c) => {
  * GET /api/v1/auth/line (LINE OAuth redirect entry point)
  */
 authRoutes.get("/line", async (c) => {
+  if(!isLocalIdentity(c.env))throw identityUnavailable();
   const env = c.env as Bindings | undefined;
   const channelId = env?.LINE_CHANNEL_ID;
   let returnTo = c.req.query("returnTo") || "/";
@@ -377,6 +472,7 @@ authRoutes.get("/line", async (c) => {
  * GET /api/v1/auth/line/callback (LINE OAuth exchange and session issuance)
  */
 authRoutes.get("/line/callback", async (c) => {
+  if(!isLocalIdentity(c.env))throw identityUnavailable();
   const env = c.env as Bindings | undefined;
   const channelId = env?.LINE_CHANNEL_ID;
   const channelSecret = env?.LINE_CHANNEL_SECRET;
@@ -438,7 +534,7 @@ authRoutes.get("/line/callback", async (c) => {
       profile.pictureUrl || ""
     );
 
-    const isProd = c.env?.ENVIRONMENT === "production";
+    const isProd = !isLocalIdentity(c.env);
     c.header("Set-Cookie", createSessionCookie(session.tokens.accessToken, isProd));
     c.header("Set-Cookie", createRefreshCookie(session.tokens.refreshToken!, isProd), { append: true });
 
@@ -476,10 +572,12 @@ authRoutes.post("/refresh", async (c) => {
     throw err;
   }
 
+  if(typeof refreshToken!=="string"||refreshToken.length>256)return c.json({success:false,error:{code:"VALIDATION_ERROR",message:"Invalid refresh token."}},400);
+  await rateLimit(c,"refresh",refreshToken);
   const service = getIdentityService(c);
   const tokens = await service.refresh(refreshToken);
 
-  const isProd = c.env?.ENVIRONMENT === "production";
+  const isProd = !isLocalIdentity(c.env);
   c.header("Set-Cookie", createSessionCookie(tokens.accessToken, isProd));
   if (tokens.refreshToken) {
     c.header("Set-Cookie", createRefreshCookie(tokens.refreshToken, isProd), { append: true });
@@ -494,12 +592,16 @@ authRoutes.post("/refresh", async (c) => {
  */
 authRoutes.post("/logout", async (c) => {
   const cookies = parseCookies(c.req.header("Cookie"));
-  const refreshToken = cookies[REFRESH_COOKIE_NAME];
+  const body=await c.req.json().catch(()=>null) as {refreshToken?:unknown}|null;
+  const refreshToken=cookies[REFRESH_COOKIE_NAME]||(typeof body?.refreshToken==="string"?body.refreshToken:undefined);
+  const service=getIdentityService(c);
+  const bearer=c.req.header("Authorization");
+  const access=bearer?.startsWith("Bearer ")?bearer.slice(7).trim():cookies.velnox_session;
+  let userId:string|undefined,sessionId:string|undefined;
+  if(access){try{const token=await verifyJwt(access,identitySecret(c.env));if(token.type==="access"&&typeof token.sid==="string"){userId=token.sub;sessionId=token.sid;}}catch{/* expired token: use refresh if supplied */}}
+  await service.logout(refreshToken,userId,sessionId);
 
-  const service = getIdentityService(c);
-  await service.logout(refreshToken);
-
-  const clearCookies = createClearSessionCookies();
+  const clearCookies = createClearSessionCookies(!isLocalIdentity(c.env));
   for (const cookie of clearCookies) {
     c.header("Set-Cookie", cookie, { append: true });
   }
@@ -522,6 +624,7 @@ authRoutes.get("/me", authMiddleware, async (c) => {
  * POST /api/v1/auth/google (OAuth Identity Exchange)
  */
 authRoutes.post("/google", async (c) => {
+  if(!isLocalIdentity(c.env))throw identityUnavailable();
   const body = (await c.req.json().catch(() => null)) as any;
   const idToken = body?.idToken;
 
@@ -569,7 +672,7 @@ authRoutes.post("/google", async (c) => {
   const service = getIdentityService(c);
   const session = await service.loginWithOAuth("google", googleSub, googleEmail, googleName, googlePicture);
 
-  const isProd = c.env?.ENVIRONMENT === "production";
+  const isProd = !isLocalIdentity(c.env);
   c.header("Set-Cookie", createSessionCookie(session.tokens.accessToken, isProd));
   c.header("Set-Cookie", createRefreshCookie(session.tokens.refreshToken!, isProd), { append: true });
 

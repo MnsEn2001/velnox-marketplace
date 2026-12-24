@@ -1578,6 +1578,9 @@ export const en: Dict = {
     // ---- Google OAuth (primary login) ----
     welcome: "Welcome to Velnox",
     googleDesc: "Sign in with your Google account",
+    googleVerifyFirst: "Verify as a human, then continue with Google.",
+    usePasswordInstead: "Use a password instead",
+    googleConflict: "This test email already uses another sign-in method. Please use its original method.",
     googleContinue: "Continue with Google",
     signingInGoogle: "Connecting to Google...",
     googleError: "Unable to sign in with Google. Please try again.",

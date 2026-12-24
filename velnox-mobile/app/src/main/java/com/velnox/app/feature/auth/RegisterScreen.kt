@@ -64,6 +64,7 @@ fun RegisterScreen(
     onGoogleSignIn: () -> Unit,
     googleAvailable: Boolean,
     googleBusy: Boolean,
+    nativeQa: Boolean = false,
     currentLanguage: AppLanguage? = null,
     onLanguageSelected: ((AppLanguage) -> Unit)? = null,
 ) {
@@ -71,12 +72,13 @@ fun RegisterScreen(
 
     var name by rememberSaveable { mutableStateOf("") }
     var email by rememberSaveable { mutableStateOf("") }
-    var password by rememberSaveable { mutableStateOf("") }
-    var confirm by rememberSaveable { mutableStateOf("") }
+    var password by remember { mutableStateOf("") }
+    var confirm by remember { mutableStateOf("") }
 
     var passwordVisible by rememberSaveable { mutableStateOf(false) }
     var consent by rememberSaveable { mutableStateOf(false) }
 
+    var attempted by rememberSaveable { mutableStateOf(false) }
     var nameTouched by rememberSaveable { mutableStateOf(false) }
     var emailTouched by rememberSaveable { mutableStateOf(false) }
     var passwordTouched by rememberSaveable { mutableStateOf(false) }
@@ -84,19 +86,17 @@ fun RegisterScreen(
 
     val nameError = CredentialRules.nameError(name)
     val emailError = CredentialRules.emailError(email)
-    val passwordError = CredentialRules.passwordError(password)
+    val minimum = 8
+    val passwordError = CredentialRules.passwordError(password, minimum)
     val confirmError = CredentialRules.confirmError(password, confirm)
-    val strength = PasswordStrength.of(password)
+    val strength = PasswordStrength.of(password, minimum)
 
-    val canSubmit = !isSubmitting &&
-        consent &&
-        nameError == null &&
-        emailError == null &&
-        passwordError == null &&
-        confirmError == null
+    val validationError = CredentialRules.registrationError(name, email, password, confirm, consent, minimum)
+    val canSubmit = !isSubmitting && validationError == null
 
     fun submit() {
         if (isSubmitting) return
+        attempted = true
         nameTouched = true
         emailTouched = true
         passwordTouched = true
@@ -144,7 +144,7 @@ fun RegisterScreen(
             ) {
                 VelnoxTextField(
                     value = name,
-                    onValueChange = { name = it },
+                    onValueChange = { name = it; nameTouched = true },
                     placeholder = stringResource(R.string.register_name_placeholder),
                     isError = nameTouched && nameError != null,
                     keyboardType = KeyboardType.Text,
@@ -164,7 +164,7 @@ fun RegisterScreen(
             ) {
                 VelnoxTextField(
                     value = email,
-                    onValueChange = { email = it.trim() },
+                    onValueChange = { email = it.trim(); emailTouched = true },
                     placeholder = stringResource(R.string.login_email_placeholder),
                     isError = emailTouched && emailError != null,
                     keyboardType = KeyboardType.Email,
@@ -184,8 +184,8 @@ fun RegisterScreen(
             ) {
                 VelnoxTextField(
                     value = password,
-                    onValueChange = { password = it },
-                    placeholder = stringResource(R.string.register_password_placeholder),
+                    onValueChange = { password = it; passwordTouched = true },
+                    placeholder = stringResource(if (nativeQa) R.string.qa_register_password_placeholder else R.string.register_password_placeholder),
                     isError = passwordTouched && passwordError != null,
                     keyboardType = KeyboardType.Password,
                     imeAction = ImeAction.Next,
@@ -206,7 +206,7 @@ fun RegisterScreen(
                 strength = strength,
                 description = stringResource(
                     if (strength == PasswordStrength.Empty) {
-                        R.string.register_strength_hint
+                        if (nativeQa) R.string.qa_register_password_placeholder else R.string.register_strength_hint
                     } else {
                         strength.labelRes
                     },
@@ -223,7 +223,7 @@ fun RegisterScreen(
             ) {
                 VelnoxTextField(
                     value = confirm,
-                    onValueChange = { confirm = it },
+                    onValueChange = { confirm = it; confirmTouched = true },
                     placeholder = stringResource(R.string.register_confirm_placeholder),
                     isError = confirmTouched && confirmError != null,
                     keyboardType = KeyboardType.Password,
@@ -244,6 +244,14 @@ fun RegisterScreen(
                 label = stringResource(R.string.register_consent),
             )
 
+            if (attempted && validationError != null) {
+                Text(
+                    text = stringResource(validationError.messageRes),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.error,
+                )
+            }
+
             PrimaryButton(
                 label = stringResource(
                     if (isSubmitting) {
@@ -253,7 +261,7 @@ fun RegisterScreen(
                     }
                 ),
                 loading = isSubmitting,
-                enabled = canSubmit,
+                enabled = !isSubmitting,
                 onClick = { submit() },
             )
         }
@@ -296,6 +304,7 @@ fun RegisterScreen(
             )
         }
 
+        if (!nativeQa) {
         Spacer(Modifier.height(18.dp))
         OrDivider()
         Spacer(Modifier.height(16.dp))
@@ -314,6 +323,7 @@ fun RegisterScreen(
             modifier = Modifier.fillMaxWidth(),
             onClick = onGoogleSignIn,
         )
+        }
     }
 }
 

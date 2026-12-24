@@ -1,5 +1,5 @@
 import { describe, expect, it } from "bun:test";
-import { app } from "../src/app.js";
+import { app } from "./test-application.js";
 import {
   loginResponseSchema,
   registerResponseSchema,
@@ -229,7 +229,7 @@ describe("Cloudflare Workers API — Identity & Authentication Flow", () => {
   });
 
   it("enforces RBAC role guard: customer is rejected from admin route with 403 Forbidden", async () => {
-    const { createApplication } = await import("../src/app.js");
+    const { createApplication } = await import("./test-application.js");
     const { requireRole, authMiddleware } = await import("../src/middleware/auth.js");
     const { signJwt } = await import("../src/core/security/jwt.js");
 

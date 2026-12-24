@@ -1,14 +1,23 @@
 import type { AuthSessionData, AuthTokens, AuthUser, LoginInput, RegisterInput } from "@velnox/api-contract";
 import { signJwt } from "../../core/security/jwt.js";
-import { generateSecureToken, hashPassword, hashToken, verifyPassword } from "../../core/security/password.js";
+import { generateSecureToken, hashToken } from "../../core/security/password.js";
+import {nativePasswordHasher,type PasswordHasher} from "../../core/security/password-kdf.js";
 import type { IIdentityRepository } from "./identity-repository.js";
+import { assertMarketplaceRole } from "../../core/security/identity-policy.js";
 import type { UserRecord } from "./types.js";
 
 export class IdentityService {
   constructor(
     private readonly repo: IIdentityRepository,
     private readonly jwtSecret: string,
+    private readonly strictMarketplace = false,
+    private readonly qaBuyerEmail?:string,
+    private readonly passwords:PasswordHasher=nativePasswordHasher,
   ) {}
+
+  private emailEligible(user:UserRecord):boolean {
+    return this.qaBuyerEmail ? user.role==="customer" && user.email.toLowerCase()===this.qaBuyerEmail : !!user.email_verified_at;
+  }
 
   private userToAuthUser(user: UserRecord): AuthUser {
     return {
@@ -21,40 +30,30 @@ export class IdentityService {
     };
   }
 
-  private async generateDualTokens(user: UserRecord): Promise<AuthTokens> {
-    // 1. Generate 15-minute Access Token
-    const accessToken = await signJwt(
-      {
-        sub: user.id,
-        email: user.email,
-        role: user.role,
-        name: user.name,
-        type: "access",
-      },
-      this.jwtSecret,
-      15 * 60, // 15 mins
-    );
-
-    // 2. Generate 7-day Refresh Token
-    const rawRefreshToken = generateSecureToken(32);
-    const tokenHash = await hashToken(rawRefreshToken);
-    const expiresAt = new Date(Date.now() + 7 * 24 * 60 * 60 * 1000); // 7 days
-
-    await this.repo.createRefreshToken({
-      user_id: user.id,
-      token_hash: tokenHash,
-      expires_at: expiresAt,
-    });
-
-    return {
-      accessToken,
-      tokenType: "Bearer",
-      expiresIn: 15 * 60,
-      refreshToken: rawRefreshToken,
-    };
+  private async generateDualTokens(user: UserRecord, oldRefreshHash?: string): Promise<AuthTokens> {
+    if (this.strictMarketplace) {
+      assertMarketplaceRole(user.role);
+      if(!this.emailEligible(user))throw Object.assign(new Error("Invalid email or password."),{status:401,code:"UNAUTHORIZED"});
+    }
+    const rawRefreshToken=generateSecureToken(32);
+    const tokenHash=await hashToken(rawRefreshToken);
+    const refreshInput={user_id:user.id,token_hash:tokenHash,expires_at:new Date(Date.now()+7*24*60*60*1000)};
+    const record=oldRefreshHash
+      ? await this.repo.rotateRefreshToken(oldRefreshHash,refreshInput)
+      : await this.repo.createRefreshToken(refreshInput);
+    if(!record) {
+      const err=new Error("Refresh token is invalid or no longer active.");
+      throw Object.assign(err,{status:401,code:"UNAUTHORIZED"});
+    }
+    const accessToken=await signJwt({
+      sub:user.id,email:user.email,role:user.role,name:user.name,type:"access",
+      sid:record.id,iss:"velnox-api",aud:"velnox-marketplace",
+    },this.jwtSecret,15*60);
+    return {accessToken,tokenType:"Bearer",expiresIn:15*60,refreshToken:rawRefreshToken};
   }
 
   async register(input: RegisterInput): Promise<AuthSessionData> {
+    if(this.strictMarketplace)throw Object.assign(new Error("Email verification required."),{status:503,code:"UNAVAILABLE"});
     const existing = await this.repo.findUserByEmail(input.email);
     if (existing) {
       const err = new Error("An account with this email address already exists.");
@@ -63,11 +62,11 @@ export class IdentityService {
       throw err;
     }
 
-    const passwordHash = await hashPassword(input.password);
+    const passwordHash = await this.passwords.hashPassword(input.password);
     const user = await this.repo.createUser({
       email: input.email,
       name: input.name,
-      role: input.role as any,
+      role: "customer",
       password_hash: passwordHash,
       phone: input.phone,
     });
@@ -90,26 +89,12 @@ export class IdentityService {
 
   async login(input: LoginInput): Promise<AuthSessionData> {
     const user = await this.repo.findUserByEmail(input.email);
-    if (!user || !user.password_hash) {
-      const err = new Error("Invalid email or password.");
-      (err as any).status = 401;
-      (err as any).code = "UNAUTHORIZED";
-      throw err;
-    }
-
-    if (user.status !== "active") {
-      const err = new Error(`Account is ${user.status}. Please contact support.`);
-      (err as any).status = 403;
-      (err as any).code = "FORBIDDEN";
-      throw err;
-    }
-
-    const isValid = await verifyPassword(input.password, user.password_hash);
-    if (!isValid) {
-      const err = new Error("Invalid email or password.");
-      (err as any).status = 401;
-      (err as any).code = "UNAUTHORIZED";
-      throw err;
+    // Use comparable password work even if the email does not exist; never reveal account state.
+    const dummy="$pbkdf2-sha256$i=600000$"+"00".repeat(16)+"$"+"00".repeat(32);
+    const stored=user?.password_hash||dummy;
+    const isValid=await this.passwords.verifyPassword(input.password,stored);
+    if(!user||!user.password_hash||!isValid||user.status!=="active"||(this.strictMarketplace&&!this.emailEligible(user))){
+      throw Object.assign(new Error("Invalid email or password."),{status:401,code:"UNAUTHORIZED"});
     }
 
     const tokens = await this.generateDualTokens(user);
@@ -158,9 +143,6 @@ export class IdentityService {
       throw err;
     }
 
-    // Revoke old token (Rotation)
-    await this.repo.revokeRefreshToken(tokenHash);
-
     const user = await this.repo.findUserById(tokenRecord.user_id);
     if (!user || user.status !== "active") {
       const err = new Error("User account is inactive or not found.");
@@ -170,10 +152,11 @@ export class IdentityService {
     }
 
     // Issue fresh pair
-    return this.generateDualTokens(user);
+    return this.generateDualTokens(user,tokenHash);
   }
 
-  async logout(rawRefreshToken?: string, userId?: string): Promise<void> {
+  async logout(rawRefreshToken?: string, userId?: string, sessionId?: string): Promise<void> {
+    if(sessionId&&userId)await this.repo.revokeRefreshTokenById(sessionId,userId);
     if (rawRefreshToken) {
       const tokenHash = await hashToken(rawRefreshToken);
       await this.repo.revokeRefreshToken(tokenHash);
@@ -193,6 +176,14 @@ export class IdentityService {
     return this.userToAuthUser(user);
   }
 
+  /** Only call with the result of the verified, isolated Google QA resolver. */
+  async issueQaGoogleSession(user:UserRecord):Promise<AuthSessionData>{
+    if(!this.strictMarketplace||!this.qaBuyerEmail||user.email.toLowerCase()!==this.qaBuyerEmail||
+       user.role!=="customer"||user.status!=="active"||!user.email_verified_at||user.password_hash)
+      throw Object.assign(new Error("Google account unavailable."),{status:401,code:"UNAUTHORIZED"});
+    return {user:this.userToAuthUser(user),tokens:await this.generateDualTokens(user)};
+  }
+
   async loginWithOAuth(
     provider: "google" | "line",
     providerUserId: string,
@@ -207,8 +198,9 @@ export class IdentityService {
     if (identity) {
       user = await this.repo.findUserById(identity.user_id);
     } else {
-      // 2. Check if user with same email exists
+      // Never link an existing identity merely by matching the email.
       user = await this.repo.findUserByEmail(email);
+      if(user)throw Object.assign(new Error("Account linking requires explicit verification."),{status:409,code:"CONFLICT"});
       if (!user) {
         // Create new user
         user = await this.repo.createUser({
@@ -228,7 +220,7 @@ export class IdentityService {
       });
     }
 
-    if (!user) {
+    if (!user || user.status !== "active") {
       const err = new Error("Failed to resolve user account.");
       (err as any).status = 500;
       throw err;

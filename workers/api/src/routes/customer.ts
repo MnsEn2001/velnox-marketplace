@@ -9,6 +9,8 @@ import { authMiddleware } from "../middleware/auth.js";
 import { createNeonClient } from "../core/database/db-client.js";
 import { getCartService } from "./cart.js";
 import { getOrderService } from "./orders.js";
+import { BuyerShippingService, BuyerShippingError, parseQuoteRequest } from "../modules/shipping/buyer-shipping.js";
+import { isLocalIdentity } from "../core/security/identity-policy.js";
 import { MediaService } from "../modules/media/media-service.js";
 import type { Bindings, Variables } from "../types.js";
 
@@ -260,7 +262,7 @@ customerRoutes.get("/addresses", async (c) => {
     const res = await db.query<any>(
       `SELECT id, label, recipient_name as "recipientName", phone, line1, line2,
               subdistrict, district, city, state, postal_code as "postalCode",
-              country, is_default as "isDefault"
+              country, latitude::float8 AS latitude, longitude::float8 AS longitude, is_default as "isDefault"
        FROM addresses WHERE user_id = $1 ORDER BY is_default DESC, created_at DESC`,
       [user.sub],
     );
@@ -284,15 +286,14 @@ customerRoutes.post("/addresses", async (c) => {
 
   const id = body.id || crypto.randomUUID();
   const isDefault = !!body.isDefault;
+  const latitude=body.latitude??null,longitude=body.longitude??null;
+  if((latitude===null)!==(longitude===null)||(latitude!==null&&(typeof latitude!=="number"||!Number.isFinite(latitude)||latitude< -90||latitude>90||typeof longitude!=="number"||!Number.isFinite(longitude)||longitude< -180||longitude>180)))return c.json({success:false,error:{code:"VALIDATION_ERROR",message:"Invalid delivery coordinates."}},400);
 
   if (db) {
-    if (isDefault) {
-      await db.query(`UPDATE addresses SET is_default = false WHERE user_id = $1`, [user.sub]);
-    }
-
-    await db.query(
-      `INSERT INTO addresses (id, user_id, label, recipient_name, phone, line1, line2, subdistrict, district, city, state, postal_code, country, is_default, updated_at)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, NOW())
+    const saved=await db.transaction(async tx=>{
+      const result=await tx.query(
+      `INSERT INTO addresses (id, user_id, label, recipient_name, phone, line1, line2, subdistrict, district, city, state, postal_code, country, is_default, latitude, longitude, updated_at)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, NOW())
        ON CONFLICT (id) DO UPDATE SET
          label = EXCLUDED.label,
          recipient_name = EXCLUDED.recipient_name,
@@ -306,7 +307,9 @@ customerRoutes.post("/addresses", async (c) => {
          postal_code = EXCLUDED.postal_code,
          country = EXCLUDED.country,
          is_default = EXCLUDED.is_default,
-         updated_at = NOW()`,
+         latitude=EXCLUDED.latitude, longitude=EXCLUDED.longitude,
+         updated_at = NOW()
+       WHERE addresses.user_id = EXCLUDED.user_id RETURNING id`,
       [
         id,
         user.sub,
@@ -321,9 +324,14 @@ customerRoutes.post("/addresses", async (c) => {
         body.state || body.city,
         body.postalCode,
         body.country || "TH",
-        isDefault,
+        isDefault,latitude,longitude,
       ],
-    );
+      );
+      if(!result.rows.length)return false;
+      if(isDefault)await tx.query("UPDATE addresses SET is_default=false WHERE user_id=$1 AND id<>$2",[user.sub,id]);
+      return true;
+    });
+    if(!saved)return c.json({success:false,error:{code:"FORBIDDEN",message:"Address is not owned by this account."}},403);
   }
 
   return c.json({ success: true, data: { id, ...body } }, 201);
@@ -398,6 +406,8 @@ customerRoutes.delete("/cart/item/:id", async (c) => {
 customerRoutes.post("/checkout", async (c) => {
   const user = c.get("user");
   const body = (await c.req.json().catch(() => null)) as any;
+  // The old checkout has no real delivery selection/atomic redemption. Do not allow it against a real DB.
+  if(c.env?.DATABASE_URL||!isLocalIdentity(c.env))return c.json({success:false,error:{code:"SHIPPING_CHECKOUT_NOT_READY",message:"Buyer-selected shipping checkout is not enabled."}},503);
   const orderService = getOrderService(c);
   const result = await orderService.checkout(user.sub, body);
   return c.json({ success: true, data: result }, 201);
@@ -407,14 +417,19 @@ customerRoutes.post("/checkout", async (c) => {
  * POST /api/customer/shipping/quote
  */
 customerRoutes.post("/shipping/quote", async (c) => {
-  return c.json({
-    success: true,
-    data: {
-      shippingFeeSatang: 4500, // 45.00 THB
-      estimatedDays: 2,
-      carrier: "Standard Express",
-    },
-  });
+  const user=c.get("user");
+  // No mock fees, no fallback shipping, no provider calls. Live rollout remains gated at app.ts.
+  const db=getDb(c);
+  if(!db||!isLocalIdentity(c.env))return c.json({success:false,error:{code:"SHIPPING_NOT_CONFIGURED",message:"Delivery options are not available."}},503);
+  const parsed=parseQuoteRequest(await c.req.json().catch(()=>null));
+  if(!parsed.success)return c.json({success:false,error:{code:"INVALID_QUOTE_REQUEST",message:"Invalid shipping request."}},400);
+  try{
+    const quote=await new BuyerShippingService(db,true).quote(user.sub,parsed.data);
+    return c.json({success:true,data:quote});
+  }catch(err){
+    if(err instanceof BuyerShippingError)return c.json({success:false,error:{code:err.code,message:err.message}},err.status as any);
+    return c.json({success:false,error:{code:"SHIPPING_UNAVAILABLE",message:"Could not retrieve delivery options."}},503);
+  }
 });
 
 /**
@@ -438,6 +453,14 @@ customerRoutes.get("/orders", async (c) => {
 /**
  * GET /api/customer/orders/:id
  */
+customerRoutes.get("/orders/:id/delivery",async c=>{
+ const db=getDb(c),orderId=c.req.param("id");
+ if(!db||!isLocalIdentity(c.env))return c.json({success:false,error:{code:"SHIPPING_NOT_CONFIGURED",message:"Delivery details unavailable."}},503);
+ if(!/^[0-9a-f-]{36}$/i.test(orderId))return c.json({success:false,error:{code:"NOT_FOUND",message:"Order not found."}},404);
+ try{const data=await new BuyerShippingService(db,true).orderDelivery(c.get("user").sub,orderId,"buyer");
+ return data?c.json({success:true,data}):c.json({success:false,error:{code:"NOT_FOUND",message:"Order not found."}},404);}
+ catch{return c.json({success:false,error:{code:"SHIPPING_UNAVAILABLE",message:"Delivery details unavailable."}},503);}
+});
 customerRoutes.get("/orders/:id", async (c) => {
   const user = c.get("user");
   const orderId = c.req.param("id");

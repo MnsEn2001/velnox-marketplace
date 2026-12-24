@@ -1,0 +1,377 @@
+import 'dart:io';
+import 'package:flutter/material.dart';
+import 'mobile_auth.dart';
+import 'catalog.dart';
+import 'public_catalog_image.dart';
+import 'primary_commerce.dart';
+import 'delivery_preview.dart';
+import 'primary_profile.dart';
+import 'primary_orders.dart';
+
+typedef SearchProducts = Future<List<Product>> Function(String);
+
+void main() {
+  final catalog = Catalog(const String.fromEnvironment('VELNOX_CATALOG_ORIGIN',
+      defaultValue: publicCatalogOrigin));
+  runApp(VelShop(search: catalog.endpoint('') == null ? null : catalog.search));
+}
+
+class VelShop extends StatelessWidget {
+  const VelShop({super.key, this.search});
+  final SearchProducts? search;
+  @override
+  Widget build(BuildContext context) => MaterialApp(
+        title: 'VelShop',
+        theme: ThemeData(
+          colorScheme: ColorScheme.fromSeed(seedColor: const Color(0xff10b981)),
+          scaffoldBackgroundColor: const Color(0xfff8fafc),
+          useMaterial3: true,
+        ),
+        home: Market(search: search),
+      );
+}
+
+class Market extends StatefulWidget {
+  const Market({super.key, required this.search});
+  final SearchProducts? search;
+  @override
+  State<Market> createState() => _MarketState();
+}
+
+class _MarketState extends State<Market> {
+  final query = TextEditingController();
+  Future<List<Product>>? pending;
+  @override
+  void initState() {
+    super.initState();
+    pending = widget.search?.call('');
+  }
+
+  void refresh() {
+    final next = widget.search?.call(query.text);
+    setState(() {
+      pending = next;
+    });
+  }
+
+  @override
+  void dispose() {
+    query.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => Scaffold(
+        appBar: AppBar(
+          title: const Text('VelShop · ตลาด'),
+          actions: [if (Platform.isIOS) const MobileAccountButton()],
+        ),
+        body: SafeArea(
+            child: Column(children: [
+          if (widget.search != null)
+            Padding(
+                padding: const EdgeInsets.all(16),
+                child: TextField(
+                  controller: query,
+                  maxLength: 80,
+                  textInputAction: TextInputAction.search,
+                  onSubmitted: (_) => refresh(),
+                  decoration: InputDecoration(
+                    labelText: 'ค้นหาสินค้า',
+                    suffixIcon: IconButton(
+                        tooltip: 'ค้นหา',
+                        onPressed: refresh,
+                        icon: const Icon(Icons.search)),
+                  ),
+                )),
+          Expanded(
+              child: FutureBuilder<List<Product>>(
+                  future: pending,
+                  builder: (context, state) {
+                    if (pending == null)
+                      return const Center(
+                          child: Text('ยังไม่ได้เชื่อมแค็ตตาล็อก'));
+                    if (state.connectionState != ConnectionState.done)
+                      return const Center(child: CircularProgressIndicator());
+                    if (state.hasError)
+                      return Center(
+                          child:
+                              Column(mainAxisSize: MainAxisSize.min, children: [
+                        const Text('โหลดสินค้าไม่ได้'),
+                        OutlinedButton(
+                            onPressed: refresh, child: const Text('ลองใหม่')),
+                      ]));
+                    final products = state.data ?? const [];
+                    if (products.isEmpty)
+                      return const Center(child: Text('ไม่พบสินค้า'));
+                    return ListView.builder(
+                      itemCount: products.length,
+                      itemBuilder: (_, i) => ListTile(
+                          leading: products[i].imageUrl == null
+                              ? null
+                              : PublicCatalogImage(url: products[i].imageUrl!),
+                          title: Text(products[i].name),
+                          onTap: Platform.isIOS && products[i].available == true
+                              ? () {
+                                  Navigator.of(context).push(MaterialPageRoute(
+                                      builder: (_) => DeliveryPreviewScreen(
+                                              buyNow: {
+                                                'productId': products[i].id,
+                                                'quantity': 1
+                                              })));
+                                }
+                              : null,
+                          subtitle: Text([
+                            if (products[i].shopName.isNotEmpty)
+                              products[i].shopName,
+                            if (products[i].available == false) 'สินค้าหมด',
+                            if (products[i].available == null)
+                              'ยังไม่ทราบจำนวนสต็อก',
+                            if (Platform.isIOS && products[i].available == true)
+                              'แตะเพื่อตรวจสอบค่าจัดส่ง',
+                          ].join(' · ')),
+                          trailing:
+                              Row(mainAxisSize: MainAxisSize.min, children: [
+                            Text(products[i].price),
+                            if (Platform.isIOS && products[i].available == true)
+                              IconButton(
+                                  tooltip: 'เพิ่มลงรถเข็น',
+                                  icon: const Icon(Icons.add_shopping_cart),
+                                  onPressed: () async {
+                                    try {
+                                      await const PrimaryCommerce().call(
+                                          'add', {
+                                        'productId': products[i].id,
+                                        'quantity': 1
+                                      });
+                                      if (context.mounted)
+                                        ScaffoldMessenger.of(context)
+                                            .showSnackBar(const SnackBar(
+                                                content:
+                                                    Text('เพิ่มลงรถเข็นแล้ว')));
+                                    } catch (_) {
+                                      if (context.mounted)
+                                        ScaffoldMessenger.of(context)
+                                            .showSnackBar(const SnackBar(
+                                                content: Text(
+                                                    'เพิ่มไม่ได้ กรุณาเข้าสู่ระบบหรือลองใหม่')));
+                                    }
+                                  })
+                          ])),
+                    );
+                  })),
+        ])),
+      );
+}
+
+/// Account-only QA surface. Existing catalogue and its visual layout stay unchanged.
+class MobileAccountButton extends StatefulWidget {
+  const MobileAccountButton({super.key});
+  @override
+  State<MobileAccountButton> createState() => _MobileAccountButtonState();
+}
+
+class _MobileAccountButtonState extends State<MobileAccountButton> {
+  final auth = const MobileAuth();
+  bool busy = false;
+
+  Future<void> account() async {
+    if (busy) return;
+    setState(() => busy = true);
+    try {
+      var user = await auth.account();
+      if (!mounted) return;
+      if (user == null) {
+        final credentials = await showDialog<Map<String, String>>(
+            context: context, builder: (_) => const MobileCredentialsDialog());
+        if (credentials == null) return;
+        if (credentials['mode'] == 'register') {
+          final registered = await auth.register(credentials['name']!,
+              credentials['email']!, credentials['password']!);
+          if (mounted && registered)
+            ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+                content:
+                    Text('ได้รับคำขอสมัครสมาชิกแล้ว กรุณาลองเข้าสู่ระบบ')));
+          return;
+        }
+        user =
+            await auth.login(credentials['email']!, credentials['password']!);
+      }
+      if (!mounted || user == null) return;
+      final signedUser = user;
+      final logout = await showDialog<bool>(
+        context: context,
+        builder: (dialog) => AlertDialog(
+          title: const Text("บัญชี VelShop"),
+          content: Text(
+              '${signedUser['name'] ?? ''}\n${signedUser['email']}\n${signedUser["emailVerified"] == "false" ? "ยังไม่ได้ยืนยันอีเมล\n" : ""}\nชำระเงินเมื่อระบบพร้อม (Stripe Sandbox เท่านั้น)'),
+          actions: [
+            if (signedUser['accountType'] == 'marketplace') ...[
+              TextButton(
+                  onPressed: () {
+                    Navigator.pop(dialog, false);
+                    Navigator.of(context).push(MaterialPageRoute(
+                        builder: (_) =>
+                            PrimaryOrdersScreen(ownerId: signedUser['id']!)));
+                  },
+                  child: const Text('คำสั่งซื้อ')),
+              TextButton(
+                  onPressed: () {
+                    Navigator.pop(dialog, false);
+                    Navigator.of(context).push(MaterialPageRoute(
+                        builder: (_) =>
+                            PrimaryProfileScreen(ownerId: signedUser['id']!)));
+                  },
+                  child: const Text('แก้ไขโปรไฟล์')),
+              TextButton(
+                  onPressed: () {
+                    Navigator.pop(dialog, false);
+                    Navigator.of(context).push(MaterialPageRoute(
+                        builder: (_) =>
+                            const PrimaryCommerceScreen(addresses: false)));
+                  },
+                  child: const Text('รถเข็น')),
+              TextButton(
+                  onPressed: () {
+                    Navigator.pop(dialog, false);
+                    Navigator.of(context).push(MaterialPageRoute(
+                        builder: (_) =>
+                            const PrimaryCommerceScreen(addresses: true)));
+                  },
+                  child: const Text('ที่อยู่จัดส่ง')),
+            ],
+            TextButton(
+                onPressed: () => Navigator.pop(dialog, false),
+                child: const Text('ปิด')),
+            TextButton(
+                onPressed: () => Navigator.pop(dialog, true),
+                child: const Text('ออกจากระบบ')),
+          ],
+        ),
+      );
+      if (logout == true) await auth.logout();
+    } catch (error) {
+      if (mounted)
+        ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(content: Text(mobileAuthErrorMessage(error))));
+    } finally {
+      if (mounted) setState(() => busy = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) => IconButton(
+        tooltip: 'บัญชี',
+        onPressed: busy ? null : account,
+        icon: busy
+            ? const SizedBox.square(
+                dimension: 20, child: CircularProgressIndicator(strokeWidth: 2))
+            : const Icon(Icons.person_outline),
+      );
+}
+
+class MobileCredentialsDialog extends StatefulWidget {
+  const MobileCredentialsDialog();
+  @override
+  State<MobileCredentialsDialog> createState() =>
+      MobileCredentialsDialogState();
+}
+
+class MobileCredentialsDialogState extends State<MobileCredentialsDialog> {
+  final email = TextEditingController();
+  final password = TextEditingController();
+  final confirmation = TextEditingController();
+  bool attempted = false;
+  final name = TextEditingController();
+  bool register = false;
+  bool consent = false;
+  final form = GlobalKey<FormState>();
+  @override
+  void dispose() {
+    email.dispose();
+    password.dispose();
+    confirmation.dispose();
+    name.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => AlertDialog(
+        title: Text(register ? 'สมัครสมาชิก' : 'เข้าสู่ระบบ'),
+        content: SingleChildScrollView(
+            child: Form(
+                key: form,
+                child: Column(mainAxisSize: MainAxisSize.min, children: [
+                  if (register)
+                    TextFormField(
+                        controller: name,
+                        decoration: const InputDecoration(labelText: 'ชื่อ'),
+                        validator: (v) =>
+                            v == null || v.trim().isEmpty ? 'ระบุชื่อ' : null),
+                  TextFormField(
+                      controller: email,
+                      keyboardType: TextInputType.emailAddress,
+                      decoration: const InputDecoration(labelText: 'อีเมล'),
+                      validator: (v) => v == null ||
+                              !RegExp(r'^[^\s@]+@[^\s@]+\.[^\s@]{2,}$')
+                                  .hasMatch(v.trim())
+                          ? 'ระบุอีเมลให้ถูกต้อง'
+                          : null),
+                  TextFormField(
+                      controller: password,
+                      obscureText: true,
+                      decoration: InputDecoration(
+                          labelText: 'รหัสผ่าน',
+                          helperText: register
+                              ? '8 ตัวอักษรขึ้นไป มีตัวอักษรภาษาอังกฤษและตัวเลข'
+                              : null),
+                      validator: (v) => register
+                          ? registrationPasswordError(v)
+                          : (v == null || v.isEmpty ? 'ระบุรหัสผ่าน' : null)),
+                  if (register)
+                    TextFormField(
+                        controller: confirmation,
+                        obscureText: true,
+                        decoration:
+                            const InputDecoration(labelText: 'ยืนยันรหัสผ่าน'),
+                        validator: (v) =>
+                            v != password.text || (v ?? '').isEmpty
+                                ? 'รหัสผ่านไม่ตรงกัน'
+                                : null),
+                  if (register)
+                    CheckboxListTile(
+                        value: consent,
+                        onChanged: (v) => setState(() => consent = v ?? false),
+                        title: const Text(
+                            'ยอมรับข้อกำหนดและนโยบายความเป็นส่วนตัว')),
+                  if (register && attempted && !consent)
+                    const Text('กรุณายอมรับข้อกำหนด',
+                        style: TextStyle(color: Colors.red)),
+                  TextButton(
+                      onPressed: () => setState(() {
+                            register = !register;
+                            attempted = false;
+                            confirmation.clear();
+                          }),
+                      child:
+                          Text(register ? 'กลับไปเข้าสู่ระบบ' : 'สร้างบัญชี')),
+                ]))),
+        actions: [
+          TextButton(
+              onPressed: () => Navigator.pop(context),
+              child: const Text('ยกเลิก')),
+          TextButton(
+              onPressed: () {
+                setState(() => attempted = true);
+                if (form.currentState!.validate() && (!register || consent))
+                  Navigator.pop(context, {
+                    'mode': register ? 'register' : 'login',
+                    'email': email.text.trim(),
+                    'password': password.text,
+                    'name': name.text.trim()
+                  });
+              },
+              child: const Text('ดำเนินการต่อ')),
+        ],
+      );
+}

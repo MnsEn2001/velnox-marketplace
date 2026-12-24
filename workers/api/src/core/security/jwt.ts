@@ -150,7 +150,8 @@ export async function verifyJwt(
 
   // Expiration check
   const now = Math.floor(Date.now() / 1000);
-  if (payload.exp && payload.exp < now) {
+  if (!payload || typeof payload.sub !== "string" || typeof payload.role !== "string" ||
+      !Number.isInteger(payload.iat) || !Number.isInteger(payload.exp) || payload.iat! > now + 30 || payload.exp! <= now) {
     throw new Error("JWT has expired.");
   }
 

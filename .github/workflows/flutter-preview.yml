@@ -1,0 +1,65 @@
+name: Flutter preview builds
+on:
+  push:
+    branches: [main]
+    paths: ['apps/velshop-flutter/**', 'velnox-mobile/**', 'workers/api/**', 'apps/velshop/**', 'packages/shared/**', '.github/workflows/flutter-preview.yml']
+  pull_request:
+    branches: [main]
+    paths: ['apps/velshop-flutter/**', 'velnox-mobile/**', 'workers/api/**', 'apps/velshop/**', 'packages/shared/**', '.github/workflows/flutter-preview.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  preview:
+    name: ${{ matrix.target }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 35
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: android-preview
+            runner: ubuntu-24.04
+          - target: ios-simulator
+            runner: macos-15
+    defaults:
+      run:
+        working-directory: apps/velshop-flutter
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - name: Install exact Flutter SDK
+        shell: bash
+        run: |
+          git clone --depth 1 --branch 3.27.3 https://github.com/flutter/flutter.git "$RUNNER_TEMP/velnox-flutter"
+          test "$(git -C "$RUNNER_TEMP/velnox-flutter" rev-parse HEAD)" = c519ee916eaeb88923e67befb89c0f1dabfa83e6
+          printf '%s\n' "$RUNNER_TEMP/velnox-flutter/bin" >> "$GITHUB_PATH"
+      - name: Verify app
+        run: |
+          flutter config --no-analytics
+          flutter pub get --enforce-lockfile
+          flutter analyze
+          flutter test
+      - name: Build separately installable Android debug APK
+        if: matrix.target == 'android-preview'
+        shell: bash
+        run: |
+          flutter config --jdk-dir "$JAVA_HOME_17_X64"
+          flutter build apk --no-pub --debug
+          test -s build/app/outputs/flutter-apk/app-debug.apk
+      - name: Save the Android preview APK
+        if: matrix.target == 'android-preview'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: velshop-android-preview
+          path: apps/velshop-flutter/build/app/outputs/flutter-apk/app-debug.apk
+          if-no-files-found: error
+          retention-days: 7
+      - name: Build unsigned iOS Simulator app
+        if: matrix.target == 'ios-simulator'
+        run: |
+          flutter build ios --no-pub --simulator --debug --no-codesign
+          test -d build/ios/iphonesimulator/Runner.app

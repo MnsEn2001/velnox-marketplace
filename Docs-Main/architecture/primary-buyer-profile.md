@@ -1,0 +1,9 @@
+# Primary buyer profile and owned media
+
+The existing primary marketplace account must be active and have customer role. Web uses the strict first-party opaque cookie, native uses its separate mobile bearer. Both resolve the current session on every call and mutate only the identified buyer. There is no QA email/marker, access to another account, or client-selected storage key.
+
+Web prefix /api/auth/provisional/commerce; Android and iOS prefix /api/mobile-auth/provisional/commerce. GET /profile, PUT /profile (JSON name and/or phone, send empty phone to clear), POST /upload/avatar or /upload/cover (binary image/png, image/jpeg or image/webp, up to 5 MiB), GET /media/:uuid. JSON envelope success/data uses id, name, email, phone, emailVerified, memberSince (milliseconds), avatarUrl and coverUrl. Media URL is relative to https://velshop.pages.dev and contains only the opaque media UUID; native must use the bearer when loading it. Do not use media query strings or a public image proxy. Upload atomically promotes only a valid owner's pending media entry after R2 acceptance and never deletes prior data.
+
+Apply 0037 and grant only EXECUTE on buyer_profile, buyer_update_profile, buyer_media_reserve, buyer_media_finish and buyer_media_read plus the existing principal routine to the reviewed runtime role. Bind PRIMARY_PROFILE_BUCKET to the existing private velnox-storage bucket (do not create a new bucket, turn on public access or set a public URL). AUTH_PRIMARY_MARKETPLACE_ENABLED and PRIMARY_BUYER_PROFILE_ENABLED must each equal 1 to activate; leave default off until operator QA. Do not apply this migration or enable the binding in public by default.
+
+Disposable PostgreSQL and injected R2 tests: scripts/verify-primary-buyer-profile-postgres.sh. No real account, R2 object, provisioning or deployment is part of the tests.

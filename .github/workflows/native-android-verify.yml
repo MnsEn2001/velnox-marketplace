@@ -1,0 +1,54 @@
+name: Original Velnox Android verification
+on:
+  push:
+    branches: [main]
+    paths: ['velnox-mobile/**', 'workers/api/**', 'apps/velshop/**', 'packages/shared/**', '.github/workflows/native-android-verify.yml']
+  pull_request:
+    paths: ['velnox-mobile/**', 'workers/api/**', 'apps/velshop/**', 'packages/shared/**', '.github/workflows/native-android-verify.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  native-android:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      GRADLE_VERSION: '8.11.1'
+    defaults:
+      run:
+        working-directory: velnox-mobile
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: Install pinned Android SDK and Gradle
+        shell: bash
+        run: |
+          export JAVA_HOME="$JAVA_HOME_17_X64"
+          echo "JAVA_HOME=$JAVA_HOME" >> "$GITHUB_ENV"
+          SDK_HOME="$RUNNER_TEMP/velnox-android-sdk"
+          mkdir -p "$SDK_HOME/cmdline-tools"
+          curl -fsSL https://dl.google.com/android/repository/commandlinetools-linux-11076708_latest.zip -o "$RUNNER_TEMP/android-tools.zip"
+          echo "2d2d50857e4eb553af5a6dc3ad507a17adf43d115264b1afc116f95c92e5e258  $RUNNER_TEMP/android-tools.zip" | sha256sum -c -
+          unzip -q "$RUNNER_TEMP/android-tools.zip" -d "$RUNNER_TEMP/android-tools"
+          mv "$RUNNER_TEMP/android-tools/cmdline-tools" "$SDK_HOME/cmdline-tools/latest"
+          export ANDROID_HOME="$SDK_HOME" ANDROID_SDK_ROOT="$SDK_HOME"
+          echo "ANDROID_HOME=$SDK_HOME" >> "$GITHUB_ENV"
+          echo "ANDROID_SDK_ROOT=$SDK_HOME" >> "$GITHUB_ENV"
+          SDKMANAGER="$SDK_HOME/cmdline-tools/latest/bin/sdkmanager"
+          yes | "$SDKMANAGER" --sdk_root="$SDK_HOME" --licenses > /dev/null || true
+          "$SDKMANAGER" --sdk_root="$SDK_HOME" "platforms;android-36" "build-tools;35.0.0"
+          curl -fsSL "https://services.gradle.org/distributions/gradle-${GRADLE_VERSION}-bin.zip" -o "$RUNNER_TEMP/gradle.zip"
+          curl -fsSL "https://services.gradle.org/distributions/gradle-${GRADLE_VERSION}-bin.zip.sha256" -o "$RUNNER_TEMP/gradle.sha256"
+          echo "$(cat "$RUNNER_TEMP/gradle.sha256")  $RUNNER_TEMP/gradle.zip" | sha256sum -c -
+          unzip -q "$RUNNER_TEMP/gradle.zip" -d "$RUNNER_TEMP"
+          echo "GRADLE_HOME=$RUNNER_TEMP/gradle-${GRADLE_VERSION}" >> "$GITHUB_ENV"
+      - name: Test original Android app and compile unsigned release
+        run: bash ./gradlew --no-daemon --max-workers=2 testDebugUnitTest assembleRelease
+      - name: Upload verification reports, not a signed release
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: native-android-unit-test-reports
+          path: velnox-mobile/app/build/reports/tests/
+          if-no-files-found: warn

@@ -1,3 +1,4 @@
+import { publicOnly } from "./public-catalog";
 /**
  * Velnox — client-side Customer Memory tracking
  *
@@ -68,7 +69,7 @@ export function useTracking(): Tracking {
 
   const track = useCallback(
     (type: CustomerEventType, options?: TrackOptions) => {
-      if (!CUSTOMER_MEMORY_ENABLED) return; // parked — nothing leaves the browser
+      if (publicOnly || !CUSTOMER_MEMORY_ENABLED) return; // parked — nothing leaves the browser
       fetch(`${API_BASE}/events/track`, {
         method: "POST",
         credentials: "include",

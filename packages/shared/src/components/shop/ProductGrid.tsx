@@ -1,3 +1,4 @@
+import { publicOnly } from "../../lib/public-catalog";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ProductCard } from "@/components/shop/ProductCard";
 import { SectionHeader } from "@velnox/shared/components/ui/section-header";
@@ -142,7 +143,7 @@ export function ProductGrid({
         setProducts((prev) => [...prev, ...resultItems]);
       }
       
-      const hasMore = resultItems.length >= pageSize;
+      const hasMore = !publicOnly && resultItems.length >= pageSize;
       offsetRef.current += pageSize;
       
       setMeta({

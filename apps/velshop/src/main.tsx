@@ -1,5 +1,6 @@
 import { publicOnly } from "@velnox/shared/lib/public-catalog";
 import { CenterFlashHost } from "@velnox/shared/lib/flash-toast";
+import { useAuth } from "@velnox/shared/hooks/use-auth";
 import { RequireAuth } from "@velnox/shared/components/RequireAuth";
 import { uuid } from "@/lib/provisional-sandbox";
 import { CartProvider } from "@/lib/cart";
@@ -75,8 +76,11 @@ function SandboxReturn({children}:{children:React.ReactNode}){
 }
 const ShopCart = lazy(() => import("@/pages/ShopCart"));
 const ShopCheckout = lazy(() => import("@/pages/ShopCheckout"));
+const ShopPrimaryCheckoutReturn = lazy(() => import("@/pages/ShopPrimaryCheckoutReturn"));
 const ShopCheckoutSuccess = lazy(() => import("@/pages/ShopCheckoutSuccess"));
 const ShopCheckoutCancel = lazy(() => import("@/pages/ShopCheckoutCancel"));
+const PrimaryBuyerOrders=lazy(()=>import("@/pages/PrimaryBuyerOrders"));
+function BuyerOrderSurface({children,detail=false}:{children:React.ReactNode;detail?:boolean}){const {user,isLoading}=useAuth();return isLoading?null:user?.accountType==="marketplace"?<PrimaryBuyerOrders detail={detail}/>:children;}
 const MyOrders = lazy(() => import("@/pages/MyOrders"));
 const ShopOrderDetail = lazy(() => import("@/pages/ShopOrderDetail"));
 const ShopTracking = lazy(() => import("@/pages/ShopTracking"));
@@ -123,13 +127,14 @@ createRoot(document.getElementById("root")!).render(
               </RequireAuth>
             }
           />
+          <Route path="/checkout/return" element={<RequireAuth><ShopPrimaryCheckoutReturn/></RequireAuth>} />
           <Route path="/checkout/success" element={<ShopCheckoutSuccess />} />
           <Route path="/checkout/cancel" element={<ShopCheckoutCancel />} />
           <Route
             path="/orders"
             element={
               <SandboxReturn><RequireAuth>
-                <MyOrders />
+                <BuyerOrderSurface><MyOrders /></BuyerOrderSurface>
               </RequireAuth></SandboxReturn>
             }
           />
@@ -137,7 +142,7 @@ createRoot(document.getElementById("root")!).render(
             path="/orders/:orderId"
             element={
               <RequireAuth>
-                <ShopOrderDetail />
+                <BuyerOrderSurface detail><ShopOrderDetail /></BuyerOrderSurface>
               </RequireAuth>
             }
           />
@@ -145,7 +150,7 @@ createRoot(document.getElementById("root")!).render(
             path="/orders/:orderId/tracking"
             element={
               <RequireAuth>
-                <ShopTracking />
+                <BuyerOrderSurface detail><ShopTracking /></BuyerOrderSurface>
               </RequireAuth>
             }
           />
@@ -153,7 +158,7 @@ createRoot(document.getElementById("root")!).render(
             path="/orders/:orderId/pay"
             element={
               <RequireAuth>
-                <ShopPaymentQr />
+                <BuyerOrderSurface detail><ShopPaymentQr /></BuyerOrderSurface>
               </RequireAuth>
             }
           />

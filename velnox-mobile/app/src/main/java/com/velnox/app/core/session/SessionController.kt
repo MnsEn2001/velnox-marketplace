@@ -1,5 +1,7 @@
 package com.velnox.app.core.session
 
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -37,6 +39,7 @@ class SessionController(
         private set
 
     private var restoreStarted = false
+    private val restoreAndLoginMutex = Mutex()
 
     /**
      * Resolve the stored session exactly once per process.
@@ -44,8 +47,8 @@ class SessionController(
      * Starts in [SessionState.Loading] and always ends in one of the other three,
      * so a screen can never be stuck waiting on storage.
      */
-    suspend fun restoreOnce() {
-        if (restoreStarted) return
+    suspend fun restoreOnce() = restoreAndLoginMutex.withLock {
+        if (restoreStarted) return@withLock
         restoreStarted = true
         notice = null
 
@@ -67,8 +70,8 @@ class SessionController(
      * As soon as the server wakes up and answers, the session seamlessly becomes
      * [SessionState.Authenticated] in the background without user intervention.
      */
-    suspend fun retryRestore(): RestoreOutcome {
-        if (state is SessionState.Authenticated) return RestoreOutcome.NoSession
+    suspend fun retryRestore(): RestoreOutcome = restoreAndLoginMutex.withLock {
+        if (state is SessionState.Authenticated) return@withLock RestoreOutcome.NoSession
         val outcome = repository.restore()
         when (outcome) {
             is RestoreOutcome.Active -> {
@@ -87,13 +90,40 @@ class SessionController(
                 // Keep trying in the background; stay in Guest with NetworkUnavailable notice
             }
         }
-        return outcome
+        outcome
     }
 
     /**
      * Email + password sign-in. Returns the failure so the caller can show a
      * message; the state only becomes [SessionState.Authenticated] on success.
      */
+    suspend fun turnstileRequired(register: Boolean): Boolean = repository.turnstileRequired(register)
+
+    suspend fun mobilePlan(register: Boolean) = repository.mobilePlan(register)
+    suspend fun registerMobile(name: String, email: String, password: String, token: String, plan: com.velnox.app.core.auth.MobileAuthPlan) =
+        repository.registerMobile(name, email, password, token, plan)
+    suspend fun signInMobile(email: String, password: String, token: String, plan: com.velnox.app.core.auth.MobileAuthPlan): SignInResult =
+        restoreAndLoginMutex.withLock {
+            notice = null
+            when (val result = repository.signInMobile(email, password, token, plan)) {
+                is SignInResult.Success -> { state = SessionState.Authenticated(result.user); result }
+                is SignInResult.Failure -> result
+            }
+        }
+
+    suspend fun signInVerified(email: String, password: String, turnstileToken: String): SignInResult = restoreAndLoginMutex.withLock {
+        notice = null
+        when (val result = repository.signInVerified(email, password, turnstileToken)) {
+            is SignInResult.Success -> {
+                state = SessionState.Authenticated(result.user)
+                result
+            }
+            is SignInResult.Failure -> result
+        }
+    }
+
+    suspend fun registerVerified(name: String, email: String, password: String, turnstileToken: String): ApiResult<Unit> = repository.registerVerified(name, email, password, turnstileToken)
+
     suspend fun signIn(email: String, password: String): SignInResult {
         notice = null
         return when (val result = repository.signIn(email, password)) {

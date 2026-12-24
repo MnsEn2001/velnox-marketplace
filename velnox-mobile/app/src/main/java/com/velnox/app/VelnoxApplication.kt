@@ -5,6 +5,12 @@ import coil.ImageLoader
 import coil.ImageLoaderFactory
 import coil.disk.DiskCache
 import coil.memory.MemoryCache
+import com.velnox.app.core.auth.MobileBrowserAuthApi
+import androidx.compose.runtime.mutableStateOf
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import com.velnox.app.core.auth.AuthError
 import com.velnox.app.core.auth.AuthApi
 import com.velnox.app.core.auth.AuthRemoteDataSource
 import com.velnox.app.core.auth.AuthRepository
@@ -14,6 +20,7 @@ import com.velnox.app.core.catalog.CatalogRemoteDataSource
 import com.velnox.app.core.catalog.CatalogRepository
 import com.velnox.app.core.customer.CustomerRemoteDataSource
 import com.velnox.app.core.customer.CustomerRepository
+import com.velnox.app.core.customer.PrimaryCustomerApi
 import com.velnox.app.core.network.BackendEndpointRouter
 import com.velnox.app.core.preferences.PreferencesRepository
 import com.velnox.app.core.session.SessionController
@@ -74,11 +81,16 @@ class VelnoxApplication : Application(), ImageLoaderFactory {
 
     override fun onCreate() {
         super.onCreate()
-        Thread.setDefaultUncaughtExceptionHandler { thread, throwable ->
-            android.util.Log.e("VelnoxCrash", "Uncaught exception on thread ${thread.name}", throwable)
-            runCatching {
-                val crashFile = java.io.File(filesDir, "crash.log")
-                crashFile.writeText("${System.currentTimeMillis()}: ${throwable.stackTraceToString()}\n")
+        // Keep Android's default fatal-exception handling intact. Swallowing
+        // an uncaught main-thread exception can leave a dead, frozen app.
+        val defaultHandler = Thread.getDefaultUncaughtExceptionHandler()
+        if (defaultHandler != null) {
+            Thread.setDefaultUncaughtExceptionHandler { thread, throwable ->
+                try {
+                    android.util.Log.e("VelnoxCrash", "Uncaught exception: ${throwable.javaClass.simpleName}")
+                } finally {
+                    defaultHandler.uncaughtException(thread, throwable)
+                }
             }
         }
         preferences = PreferencesRepository(this)
@@ -87,7 +99,7 @@ class VelnoxApplication : Application(), ImageLoaderFactory {
         val router = BackendEndpointRouter(client = sharedClient)
         backendRouter = router
 
-        val api = AuthRemoteDataSource(client = sharedClient, router = router)
+        val api: AuthApi = if (BuildConfig.PRIMARY_MARKETPLACE_MODE) MobileBrowserAuthApi(sharedClient) else AuthRemoteDataSource(client = sharedClient, router = router)
         authApi = api
         googleClientId = GoogleClientIdSource(api)
 
@@ -106,11 +118,20 @@ class VelnoxApplication : Application(), ImageLoaderFactory {
         )
 
         customer = CustomerRepository(
-            api = CustomerRemoteDataSource(context = this, client = sharedClient, router = router),
-            token = { sessions.current() },
+            api = if (BuildConfig.PRIMARY_MARKETPLACE_MODE) PrimaryCustomerApi(sharedClient) { session.state.user?.id } else CustomerRemoteDataSource(context = this, client = sharedClient, router = router),
+            token = {
+                if (!BuildConfig.PRIMARY_MARKETPLACE_MODE) sessions.current()
+                else if (session.state.user?.accountType == "marketplace") {
+                    sessions.currentSession()?.takeIf {
+                        it.backendFlavor == com.velnox.app.core.auth.PROVISIONAL_MOBILE_FLAVOR &&
+                        !sessions.hasExpiredDeadline(it)
+                    }?.token
+                } else null
+            },
             onUnauthorized = { session.onUnauthorized() },
-            tokenRefresher = refresher,
-            sessions = sessions,
+            tokenRefresher = if (BuildConfig.PRIMARY_MARKETPLACE_MODE) null else refresher,
+            sessions = if (BuildConfig.PRIMARY_MARKETPLACE_MODE) null else sessions,
+            rejectChangedSession = BuildConfig.PRIMARY_MARKETPLACE_MODE,
         )
     }
 
@@ -119,7 +140,7 @@ class VelnoxApplication : Application(), ImageLoaderFactory {
      * - Strict memory cache cap (15% max available heap) prevents memory pressure and crashes on low-RAM phones.
      * - 50MB LRU disk cache caches product thumbnails and promotional banners across sessions.
      * - allowRgb565(true) uses 2 bytes per pixel instead of 4 for opaque product photos on low memory devices.
-     * - respectCacheHeaders(false) ensures catalog images remain cached during browsing sessions.
+     * - Respect cache headers so a private or expired image is not forced into the disk cache.
      */
     override fun newImageLoader(): ImageLoader {
         return ImageLoader.Builder(this)
@@ -134,7 +155,7 @@ class VelnoxApplication : Application(), ImageLoaderFactory {
                     .maxSizeBytes(50L * 1024 * 1024)
                     .build()
             }
-            .respectCacheHeaders(false)
+            .respectCacheHeaders(true)
             .allowRgb565(true)
             .build()
     }

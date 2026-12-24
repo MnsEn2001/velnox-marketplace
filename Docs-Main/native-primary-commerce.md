@@ -1,0 +1,7 @@
+# Android original UI — primary order and checkout candidate
+
+The original native Android primary-account path retains its native login, cart/address and carrier selection. The payment-only Stripe Sandbox capability is checked explicitly; the buyer reviews the server's price and separately confirms test payment. Only a validated HTTPS Stripe Checkout URL can open; retries reuse the same quote. The real primary order history and detail are read-only and owner-bound, with cursor pagination and no shipping/settlement/reorder/cancel legacy actions. The existing QA package and signer are not changed.
+
+Local Android Kotlin compile, 278 JVM tests (36 suites; zero failing, skipped or errored), and release packaging verification use JDK 17, pinned Gradle 8.11.1 and Android SDK 36. No live provider charge, production activation or device verification; no signed APK is claimed. An update-installable test APK requires the previous QA signing key and a newer version code. Do not generate a replacement key for existing installs.
+
+Flutter source candidate also passed analyzer and 23 Dart/widget tests, including explicit test-payment consent, serial native bridge, and owner-scoped order history. iOS Swift bridge remains a separate candidate pending Xcode simulator validation; Apple Developer signing is required for actual iOS installation. A successful Dart test does not establish iOS native build or production readiness.

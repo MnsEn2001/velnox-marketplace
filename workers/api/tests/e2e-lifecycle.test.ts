@@ -1,5 +1,5 @@
 import { describe, expect, it } from "bun:test";
-import { app } from "../src/app.js";
+import { app } from "./test-application.js";
 import { signJwt } from "../src/core/security/jwt.js";
 import { RealtimeHubDO } from "../src/realtime/realtime-hub-do.js";
 import { dispatchNotificationMessage } from "../src/modules/notifications/queue-consumer.js";
@@ -103,7 +103,7 @@ describe("Phase 8: Comprehensive End-to-End Lifecycle Suite (Workers API)", () =
   it("Scenario 1: Registers a customer, verifies HttpOnly cookies and dual tokens", async () => {
     const regRes = await app.request("/api/v1/auth/register", {
       method: "POST",
-      headers: { "Content-Type": "application/json", Origin: "https://shop.velnox.live" },
+      headers: { "Content-Type": "application/json", Origin: "https://velshop.pages.dev" },
       body: JSON.stringify({
         email: testCustomerEmail,
         password: "SecurePassword123!",
@@ -124,7 +124,7 @@ describe("Phase 8: Comprehensive End-to-End Lifecycle Suite (Workers API)", () =
 
     // Verify /api/v1/auth/me returns identity envelope
     const meRes = await app.request("/api/v1/auth/me", {
-      headers: { Authorization: customerAuthHeader, Origin: "https://shop.velnox.live" },
+      headers: { Authorization: customerAuthHeader, Origin: "https://velshop.pages.dev" },
     });
     expect(meRes.status).toBe(200);
     const meJson = (await meRes.json()) as any;
@@ -142,7 +142,7 @@ describe("Phase 8: Comprehensive End-to-End Lifecycle Suite (Workers API)", () =
       headers: {
         Authorization: sellerAuthHeader,
         "Content-Type": "application/json",
-        Origin: "https://seller.velnox.live",
+        Origin: "https://velseller.pages.dev",
       },
       body: JSON.stringify({
         businessName: "E2E Artisan Crafts Co., Ltd.",
@@ -160,7 +160,7 @@ describe("Phase 8: Comprehensive End-to-End Lifecycle Suite (Workers API)", () =
 
     // Retrieve seller profile
     const profileRes = await app.request("/api/v1/seller/profile", {
-      headers: { Authorization: sellerAuthHeader, Origin: "https://seller.velnox.live" },
+      headers: { Authorization: sellerAuthHeader, Origin: "https://velseller.pages.dev" },
     });
     expect(profileRes.status).toBe(200);
     const profileJson = (await profileRes.json()) as any;
@@ -172,7 +172,7 @@ describe("Phase 8: Comprehensive End-to-End Lifecycle Suite (Workers API)", () =
   // -------------------------------------------------------------------------
   it("Scenario 3: Browses catalog categories and products", async () => {
     const catRes = await app.request("/api/v1/catalog/categories", {
-      headers: { Origin: "https://shop.velnox.live" },
+      headers: { Origin: "https://velshop.pages.dev" },
     });
     expect(catRes.status).toBe(200);
     const catJson = (await catRes.json()) as any;
@@ -180,7 +180,7 @@ describe("Phase 8: Comprehensive End-to-End Lifecycle Suite (Workers API)", () =
     expect(Array.isArray(catJson.data)).toBe(true);
 
     const prodRes = await app.request("/api/v1/catalog/products?limit=5", {
-      headers: { Origin: "https://shop.velnox.live" },
+      headers: { Origin: "https://velshop.pages.dev" },
     });
     expect(prodRes.status).toBe(200);
     const prodJson = (await prodRes.json()) as any;
@@ -198,7 +198,7 @@ describe("Phase 8: Comprehensive End-to-End Lifecycle Suite (Workers API)", () =
       headers: {
         Authorization: customerAuthHeader,
         "Content-Type": "application/json",
-        Origin: "https://shop.velnox.live",
+        Origin: "https://velshop.pages.dev",
       },
       body: JSON.stringify({
         productId: "prod-001",
@@ -213,7 +213,7 @@ describe("Phase 8: Comprehensive End-to-End Lifecycle Suite (Workers API)", () =
       headers: {
         Authorization: customerAuthHeader,
         "Content-Type": "application/json",
-        Origin: "https://shop.velnox.live",
+        Origin: "https://velshop.pages.dev",
       },
       body: JSON.stringify({
         shippingAddress: validShippingAddress,
@@ -241,7 +241,7 @@ describe("Phase 8: Comprehensive End-to-End Lifecycle Suite (Workers API)", () =
       headers: {
         Authorization: customerAuthHeader,
         "Content-Type": "application/json",
-        Origin: "https://shop.velnox.live",
+        Origin: "https://velshop.pages.dev",
       },
       body: JSON.stringify({ orderId: placedOrderId }),
     });

@@ -10,6 +10,7 @@ import {
 import { OrderService } from "../modules/orders/order-service.js";
 import { getCartService } from "./cart.js";
 import { InventoryService } from "../modules/inventory/inventory-service.js";
+import { isLocalIdentity } from "../core/security/identity-policy.js";
 import type { Bindings, Variables } from "../types.js";
 
 export const orderRoutes = new Hono<{ Bindings: Bindings; Variables: Variables }>();
@@ -49,6 +50,7 @@ orderRoutes.use("*", authMiddleware);
  * Checkout from shopping cart, reserve stock, and create multi-vendor orders
  */
 orderRoutes.post("/checkout", async (c) => {
+  if(c.env?.DATABASE_URL||!isLocalIdentity(c.env))return c.json({success:false,error:{code:"SHIPPING_CHECKOUT_NOT_READY",message:"Buyer-selected shipping checkout is not enabled."}},503);
   const user = c.get("user");
   const body = await c.req.json().catch(() => null);
   const input = checkoutInputSchema.parse(body);

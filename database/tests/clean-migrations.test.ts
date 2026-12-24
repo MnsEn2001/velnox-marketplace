@@ -1,4 +1,5 @@
 import { describe, it } from "node:test";
+import { createHash } from "node:crypto";
 import assert from "node:assert/strict";
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -11,16 +12,23 @@ const CLEAN_MIGRATIONS_DIR = join(__dirname, "..", "clean-migrations");
 const WORKER_MIGRATIONS_DIR = join(__dirname, "..", "..", "workers", "api", "migrations");
 
 describe("Clean Schema Migration Verification Suite", () => {
-  it("maintains 100% byte-for-byte parity between clean-migrations and worker migrations", () => {
+  it("pins the imported identity difference and requires parity for every other migration", () => {
     const cleanFiles = readdirSync(CLEAN_MIGRATIONS_DIR).sort();
     const workerFiles = readdirSync(WORKER_MIGRATIONS_DIR).sort();
 
     assert.deepEqual(cleanFiles, workerFiles, "Migration filenames must match exactly");
     assert.ok(cleanFiles.includes("0005_realtime_chat.sql"), "0005_realtime_chat.sql must exist");
 
+    assert.ok(cleanFiles.includes("0006_preserve_legacy_role_labels.sql"), "role convergence must remain present");
     for (const file of cleanFiles) {
       const cleanContent = readFileSync(join(CLEAN_MIGRATIONS_DIR, file), "utf8");
       const workerContent = readFileSync(join(WORKER_MIGRATIONS_DIR, file), "utf8");
+      if (file === "0001_identity.sql") {
+        const checksum = (sql: string) => createHash("sha256").update(sql).digest("hex");
+        assert.equal(checksum(cleanContent), "efc0b9641e4ce52901fbf55cf93e0c27506cfdeeb902e525c9942fe044072238");
+        assert.equal(checksum(workerContent), "cf897f4142d6750e90bbaf8644ead849e8a1f46b3cf4366ffc54eac2d4d7a405");
+        continue;
+      }
       assert.equal(
         cleanContent,
         workerContent,

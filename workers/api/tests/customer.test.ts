@@ -1,5 +1,5 @@
 import { describe, expect, it } from "bun:test";
-import { createApplication } from "../src/app.js";
+import { createApplication } from "./test-application.js";
 import { signJwt } from "../src/core/security/jwt.js";
 
 const JWT_SECRET = "velnox-default-development-jwt-secret-at-least-32-chars";
@@ -144,10 +144,10 @@ describe("Ecosystem Cross-App Integration Tests (Customer, Seller, Storefront)",
       },
       body: JSON.stringify({ items: [] }),
     });
-    expect(quoteRes.status).toBe(200);
+    expect(quoteRes.status).toBe(503);
     const quoteJson = (await quoteRes.json()) as any;
-    expect(quoteJson.success).toBe(true);
-    expect(quoteJson.data.shippingFeeSatang).toBeDefined();
+    expect(quoteJson.success).toBe(false);
+    expect(quoteJson.error.code).toBe("SHIPPING_NOT_CONFIGURED");
   });
 
   it("Customer Wishlist: toggle and list", async () => {

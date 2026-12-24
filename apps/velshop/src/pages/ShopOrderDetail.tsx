@@ -228,6 +228,13 @@ export default function ShopOrderDetail() {
   const { orderId } = useParams<{ orderId: string }>();
   const navigate = useNavigate();
   const orderDetail = useAction(api.customer.orderDetail);
+  const deliveryAction=useAction(api.customer.orderDelivery);
+  const [buyerDelivery,setBuyerDelivery]=useState<{carrierName:string;serviceName:string;feeSatang:string;minDays:number;maxDays:number;testOnly:boolean}|null>(null);
+  useEffect(()=>{
+    let active=true;setBuyerDelivery(null);
+    if(orderId)deliveryAction({id:orderId}).then(data=>{if(active&&data?.carrierName)setBuyerDelivery(data);}).catch(()=>{if(active)setBuyerDelivery(null);});
+    return ()=>{active=false;};
+  },[orderId,deliveryAction]);
   const reorder = useAction(api.customer.reorderAction);
   const createConversation = useAction(api.customer.createConversationAction);
   const cancelOrder = useAction(api.commerce.cancelOrderAction);
@@ -970,6 +977,12 @@ export default function ShopOrderDetail() {
           <div className="mt-5 border-t border-slate-100 pt-4">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <h3 className="text-sm font-semibold text-slate-700">{t("orderDetail.shipmentTitle")}</h3>
+              {buyerDelivery&&<div className="mt-3 rounded-xl border border-slate-200 p-3">
+                <div className="text-xs text-slate-500">{t("checkout.buyerCarrier")}</div>
+                <div className="mt-1 flex flex-wrap justify-between gap-2 text-sm font-medium"><span>{buyerDelivery.carrierName} · {buyerDelivery.serviceName}</span><span>{formatBaht(Number(buyerDelivery.feeSatang)/100)}</span></div>
+                <p className="mt-1 text-xs text-slate-500">{t("checkout.deliveryDays",{min:buyerDelivery.minDays,max:buyerDelivery.maxDays})}</p>
+                {buyerDelivery.testOnly&&<p className="text-xs text-amber-700">{t("checkout.shippingTestOnly")}</p>}
+              </div>}
               {shipments.length > 0 && (
                 <Button variant="outline" size="sm" className="gap-1.5 border-slate-200 text-slate-600" asChild>
                   <Link to={`/orders/${order.id}/tracking`}>

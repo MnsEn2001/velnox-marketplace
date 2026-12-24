@@ -99,11 +99,14 @@ fun LoginScreen(
     currentLanguage: AppLanguage? = null,
     onLanguageSelected: ((AppLanguage) -> Unit)? = null,
     onLineSignIn: (() -> Unit)? = null,
+    nativeQa: Boolean = false,
+    registrationComplete: Boolean = false,
+    registrationProvisional: Boolean = false,
 ) {
     val focusManager = LocalFocusManager.current
 
     var email by rememberSaveable(emailPrefill) { mutableStateOf(emailPrefill) }
-    var password by rememberSaveable { mutableStateOf("") }
+    var password by remember { mutableStateOf("") }
     var passwordVisible by rememberSaveable { mutableStateOf(false) }
     var rememberMe by rememberSaveable { mutableStateOf(true) }
 
@@ -139,6 +142,9 @@ fun LoginScreen(
             color = MaterialTheme.colorScheme.onBackground,
         )
 
+        if (registrationComplete) {
+            Text(stringResource(if (registrationProvisional) R.string.qa_provisional_registration_received else R.string.qa_registration_complete), color = VelnoxBrand)
+        }
         if (reason != null) {
             Spacer(Modifier.height(14.dp))
             SignInReasonCard(reason = reason)
@@ -212,7 +218,7 @@ fun LoginScreen(
                 )
             }
 
-            Row(
+            if (!nativeQa) Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
@@ -270,6 +276,7 @@ fun LoginScreen(
         Spacer(Modifier.height(14.dp))
         SignUpRow(enabled = !isSubmitting, onClick = onRegister)
 
+        if (!nativeQa) {
         Spacer(Modifier.height(20.dp))
         OrDivider()
         Spacer(Modifier.height(16.dp))
@@ -309,6 +316,7 @@ fun LoginScreen(
             )
         }
 
+        }
         if (onDismiss != null) {
             Spacer(Modifier.height(14.dp))
             Box(

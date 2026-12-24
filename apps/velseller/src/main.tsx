@@ -60,6 +60,7 @@ initMonitoring();
 const SellerGoals = lazy(() => import("@/pages/SellerGoals"));
 const PrimarySellerProducts=lazy(()=>import("@/pages/PrimarySellerProducts"));
 const MyShop = lazy(() => import("@/pages/MyShop"));
+const PrimarySellerOrders=lazy(()=>import("@/pages/PrimarySellerOrders"));
 const SellerOrders = lazy(() => import("@/pages/SellerOrders"));
 const SellerOrderDetail = lazy(() => import("@/pages/SellerOrderDetail"));
 const SellerChat = lazy(() => import("@/pages/SellerChat"));
@@ -102,7 +103,7 @@ createRoot(document.getElementById("root")!).render(
           <Route
             path="/seller/orders"
             element={
-              <RequireRole role="seller">
+              canonicalSeller()?<PrimarySellerOrders mode="list"/>:<RequireRole role="seller">
                 <SellerOrders />
               </RequireRole>
             }
@@ -115,7 +116,7 @@ createRoot(document.getElementById("root")!).render(
           <Route
             path="/seller/orders/:orderId"
             element={
-              <RequireRole role="seller">
+              canonicalSeller()?<PrimarySellerOrders mode="detail"/>:<RequireRole role="seller">
                 <SellerOrderDetail />
               </RequireRole>
             }
@@ -123,7 +124,7 @@ createRoot(document.getElementById("root")!).render(
           <Route
             path="/seller/income"
             element={
-              <RequireRole role="seller">
+              canonicalSeller()?<PrimarySellerOrders mode="credits"/>:<RequireRole role="seller">
                 <Income />
               </RequireRole>
             }
@@ -131,7 +132,7 @@ createRoot(document.getElementById("root")!).render(
           <Route
             path="/seller/income/gross"
             element={
-              <RequireRole role="seller">
+              canonicalSeller()?<PrimarySellerOrders mode="credits"/>:<RequireRole role="seller">
                 <IncomeGrossDetail />
               </RequireRole>
             }
@@ -139,7 +140,7 @@ createRoot(document.getElementById("root")!).render(
           <Route
             path="/seller/income/returns"
             element={
-              <RequireRole role="seller">
+              canonicalSeller()?<PrimarySellerOrders mode="credits"/>:<RequireRole role="seller">
                 <IncomeReturnsDetail />
               </RequireRole>
             }
@@ -147,7 +148,7 @@ createRoot(document.getElementById("root")!).render(
           <Route
             path="/seller/income/commission"
             element={
-              <RequireRole role="seller">
+              canonicalSeller()?<PrimarySellerOrders mode="credits"/>:<RequireRole role="seller">
                 <IncomeCommissionDetail />
               </RequireRole>
             }
@@ -155,7 +156,7 @@ createRoot(document.getElementById("root")!).render(
           <Route
             path="/seller/income/payout"
             element={
-              <RequireRole role="seller">
+              canonicalSeller()?<PrimarySellerOrders mode="credits"/>:<RequireRole role="seller">
                 <IncomePayoutDetail />
               </RequireRole>
             }

@@ -22,14 +22,14 @@ class VelnoxMediaUrlResolverTest {
     }
 
     @Test
-    fun `resolve routes R2 keys to CDN on Workers dialect`() {
+    fun `resolve does not expose private R2 keys without public CDN`() {
         val key = "products/prod-123/main.png"
         val resolved = VelnoxMediaUrlResolver.resolve(
             rawUrl = key,
             baseUrl = "https://api.velnox.live",
             dialect = BackendDialect.WORKERS_V1,
         )
-        assertEquals("https://pub-75f6f26e59df431b854fe53caedb49b6.r2.dev/products/prod-123/main.png", resolved)
+        assertNull(resolved)
     }
 
     @Test

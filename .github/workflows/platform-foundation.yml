@@ -1,0 +1,75 @@
+name: Platform foundation checks
+on:
+  push:
+    branches: [main, platform-foundation]
+    paths: ['platform/**', 'database/**', 'workers/api/migrations/**', 'services/nest-origin/**', '.github/workflows/platform-foundation.yml']
+  pull_request:
+    branches: [main]
+    paths: ['platform/**', 'database/**', 'workers/api/migrations/**', 'services/nest-origin/**', '.github/workflows/platform-foundation.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  edge-and-origin:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: '22.24.0'
+      - working-directory: platform/edge
+        run: |
+          npm ci
+          npm test
+          npm run build
+      - run: node --experimental-strip-types --test database/tests/*.test.ts
+      - working-directory: services/nest-origin
+        run: |
+          npm ci
+          npm test
+      - name: Build and smoke private origin image
+        run: |
+          docker build -t velnox-nest-ci services/nest-origin
+          docker run -d --name velnox-nest-ci velnox-nest-ci
+          trap 'docker logs --tail 30 velnox-nest-ci; docker rm -f velnox-nest-ci >/dev/null || true' EXIT
+          ready=0
+          for attempt in $(seq 1 30); do
+            if docker exec velnox-nest-ci node -e 'fetch("http://127.0.0.1:8080/health/ready",{signal:AbortSignal.timeout(1500)}).then(r=>{if(!r.ok)process.exit(1)}).catch(()=>process.exit(1))'; then
+              ready=1
+              break
+            fi
+            test "$(docker inspect -f '{{.State.Running}}' velnox-nest-ci)" = true || break
+            sleep 1
+          done
+          test "$ready" = 1
+          VELNOX_DEV_MEILI_KEY=velnox-local-ci-fixture docker compose -f platform/local/compose.yaml config --quiet
+
+  next-export:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    strategy:
+      fail-fast: false
+      matrix:
+        portal: [shop, seller, center]
+    env:
+      VELNOX_PORTAL: ${{ matrix.portal }}
+      NEXT_TELEMETRY_DISABLED: 1
+    defaults:
+      run:
+        working-directory: platform/web-next
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: '22.24.0'
+      - run: npm ci
+      - run: npm run build
+      - run: npm run typecheck
+      - run: test -s out/index.html

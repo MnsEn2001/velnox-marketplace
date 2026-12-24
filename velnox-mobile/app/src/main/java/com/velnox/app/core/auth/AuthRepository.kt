@@ -18,6 +18,37 @@ class AuthRepository(
     private val tokenRefresher: TokenRefresher? = null,
 ) {
 
+    suspend fun turnstileRequired(register: Boolean): Boolean = api.turnstileRequired(register)
+
+    suspend fun mobilePlan(register: Boolean) = api.mobilePlan(register)
+
+    suspend fun signInMobile(email: String, password: String, token: String, plan: MobileAuthPlan): SignInResult {
+        if (!plan.available) return SignInResult.Failure(AuthError.ProviderUnavailable)
+        if (plan.turnstileRequired && token.isBlank()) return SignInResult.Failure(AuthError.Validation)
+        val result = if (plan.provisional) api.provisionalLogin(email.trim().lowercase(), password, token)
+                     else api.verifiedLogin(email.trim().lowercase(), password, token)
+        return when (result) {
+            is ApiResult.Ok -> persist(result.value)
+            is ApiResult.Error -> SignInResult.Failure(result.error)
+        }
+    }
+
+    suspend fun registerMobile(name: String, email: String, password: String, token: String, plan: MobileAuthPlan): ApiResult<Unit> {
+        if (!plan.available) return ApiResult.Error(AuthError.ProviderUnavailable)
+        if (plan.turnstileRequired && token.isBlank()) return ApiResult.Error(AuthError.Validation)
+        return if (plan.provisional) api.provisionalRegister(name.trim(), email.trim().lowercase(), password, token)
+               else api.verifiedRegister(name.trim(), email.trim().lowercase(), password, token)
+    }
+
+    suspend fun signInVerified(email: String, password: String, turnstileToken: String): SignInResult =
+        when (val result = api.verifiedLogin(email.trim().lowercase(), password, turnstileToken)) {
+            is ApiResult.Error -> SignInResult.Failure(result.error)
+            is ApiResult.Ok -> persist(result.value)
+        }
+
+    suspend fun registerVerified(name: String, email: String, password: String, turnstileToken: String): ApiResult<Unit> =
+        api.verifiedRegister(name.trim(), email.trim().lowercase(), password, turnstileToken)
+
     suspend fun signIn(email: String, password: String): SignInResult {
         val normalized = email.trim().lowercase()
         return when (val result = api.login(normalized, password)) {
@@ -39,6 +70,21 @@ class AuthRepository(
      */
     suspend fun restore(): RestoreOutcome {
         val session = sessions.currentSession() ?: return RestoreOutcome.NoSession
+
+        // Provisional bearer sessions are opaque, expire locally, and have no refresh.
+        // Never send them to the pilot/session refresh API.
+        if (session.backendFlavor == PROVISIONAL_MOBILE_FLAVOR) {
+            if (sessions.hasExpiredDeadline(session)) {
+                sessions.clear()
+                return RestoreOutcome.Expired
+            }
+            return when (val result = api.sessionMe(session.token, session.backendFlavor)) {
+                is ApiResult.Ok -> RestoreOutcome.Active(result.value)
+                is ApiResult.Error -> if (result.error == AuthError.Unauthorized || result.error == AuthError.AccountDisabled) {
+                    sessions.clear(); RestoreOutcome.Expired
+                } else RestoreOutcome.Unverified
+            }
+        }
 
         // Check proactive refresh if token has refresh token and is near or past expiry
         var activeToken = session.token
@@ -133,7 +179,7 @@ class AuthRepository(
         val session = sessions.currentSession()
         sessions.clear()
         if (session != null) {
-            api.logout(session.token, session.refreshToken)
+            api.sessionLogout(session.token, session.refreshToken, session.backendFlavor)
         }
     }
 

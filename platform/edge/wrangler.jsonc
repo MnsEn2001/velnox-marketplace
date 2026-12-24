@@ -1,0 +1,17 @@
+{
+  "name": "velnox-api",
+  "main": "dist/worker.mjs",
+  "build": { "command": "npm ci --no-audit --no-fund && npm run build" },
+  "compatibility_date": "2026-12-21",
+  "compatibility_flags": ["nodejs_compat"],
+  "workers_dev": true,
+  "preview_urls": false,
+  "observability": {
+    "enabled": true,
+    "head_sampling_rate": 0.1,
+    "logs": { "enabled": true },
+    "traces": { "enabled": true }
+  },
+  "hyperdrive": [{ "binding": "CATALOG_DB", "id": "3d26803d865e4e918944f3bdea9d26e5" }],
+  "r2_buckets": [{ "binding": "MEDIA", "bucket_name": "velnox-storage" }]
+}

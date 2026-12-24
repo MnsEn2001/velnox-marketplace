@@ -1,5 +1,5 @@
 import { describe, expect, it } from "bun:test";
-import { createApplication } from "../src/app.js";
+import { createApplication } from "./test-application.js";
 import { signJwt } from "../src/core/security/jwt.js";
 
 const JWT_SECRET = "velnox-default-development-jwt-secret-at-least-32-chars";
@@ -24,10 +24,9 @@ describe("Phase 6: Frontend Pages -> Workers API Integration Tests", () => {
 
   it("handles CORS preflight and credentials for all Cloudflare Pages frontends", async () => {
     const frontendOrigins = [
-      "https://shop.velnox.live",
-      "https://seller.velnox.live",
-      "https://center.velnox.live",
-      "https://velnox.live",
+      "https://velshop.pages.dev",
+      "https://velseller.pages.dev",
+      "https://velcenter.pages.dev",
       "http://localhost:5173",
     ];
 
@@ -49,7 +48,7 @@ describe("Phase 6: Frontend Pages -> Workers API Integration Tests", () => {
   it("VelShop Catalog: GET /api/products and /api/categories return real structured envelopes", async () => {
     // 1. Fetch categories
     const catRes = await app.request("/api/categories", {
-      headers: { Origin: "https://shop.velnox.live" },
+      headers: { Origin: "https://velshop.pages.dev" },
     });
     expect(catRes.status).toBe(200);
     const catJson = (await catRes.json()) as any;
@@ -58,7 +57,7 @@ describe("Phase 6: Frontend Pages -> Workers API Integration Tests", () => {
 
     // 2. Fetch products
     const prodRes = await app.request("/api/products?limit=10", {
-      headers: { Origin: "https://shop.velnox.live" },
+      headers: { Origin: "https://velshop.pages.dev" },
     });
     expect(prodRes.status).toBe(200);
     const prodJson = (await prodRes.json()) as any;
@@ -69,7 +68,7 @@ describe("Phase 6: Frontend Pages -> Workers API Integration Tests", () => {
     // 3. Fetch product detail
     const prodId = prodJson.data[0].id;
     const detailRes = await app.request(`/api/products/${prodId}`, {
-      headers: { Origin: "https://shop.velnox.live" },
+      headers: { Origin: "https://velshop.pages.dev" },
     });
     expect(detailRes.status).toBe(200);
     const detailJson = (await detailRes.json()) as any;
@@ -84,7 +83,7 @@ describe("Phase 6: Frontend Pages -> Workers API Integration Tests", () => {
     const cartRes = await app.request("/api/cart", {
       headers: {
         Authorization: authHeader,
-        Origin: "https://shop.velnox.live",
+        Origin: "https://velshop.pages.dev",
       },
     });
     expect(cartRes.status).toBe(200);
@@ -95,7 +94,7 @@ describe("Phase 6: Frontend Pages -> Workers API Integration Tests", () => {
       headers: {
         Authorization: authHeader,
         "Content-Type": "application/json",
-        Origin: "https://shop.velnox.live",
+        Origin: "https://velshop.pages.dev",
       },
       body: JSON.stringify({
         productId: "prod-001",
@@ -112,7 +111,7 @@ describe("Phase 6: Frontend Pages -> Workers API Integration Tests", () => {
       headers: {
         Authorization: authHeader,
         "Content-Type": "application/json",
-        Origin: "https://shop.velnox.live",
+        Origin: "https://velshop.pages.dev",
       },
       body: JSON.stringify({
         shippingAddress: {
@@ -136,7 +135,7 @@ describe("Phase 6: Frontend Pages -> Workers API Integration Tests", () => {
     const ordersRes = await app.request("/api/orders", {
       headers: {
         Authorization: authHeader,
-        Origin: "https://shop.velnox.live",
+        Origin: "https://velshop.pages.dev",
       },
     });
     expect(ordersRes.status).toBe(200);
@@ -153,7 +152,7 @@ describe("Phase 6: Frontend Pages -> Workers API Integration Tests", () => {
       headers: {
         Authorization: authHeader,
         "Content-Type": "application/json",
-        Origin: "https://seller.velnox.live",
+        Origin: "https://velseller.pages.dev",
       },
       body: JSON.stringify({
         businessName: "Frontend Seller Shop Co.",
@@ -168,7 +167,7 @@ describe("Phase 6: Frontend Pages -> Workers API Integration Tests", () => {
     const profileRes = await app.request("/api/seller/profile", {
       headers: {
         Authorization: authHeader,
-        Origin: "https://seller.velnox.live",
+        Origin: "https://velseller.pages.dev",
       },
     });
     expect(profileRes.status).toBe(200);
@@ -182,7 +181,7 @@ describe("Phase 6: Frontend Pages -> Workers API Integration Tests", () => {
       method: "POST",
       headers: {
         "Content-Type": "application/json",
-        Origin: "https://shop.velnox.live",
+        Origin: "https://velshop.pages.dev",
       },
       body: JSON.stringify({
         email: "frontend-user@velnox.live",
@@ -198,7 +197,7 @@ describe("Phase 6: Frontend Pages -> Workers API Integration Tests", () => {
     const res = await app.request("/api/auth/me", {
       headers: {
         Authorization: `Bearer ${accessToken}`,
-        Origin: "https://shop.velnox.live",
+        Origin: "https://velshop.pages.dev",
       },
     });
 

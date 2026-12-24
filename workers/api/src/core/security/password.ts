@@ -1,9 +1,9 @@
 /**
  * Web Crypto PBKDF2 Password Hashing & Verification
- * Standard format: $pbkdf2-sha256$i=100000$salt$hash
+ * Standard format: $pbkdf2-sha256$i=600000$salt$hash
  */
 
-const ITERATIONS = 100_000;
+const ITERATIONS = 600_000;
 const KEY_LENGTH_BYTES = 32;
 const SALT_LENGTH_BYTES = 16;
 
@@ -69,7 +69,7 @@ export async function verifyPassword(password: string, storedHash: string): Prom
   }
 
   const parts = storedHash.split("$");
-  // parts: ["", "pbkdf2-sha256", "i=100000", "<saltHex>", "<hashHex>"]
+  // parts: ["", "pbkdf2-sha256", "i=600000", "<saltHex>", "<hashHex>"]
   if (parts.length !== 5) {
     return false;
   }
@@ -79,7 +79,7 @@ export async function verifyPassword(password: string, storedHash: string): Prom
   const expectedHashHex = parts[4]!;
 
   const iterations = parseInt(iterPart.replace("i=", ""), 10);
-  if (isNaN(iterations) || iterations < 10_000) {
+  if (!/^i=\d{1,7}$/.test(iterPart) || !Number.isInteger(iterations) || iterations < 10_000 || iterations > ITERATIONS || !/^[0-9a-f]{32}$/i.test(saltHex) || !/^[0-9a-f]{64}$/i.test(expectedHashHex)) {
     return false;
   }
 

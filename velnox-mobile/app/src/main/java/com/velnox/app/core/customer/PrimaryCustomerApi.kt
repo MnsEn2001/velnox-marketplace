@@ -1,0 +1,275 @@
+package com.velnox.app.core.customer
+
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import okhttp3.*
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.RequestBody.Companion.toRequestBody
+import org.json.JSONObject
+import java.io.IOException
+
+/** Primary-account cart/address only. Never route bearer credentials to legacy or other commerce APIs. */
+class PrimaryCustomerApi(client: OkHttpClient, private val ownerId: () -> String? = { null }) : CustomerApi {
+    private val client = client.newBuilder().cookieJar(CookieJar.NO_COOKIES)
+        .followRedirects(false).followSslRedirects(false).retryOnConnectionFailure(false).build()
+    private val uuid = Regex("^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$")
+    private val tokenFormat = Regex("^[0-9a-f]{64}$")
+    private fun unavailable() = CustomerResult.Failed(CustomerError.Server)
+    private fun rejected() = CustomerResult.Failed(CustomerError.Rejected)
+
+    private suspend fun <T> request(token: String, method: String, path: String, body: JSONObject? = null,
+        parse: (JSONObject) -> T): CustomerResult<T> = withContext(Dispatchers.IO) {
+        if (!token.matches(tokenFormat)) return@withContext CustomerResult.Failed(CustomerError.Unauthorized)
+        try {
+            val request = Request.Builder().url("https://velshop.pages.dev/api/mobile-auth/provisional/commerce/$path")
+                .header("Authorization", "Bearer $token").header("Accept", "application/json")
+                .header("Cache-Control","no-store")
+                .method(method, body?.toString()?.toRequestBody("application/json".toMediaType())).build()
+            client.newCall(request).execute().use { res ->
+                if (!res.isSuccessful) {
+                    val code = if(path=="shipping/quote") runCatching {
+                        JSONObject(res.peekBody(4096).string()).optJSONObject("error")?.optString("code")
+                    }.getOrNull()?.takeIf { it in setOf("NO_DELIVERY_OFFERS","OFFER_UNAVAILABLE","CART_CHANGED","STOCK_UNAVAILABLE","ADDRESS_NOT_FOUND","DESTINATION_UNSUPPORTED") } else null
+                    return@withContext CustomerResult.Failed(when (res.code) {
+                    401 -> CustomerError.Unauthorized
+                    404 -> CustomerError.NotFound
+                    400,409,422,429 -> CustomerError.Rejected
+                    else -> CustomerError.Server
+                    },code)
+                }
+                val json = JSONObject(res.body?.string() ?: return@withContext unavailable())
+                require(json.opt("success") == true)
+                val data = json.getJSONObject("data")
+                if(!path.startsWith("checkout/")) require(data.opt("testOnly") == false)
+                CustomerResult.Ok(parse(data))
+            }
+        } catch (_: IOException) { CustomerResult.Failed(CustomerError.Network) }
+        catch (_: Exception) { unavailable() }
+    }
+    private fun JSONObject.stringOrNull(key: String): String? = if (isNull(key)) null else getString(key)
+    private fun JSONObject.id(key: String): String = getString(key).also { require(uuid.matches(it)) }
+    private fun JSONObject.numberOrNull(key: String): Double? = if (isNull(key)) null else getDouble(key).also { require(it.isFinite()) }
+    private fun address(a: JSONObject): CustomerAddress {
+        require(a.getString("country") == "TH")
+        require(a.opt("isDefault") is Boolean)
+        return CustomerAddress(a.id("id"), a.getString("label"), a.getString("recipientName"),
+            a.getString("phone"), a.getString("line1"), a.stringOrNull("line2"), a.stringOrNull("subdistrict") ?: "",
+            a.stringOrNull("district") ?: "", a.getString("province"), a.getString("postalCode"),
+            a.numberOrNull("latitude"), a.numberOrNull("longitude"), a.getBoolean("isDefault"))
+    }
+    private fun cart(data: JSONObject): RemoteCart {
+        val list = data.getJSONArray("items")
+        require(list.length() <=100)
+        return RemoteCart((0 until list.length()).map { i ->
+            val o=list.getJSONObject(i)
+            require(o.opt("eligible") is Boolean)
+            val eligible=o.getBoolean("eligible")
+            val stock=o.getInt("availableStock"); val qty=o.getInt("quantity")
+            val price=o.getDouble("priceSnapshot")
+            require(stock>=0 && qty in 1..99 && price.isFinite() && price>=0)
+            RemoteCartItem(o.id("id"),o.id("productId"),o.stringOrNull("variantId")?.also{require(uuid.matches(it))},
+                o.getString("productName"),o.stringOrNull("variantName"),o.stringOrNull("shopName"),
+                o.stringOrNull("productImageUrl"),if(eligible) price else null,"THB",qty,if(eligible)stock else 0,
+                o.stringOrNull("shopId"))
+        })
+    }
+    override suspend fun addresses(token: String) = request(token,"GET","addresses") {
+        val list=it.getJSONArray("items"); require(list.length()<=100)
+        (0 until list.length()).map{i->address(list.getJSONObject(i))}
+    }
+    override suspend fun saveAddress(token: String,addressId: String?,input: AddressInput): CustomerResult<String> {
+        if(addressId!=null&&!uuid.matches(addressId))return rejected()
+        val body=JSONObject().put("label",input.label?.takeIf {it.isNotBlank()} ?: "Other")
+            .put("recipientName",input.recipientName).put("phone",input.phone).put("line1",input.addressLine)
+            .put("line2",input.addressLine2 ?: JSONObject.NULL).put("subdistrict",input.subDistrict)
+            .put("district",input.district).put("province",input.province).put("postalCode",input.postalCode)
+            .put("country","TH").put("latitude",input.latitude ?: JSONObject.NULL)
+            .put("longitude",input.longitude ?: JSONObject.NULL).put("isDefault",input.isDefault)
+        addressId?.let {body.put("addressId",it)}
+        return request(token,"POST","addresses/create",body){address(it.getJSONObject("item")).id}
+    }
+    override suspend fun deleteAddress(token: String,id: String): CustomerResult<Unit> =
+        if(!uuid.matches(id)) rejected() else request(token,"DELETE","addresses/$id"){require(it.opt("deleted")==true)}
+    override suspend fun cart(token: String)=request(token,"GET","cart",parse=::cart)
+    override suspend fun addToCart(token: String,productId: String,variantId: String?,quantity:Int): CustomerResult<RemoteCart> =
+        if(!uuid.matches(productId)||(variantId!=null&&!uuid.matches(variantId))||quantity !in 1..99) rejected()
+        else request(token,"POST","cart/add",JSONObject().put("productId",productId).put("variantId",variantId ?: JSONObject.NULL).put("quantity",quantity),::cart)
+    override suspend fun updateCartItem(token:String,itemId:String,quantity:Int): CustomerResult<RemoteCart> =
+        if(!uuid.matches(itemId)||quantity !in 1..99) rejected()
+        else request(token,"PUT","cart/item/$itemId",JSONObject().put("quantity",quantity),::cart)
+    override suspend fun removeCartItem(token:String,itemId:String): CustomerResult<RemoteCart> =
+        if(!uuid.matches(itemId)) rejected() else request(token,"DELETE","cart/item/$itemId",parse=::cart)
+
+    private val mediaPath = Regex("^/api/mobile-auth/provisional/commerce/media/[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$")
+    private fun profileObject(data: JSONObject, expected: String): CustomerProfile {
+        require(data.id("id") == expected && ownerId() == expected && data.opt("emailVerified") is Boolean)
+        val avatar = data.stringOrNull("avatarUrl")
+        val cover = data.stringOrNull("coverUrl")
+        require((avatar == null || mediaPath.matches(avatar)) && (cover == null || mediaPath.matches(cover)))
+        require(data.getString("name").isNotBlank() && data.getString("email").isNotBlank())
+        return CustomerProfile(data.getString("name"), data.getString("email"), data.stringOrNull("phone"), avatar, cover,
+            data.getLong("memberSince"))
+    }
+
+    private fun validImage(bytes: ByteArray, mime: String): Boolean {
+        if (bytes.size !in 12..5242880) return false
+        fun at(i:Int)=bytes[i].toInt() and 255
+        return when(mime){
+            "image/png" -> listOf(137,80,78,71,13,10,26,10).indices.all { at(it)==listOf(137,80,78,71,13,10,26,10)[it] }
+            "image/jpeg" -> at(0)==255 && at(1)==216 && at(2)==255
+            "image/webp" -> bytes.copyOfRange(0,4).decodeToString()=="RIFF" && bytes.copyOfRange(8,12).decodeToString()=="WEBP"
+            else -> false
+        }
+    }
+
+    private suspend fun <T> privateProfileRequest(token: String, method: String, path: String,
+        body: RequestBody? = null, parse: (JSONObject, String) -> T): CustomerResult<T> = withContext(Dispatchers.IO) {
+        val owner = ownerId()?.takeIf { uuid.matches(it) } ?: return@withContext rejected()
+        if (!token.matches(tokenFormat)) return@withContext CustomerResult.Failed(CustomerError.Unauthorized)
+        try {
+            val request = Request.Builder().url("https://velshop.pages.dev/api/mobile-auth/provisional/commerce/$path")
+                .header("Authorization","Bearer $token").header("Accept","application/json")
+                .header("Cache-Control","no-store").method(method,body).build()
+            client.newCall(request).execute().use { res ->
+                if (!res.isSuccessful) return@withContext CustomerResult.Failed(when(res.code) {
+                    401 -> CustomerError.Unauthorized
+                    404 -> CustomerError.NotFound
+                    400,409,413,415,422,429 -> CustomerError.Rejected
+                    else -> CustomerError.Server
+                })
+                val json = JSONObject(res.body?.string() ?: return@withContext unavailable())
+                require(json.opt("success")==true && ownerId()==owner)
+                CustomerResult.Ok(parse(json.getJSONObject("data"),owner))
+            }
+        } catch (_: IOException) { CustomerResult.Failed(CustomerError.Network) }
+        catch (_: Exception) { unavailable() }
+    }
+    override suspend fun profile(token:String) = privateProfileRequest(token,"GET","profile",parse=::profileObject)
+    override suspend fun updateProfile(token:String,update:ProfileUpdate):CustomerResult<CustomerProfile> {
+        val name=update.name.trim(); val phone=update.phone?.trim().orEmpty()
+        if(name.length !in 2..80 || name.any{it.isISOControl()} ||
+            (phone.isNotEmpty() && !Regex("^[0-9+() -]{6,20}$").matches(phone))) return rejected()
+        val body=JSONObject().put("name",name).put("phone",phone).toString().toRequestBody("application/json".toMediaType())
+        return privateProfileRequest(token,"PUT","profile",body,::profileObject)
+    }
+    override suspend fun uploadProfileImage(token:String,kind:String,bytes:ByteArray,mimeType:String,filename:String):CustomerResult<String> {
+        if(kind !in setOf("avatar","cover") || !validImage(bytes,mimeType))return rejected()
+        return privateProfileRequest(token,"POST","upload/$kind",bytes.toRequestBody(mimeType.toMediaType())) { data, owner ->
+            val p=profileObject(data,owner)
+            requireNotNull(if(kind=="avatar")p.avatarUrl else p.coverUrl)
+        }
+    }
+    override suspend fun profileMedia(token:String,path:String):CustomerResult<ByteArray> = withContext(Dispatchers.IO) {
+        val owner=ownerId()?.takeIf{uuid.matches(it)} ?: return@withContext rejected()
+        if(!mediaPath.matches(path) || !token.matches(tokenFormat))return@withContext rejected()
+        try{
+            val req=Request.Builder().url("https://velshop.pages.dev$path").header("Authorization","Bearer $token")
+                .header("Cache-Control","no-store").header("Accept","image/png,image/jpeg,image/webp").build()
+            client.newCall(req).execute().use { res ->
+                if(!res.isSuccessful)return@withContext CustomerResult.Failed(when(res.code){401->CustomerError.Unauthorized;404->CustomerError.NotFound;else->CustomerError.Server})
+                val body=res.body ?: return@withContext unavailable()
+                if(body.contentLength()>5242880)return@withContext rejected()
+                val source=body.source()
+                source.request(5242881)
+                if(source.buffer.size>5242880)return@withContext rejected()
+                val bytes=source.readByteArray()
+                val mime=body.contentType()?.let{"${it.type}/${it.subtype}"}.orEmpty()
+                require(validImage(bytes,mime) && ownerId()==owner)
+                CustomerResult.Ok(bytes)
+            }
+        }catch(_:IOException){CustomerResult.Failed(CustomerError.Network)}
+        catch(_:Exception){unavailable()}
+    }
+
+    override suspend fun primaryCheckoutAvailable(token:String)=request(token,"GET","checkout/status",parse=PrimaryCheckoutCodec::available)
+    override suspend fun primaryCheckoutQuote(token:String,request:DeliveryPreviewRequest):CustomerResult<PrimaryCheckoutQuote>{
+        val body=runCatching{DeliveryPreviewCodec.encode(request).put("acceptPaymentTestOnly",true)}.getOrElse{return rejected()}
+        return this.request(token,"POST","checkout/quote",body){PrimaryCheckoutCodec.quote(it,request)}
+    }
+    override suspend fun primaryCheckoutStart(token:String,quoteId:String):CustomerResult<PrimaryCheckoutOrder>{
+        val id=runCatching{PrimaryCheckoutCodec.id(quoteId)}.getOrElse{return rejected()}
+        return request(token,"POST","checkout/start",JSONObject().put("quoteId",id).put("acceptPaymentTestOnly",true),PrimaryCheckoutCodec::order)
+    }
+    override suspend fun primaryCheckoutOrder(token:String,batchId:String):CustomerResult<PrimaryCheckoutOrder>{
+        val id=runCatching{PrimaryCheckoutCodec.id(batchId)}.getOrElse{return rejected()}
+        return request(token,"POST","checkout/order",JSONObject().put("batchId",id),PrimaryCheckoutCodec::order)
+    }
+    override suspend fun deliveryPreview(token:String, request:DeliveryPreviewRequest):CustomerResult<DeliveryPreview> {
+        val body = runCatching { DeliveryPreviewCodec.encode(request) }.getOrElse { return rejected() }
+        return this.request(token,"POST","shipping/quote",body) { data -> DeliveryPreviewCodec.decode(data,request) }
+    }
+
+    private suspend fun <T> readOrders(token:String,suffix:String,parse:(JSONObject)->T):CustomerResult<T> = withContext(Dispatchers.IO){
+        val owner=ownerId()?.takeIf{uuid.matches(it)}?:return@withContext rejected()
+        if(!token.matches(tokenFormat))return@withContext CustomerResult.Failed(CustomerError.Unauthorized)
+        try{
+            val req=Request.Builder().url("https://velshop.pages.dev/api/mobile-auth/provisional/commerce/orders"+suffix)
+                .header("Authorization","Bearer "+token).header("Accept","application/json").header("Cache-Control","no-store").get().build()
+            client.newCall(req).execute().use { res->
+                if(!res.isSuccessful)return@withContext CustomerResult.Failed(when(res.code){401->CustomerError.Unauthorized;404->CustomerError.NotFound;400->CustomerError.Rejected;else->CustomerError.Server})
+                val body=res.body?:return@withContext unavailable()
+                if(body.contentLength()>4_194_304)return@withContext rejected()
+                val source=body.source();source.request(4_194_305)
+                if(source.buffer.size>4_194_304)return@withContext rejected()
+                val json=JSONObject(source.readUtf8());require(json.opt("success")==true)
+                val data=parse(json.getJSONObject("data"))
+                require(ownerId()==owner)
+                CustomerResult.Ok(data)
+            }
+        }catch(_:IOException){CustomerResult.Failed(CustomerError.Network)}
+        catch(_:Exception){unavailable()}
+    }
+    override suspend fun primaryOrders(token:String,cursor:String?):CustomerResult<PrimaryOrderPage>{
+        if(cursor!=null&&!uuid.matches(cursor))return rejected()
+        return readOrders(token,cursor?.let{"?cursor="+it}?: "",PrimaryOrderReadCodec::page)
+    }
+    override suspend fun primaryOrder(token:String,id:String):CustomerResult<PrimaryOrderRead>{
+        if(!uuid.matches(id))return rejected()
+        return readOrders(token,"/"+id){PrimaryOrderReadCodec.detail(it,id)}
+    }
+
+    // Other private surfaces are deliberately unavailable until their primary APIs are ready.
+    override suspend fun wishlist(token: String): CustomerResult<List<WishlistEntry>> = unavailable()
+    override suspend fun toggleWishlist(token: String, productId: String): CustomerResult<Boolean> = unavailable()
+    override suspend fun shippingQuote(
+        token: String,
+        addressId: String,
+        cartItemIds: List<String>?,
+    ): CustomerResult<ShippingQuote> = unavailable()
+    override suspend fun checkout(token: String, request: CheckoutRequest): CustomerResult<CheckoutOutcome> = unavailable()
+    override suspend fun orders(token: String): CustomerResult<List<CustomerOrder>> = unavailable()
+    override suspend fun order(token: String, id: String): CustomerResult<CustomerOrder> = unavailable()
+    override suspend fun cancelOrder(token: String, id: String): CustomerResult<Unit> = unavailable()
+    override suspend fun reorder(token: String, orderId: String): CustomerResult<RemoteCart> = unavailable()
+    override suspend fun notifications(token: String): CustomerResult<List<CustomerNotification>> = unavailable()
+    override suspend fun markNotificationRead(token: String, id: String): CustomerResult<Unit> = unavailable()
+    override suspend fun markAllNotificationsRead(token: String): CustomerResult<Unit> = unavailable()
+    override suspend fun conversations(token: String): CustomerResult<List<CustomerConversation>> = unavailable()
+    override suspend fun startConversation(
+        token: String,
+        shopId: String,
+        productId: String?,
+    ): CustomerResult<CustomerConversation> = unavailable()
+    override suspend fun startSupportConversation(token: String): CustomerResult<CustomerConversation> = unavailable()
+    override suspend fun messages(token: String, conversationId: String): CustomerResult<List<CustomerMessage>> = unavailable()
+    override suspend fun sendMessage(
+        token: String,
+        conversationId: String,
+        text: String,
+        clientId: String?,
+        mediaUrl: String?,
+        mediaType: String?,
+        attachmentKey: String?,
+    ): CustomerResult<CustomerMessage> = unavailable()
+    override suspend fun uploadChatAttachment(
+        token: String,
+        conversationId: String,
+        bytes: ByteArray,
+        mimeType: String,
+        filename: String,
+    ): CustomerResult<UploadChatAttachmentResult> = unavailable()
+    override suspend fun markConversationRead(
+        token: String,
+        conversationId: String,
+    ): CustomerResult<Unit> = unavailable()
+}

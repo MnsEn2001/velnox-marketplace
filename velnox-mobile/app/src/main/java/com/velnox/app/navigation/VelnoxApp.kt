@@ -1,6 +1,15 @@
 package com.velnox.app.navigation
 
 import android.net.Uri
+import com.velnox.app.feature.auth.TurnstileDialog
+import android.widget.Toast
+import androidx.compose.material3.Button
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.TextButton
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.height
+import com.velnox.app.BuildConfig
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.FastOutSlowInEasing
@@ -12,7 +21,6 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -28,10 +36,8 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.navigationBarsPadding
-import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
@@ -48,7 +54,6 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.draw.clip
@@ -79,6 +84,8 @@ import com.velnox.app.feature.cart.CartState
 import com.velnox.app.feature.catalog.ProductDetailScreen
 import com.velnox.app.feature.catalog.ShopScreen
 import com.velnox.app.feature.checkout.CheckoutScreen
+import com.velnox.app.feature.checkout.PrimaryDeliveryPreviewScreen
+import com.velnox.app.core.customer.CheckoutLine
 import com.velnox.app.feature.home.ALL_CATEGORY
 import com.velnox.app.feature.home.CategoryScreen
 import com.velnox.app.feature.home.HomeScreen
@@ -90,6 +97,8 @@ import com.velnox.app.feature.notifications.NotificationCenterScreen
 import com.velnox.app.feature.notifications.NotificationsState
 import com.velnox.app.feature.orders.OrderDetailScreen
 import com.velnox.app.feature.orders.OrdersFilter
+import com.velnox.app.feature.orders.PrimaryOrdersReadScreen
+import com.velnox.app.feature.orders.PrimaryOrderDetailReadScreen
 import com.velnox.app.feature.orders.OrdersScreen
 import com.velnox.app.feature.orders.OrdersState
 import com.velnox.app.feature.profile.AddressBookState
@@ -185,6 +194,7 @@ private fun VelnoxNavHost(
     var tabKey by rememberSaveable { mutableStateOf(AppTab.Home.key) }
     var overlayStack by rememberSaveable { mutableStateOf<List<String>>(emptyList()) }
     val overlayKey: String? = overlayStack.lastOrNull()
+    var previewBuyNow by remember { mutableStateOf<CheckoutLine?>(null) }
     var loginReasonKey by rememberSaveable { mutableStateOf<String?>(null) }
     var pendingDestinationKey by rememberSaveable { mutableStateOf<String?>(null) }
 
@@ -214,6 +224,10 @@ private fun VelnoxNavHost(
     // remember: a rotation cancels the request coroutine, so restoring a stale
     // "true" would leave the button spinning forever.
     var isSubmitting by remember { mutableStateOf(false) }
+    var verification by remember { mutableStateOf<Pair<String, (String) -> Unit>?>(null) }
+    var registrationComplete by remember { mutableStateOf(false) }
+    var registrationProvisional by remember { mutableStateOf(false) }
+    var registrationEmail by remember { mutableStateOf("") }
     var signInErrorRes by rememberSaveable { mutableStateOf<Int?>(null) }
 
     // Brand Splash Screen state: guaranteed to remain visible for at least 1.8s
@@ -254,8 +268,13 @@ private fun VelnoxNavHost(
     // signed in, dropped the moment it is not, so one account's data is never
     // shown to the next.
     val customer = rememberCustomerRepository()
-    LaunchedEffect(sessionState.isAuthenticated) {
-        if (sessionState.isAuthenticated) {
+    LaunchedEffect(sessionState.user?.id) {
+        if (BuildConfig.PRIMARY_MARKETPLACE_MODE && sessionState.user?.accountType == "marketplace") {
+            AddressBookState.clear()
+            cart.clear()
+            AddressBookState.load(customer)
+            cart.load(customer)
+        } else if (sessionState.isAuthenticated && !BuildConfig.PRIMARY_MARKETPLACE_MODE) {
             AddressBookState.load(customer)
             cart.syncLocalAndLoad(customer)
             OrdersState.load(customer)
@@ -303,6 +322,10 @@ private fun VelnoxNavHost(
 
     /** Leave the gate entirely and return to whatever was on screen before. */
     fun closeAuth() {
+        verification = null
+        registrationComplete = false
+        registrationProvisional = false
+        registrationEmail = ""
         loginReasonKey = null
         authStepKey = null
         pendingDestinationKey = null
@@ -322,7 +345,15 @@ private fun VelnoxNavHost(
     }
 
     /** The only way a bottom-bar destination may change. */
+    fun privateUnavailable() {
+        Toast.makeText(activityContext, R.string.qa_private_commerce_unavailable, Toast.LENGTH_SHORT).show()
+    }
     fun requestTab(next: AppTab) {
+        if (BuildConfig.PRIMARY_MARKETPLACE_MODE && ((next == AppTab.Orders && sessionState.isAuthenticated && sessionState.user?.accountType != "marketplace") ||
+            (next == AppTab.Cart && sessionState.isAuthenticated && sessionState.user?.accountType != "marketplace"))) {
+            privateUnavailable()
+            return
+        }
         val reason = AccessPolicy.reasonForTab(next)
         if (reason != null && !AccessPolicy.isAllowed(sessionState)) {
             askForSignIn(reason, tabDestination(next))
@@ -334,6 +365,11 @@ private fun VelnoxNavHost(
     /** The only way an overlay (including checkout) may open. */
     fun requestOverlay(key: String) {
         val reason = AccessPolicy.reasonForOverlay(key)
+        if (BuildConfig.PRIMARY_MARKETPLACE_MODE && (reason != null || key == "notifications") &&
+            !((key in setOf("settings",SettingsPage.Addresses.key,SettingsPage.EditProfile.key,"checkout","delivery-buy-now") || key.startsWith("order:")) && sessionState.user?.accountType == "marketplace")) {
+            privateUnavailable()
+            return
+        }
         if (reason != null && !AccessPolicy.isAllowed(sessionState)) {
             askForSignIn(reason, overlayDestination(key))
             return
@@ -363,6 +399,25 @@ private fun VelnoxNavHost(
         requestOverlay(key)
     }
 
+    verification?.let { (action, done) ->
+        TurnstileDialog(action, onToken = { token ->
+            if (verification != null) {
+                verification = null
+                done(token)
+            }
+        }, onCancel = { verification = null; isSubmitting = false })
+    }
+
+    LaunchedEffect(sessionState) {
+        if (BuildConfig.PRIMARY_MARKETPLACE_MODE && sessionState.isAuthenticated && loginReasonKey != null) {
+            closeAuth()
+            openTab(AppTab.Account)
+        }
+        if (BuildConfig.PRIMARY_MARKETPLACE_MODE && sessionState !is SessionState.Authenticated && tab == AppTab.Account) {
+            openTab(AppTab.Home)
+        }
+    }
+
     /** Guest declined to sign in: stay exactly where they were. */
     fun dismissLogin() {
         closeAuth()
@@ -385,7 +440,7 @@ private fun VelnoxNavHost(
     // Resolve whether Google can be offered whenever the gate opens. Cheap: the
     // client id comes from the build or from one cached config request.
     LaunchedEffect(loginReason) {
-        googleAvailable = if (loginReason == null) false else googleProvider.isAvailable()
+        googleAvailable = if (loginReason == null || BuildConfig.PRIMARY_MARKETPLACE_MODE) false else googleProvider.isAvailable()
     }
 
     /**
@@ -396,6 +451,10 @@ private fun VelnoxNavHost(
      * or a misconfigured build each leave the session exactly as it was.
      */
     fun startGoogleSignIn() {
+        if (BuildConfig.PRIMARY_MARKETPLACE_MODE) {
+            signInErrorRes = R.string.login_error_qa_catalog_only
+            return
+        }
         if (isSubmitting || googleBusy) return
         signInErrorRes = null
         googleBusy = true
@@ -461,6 +520,31 @@ private fun VelnoxNavHost(
      * nothing here can mark the user signed in without a server answer.
      */
     fun submitCredentials(email: String, password: String) {
+        if (BuildConfig.PRIMARY_MARKETPLACE_MODE) {
+            if (isSubmitting) return
+            isSubmitting = true
+            signInErrorRes = null
+            scope.launch {
+                val plan = session.mobilePlan(register = false)
+                if (!plan.available) { isSubmitting = false; signInErrorRes = R.string.customer_error_server; return@launch }
+                val finish: (String) -> Unit = { token ->
+                    scope.launch {
+                        val result = session.signInMobile(email, password, token, plan)
+                        isSubmitting = false
+                        when (result) {
+                            is SignInResult.Success -> { closeAuth(); openTab(AppTab.Account) }
+                            is SignInResult.Failure -> signInErrorRes = authMessage(result.error)
+                        }
+                    }
+                }
+                if (plan.turnstileRequired) {
+                    verification = "mobile_password_login" to finish
+                } else {
+                    finish("")
+                }
+            }
+            return
+        }
         if (isSubmitting) return
         isSubmitting = true
         signInErrorRes = null
@@ -495,6 +579,31 @@ private fun VelnoxNavHost(
      * pending destination is applied the same way.
      */
     fun submitRegistration(name: String, email: String, password: String) {
+        if (BuildConfig.PRIMARY_MARKETPLACE_MODE) {
+            if (isSubmitting) return
+            isSubmitting = true
+            signInErrorRes = null
+            scope.launch {
+                val plan = session.mobilePlan(register = true)
+                if (!plan.available) { isSubmitting = false; signInErrorRes = R.string.customer_error_server; return@launch }
+                val finish: (String) -> Unit = { token ->
+                    scope.launch {
+                        val result = session.registerMobile(name, email, password, token, plan)
+                        isSubmitting = false
+                        when (result) {
+                            is ApiResult.Ok -> { goToStep(AuthStep.Login); registrationEmail = email; registrationComplete = true; registrationProvisional = plan.provisional }
+                            is ApiResult.Error -> signInErrorRes = authMessage(result.error)
+                        }
+                    }
+                }
+                if (plan.turnstileRequired) {
+                    verification = "mobile_password_register" to finish
+                } else {
+                    finish("")
+                }
+            }
+            return
+        }
         if (isSubmitting) return
         isSubmitting = true
         signInErrorRes = null
@@ -522,6 +631,10 @@ private fun VelnoxNavHost(
      * registered.
      */
     fun submitForgotPassword(email: String) {
+        if (BuildConfig.PRIMARY_MARKETPLACE_MODE) {
+            signInErrorRes = R.string.login_error_qa_catalog_only
+            return
+        }
         if (isSubmitting) return
         isSubmitting = true
         signInErrorRes = null
@@ -536,6 +649,10 @@ private fun VelnoxNavHost(
     }
 
     fun submitResetPassword(token: String, password: String) {
+        if (BuildConfig.PRIMARY_MARKETPLACE_MODE) {
+            signInErrorRes = R.string.login_error_qa_catalog_only
+            return
+        }
         if (isSubmitting) return
         isSubmitting = true
         signInErrorRes = null
@@ -559,6 +676,7 @@ private fun VelnoxNavHost(
     BackHandler(
         enabled = loginReason != null || overlayKey != null || tab != AppTab.Home,
     ) {
+        if (isSubmitting) return@BackHandler
         val current = overlayKey
         when {
             // Inside the gate, Back returns to sign-in before it leaves the gate:
@@ -598,6 +716,10 @@ private fun VelnoxNavHost(
                         googleBusy = googleBusy,
                         reason = reason,
                         onDismiss = ::dismissLogin,
+                        nativeQa = BuildConfig.PRIMARY_MARKETPLACE_MODE,
+                        registrationComplete = registrationComplete,
+                        registrationProvisional = registrationProvisional,
+                        emailPrefill = registrationEmail,
                     )
 
                     AuthStep.Register -> RegisterScreen(
@@ -605,6 +727,7 @@ private fun VelnoxNavHost(
                         isSubmitting = isSubmitting,
                         errorRes = signInErrorRes,
                         onBackToLogin = { goToStep(AuthStep.Login) },
+                        nativeQa = BuildConfig.PRIMARY_MARKETPLACE_MODE,
                         onGoogleSignIn = ::startGoogleSignIn,
                         googleAvailable = googleAvailable,
                         googleBusy = googleBusy,
@@ -655,6 +778,7 @@ private fun VelnoxNavHost(
                                         requestTab(AppTab.Orders)
                                     },
                                     onPickImage = onPickImage,
+                                    onSignOut = ::signOut,
                                 )
                             }
                         }
@@ -681,7 +805,13 @@ private fun VelnoxNavHost(
                             onOpenCategory = ::openCategory,
                         )
 
-                        "checkout" -> CheckoutScreen(
+                        "delivery-buy-now" -> if (BuildConfig.PRIMARY_MARKETPLACE_MODE && sessionState.user?.accountType=="marketplace") {
+                            PrimaryDeliveryPreviewScreen(null,previewBuyNow,::popOverlay,{requestOverlay(SettingsPage.Addresses.key)})
+                        }
+                        "checkout" -> if (BuildConfig.PRIMARY_MARKETPLACE_MODE && sessionState.user?.accountType=="marketplace") {
+                            val ids=cart.items.filter{it.selected}.mapNotNull{it.remoteItemId}
+                            PrimaryDeliveryPreviewScreen(ids,null,::popOverlay,{requestOverlay(SettingsPage.Addresses.key)})
+                        } else CheckoutScreen(
                             cartState = cart,
                             onBack = ::popOverlay,
                             onManageAddresses = { requestOverlay(SettingsPage.Addresses.key) },
@@ -745,7 +875,8 @@ private fun VelnoxNavHost(
                                     onOpenShop = ::openShop,
                                     onOpenProduct = ::openProduct,
                                     onContactSeller = { shopId, prodId ->
-                                        if (!sessionState.isAuthenticated) {
+                                        if (BuildConfig.PRIMARY_MARKETPLACE_MODE) privateUnavailable()
+                                        else if (!sessionState.isAuthenticated) {
                                             askForSignIn(LoginReason.Messages, overlayDestination("shop:$shopId"))
                                         } else {
                                             scope.launch {
@@ -757,14 +888,21 @@ private fun VelnoxNavHost(
                                         }
                                     },
                                     onAddToCart = { product, variant, qty, imageUrl ->
-                                        if (sessionState.isAuthenticated) {
+                                        if (BuildConfig.PRIMARY_MARKETPLACE_MODE) {
+                                            if (!sessionState.isAuthenticated) {
+                                                askForSignIn(LoginReason.Cart, tabDestination(AppTab.Cart))
+                                            } else if (sessionState.user?.accountType != "marketplace") privateUnavailable()
+                                            else scope.launch {
+                                                val result = cart.addRemote(customer, product.id, variant?.id, qty)
+                                                val message = when (result) {
+                                                    is CustomerResult.Ok -> activityContext.getString(R.string.product_added_to_cart, product.name)
+                                                    is CustomerResult.Failed -> activityContext.getString(R.string.customer_error_rejected)
+                                                }
+                                                Toast.makeText(activityContext, message, Toast.LENGTH_SHORT).show()
+                                            }
+                                        } else if (sessionState.isAuthenticated) {
                                             scope.launch {
-                                                cart.addRemote(
-                                                    repository = customer,
-                                                    productId = product.id,
-                                                    variantId = variant?.id,
-                                                    quantity = qty,
-                                                )
+                                                cart.addRemote(repository = customer, productId = product.id, variantId = variant?.id, quantity = qty)
                                             }
                                         } else {
                                             cart.add(
@@ -782,7 +920,12 @@ private fun VelnoxNavHost(
                                         }
                                     },
                                     onBuyNow = { product, variant, qty, imageUrl ->
-                                        if (sessionState.isAuthenticated) {
+                                        if (BuildConfig.PRIMARY_MARKETPLACE_MODE) {
+                                            if(!sessionState.isAuthenticated) askForSignIn(LoginReason.Checkout,tabDestination(AppTab.Cart))
+                                            else if(sessionState.user?.accountType!="marketplace") privateUnavailable()
+                                            else {previewBuyNow=CheckoutLine(product.id,variant?.id,qty);requestOverlay("delivery-buy-now")}
+                                        }
+                                        else if (sessionState.isAuthenticated) {
                                             scope.launch {
                                                 val added = cart.addRemote(
                                                     repository = customer,
@@ -824,7 +967,10 @@ private fun VelnoxNavHost(
                                         onOpenSupportChat = { threadId -> requestOverlay("thread:$threadId") },
                                     )
                                 } else if (overlay.startsWith("order:")) {
-                                    OrderDetailScreen(
+                                    if(BuildConfig.PRIMARY_MARKETPLACE_MODE){
+                                        val owner=sessionState.user?.takeIf{it.accountType=="marketplace"}?.id
+                                        if(owner!=null)PrimaryOrderDetailReadScreen(owner,overlay.removePrefix("order:"),::popOverlay)
+                                    }else OrderDetailScreen(
                                         orderId = overlay.removePrefix("order:"),
                                         cartState = cart,
                                         onOpenCart = {
@@ -1125,6 +1271,8 @@ private fun authMessage(error: AuthError): Int = when (error) {
     AuthError.RateLimited -> R.string.login_error_rate_limited
     AuthError.AccountDisabled -> R.string.login_error_account_disabled
     AuthError.Validation -> R.string.login_error_validation
+    AuthError.BotVerificationFailed -> R.string.qa_bot_verification_failed
+    AuthError.ValidationOrVerification -> R.string.qa_form_or_verification_failed
     AuthError.EmailExists -> R.string.register_error_email_exists
     AuthError.EmailNotConfigured -> R.string.login_error_email_not_configured
     AuthError.InvalidResetToken -> R.string.login_error_invalid_reset_token
@@ -1146,6 +1294,7 @@ private fun TabContent(
     onOpenOverlay: (String) -> Unit,
     onOpenTab: (AppTab) -> Unit,
     onSelectOrdersFilter: (OrdersFilter) -> Unit,
+    onSignOut: () -> Unit,
     onPickImage: (((Uri?) -> Unit) -> Unit)? = null,
 ) {
     when (tab) {
@@ -1173,7 +1322,10 @@ private fun TabContent(
             onOpenCategory = { slug -> onOpenOverlay("category:$slug") },
         )
 
-        AppTab.Orders -> OrdersScreen(
+        AppTab.Orders -> if(BuildConfig.PRIMARY_MARKETPLACE_MODE){
+            val owner=sessionState.user?.takeIf{it.accountType=="marketplace"}?.id
+            if(owner!=null)PrimaryOrdersReadScreen(owner,{onOpenOverlay("order:$it")},{onOpenTab(AppTab.Home)})
+        }else OrdersScreen(
             onOpenOrder = { onOpenOverlay("order:$it") },
             onBrowseProducts = { onOpenTab(AppTab.Home) },
             initialFilter = OrdersFilter.entries.firstOrNull { it.name == activeOrdersFilter } ?: OrdersFilter.All,
@@ -1192,7 +1344,20 @@ private fun TabContent(
             // nothing rather than an account that is not real.
             val user = sessionState.user
             if (user != null) {
-                ProfileScreen(
+                if (BuildConfig.PRIMARY_MARKETPLACE_MODE && user.accountType != "marketplace") {
+                    Column(modifier = Modifier.fillMaxSize().padding(24.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                        Text(stringResource(if (user.accountType == "marketplace") R.string.qa_account_title else R.string.qa_provisional_account_title), style = MaterialTheme.typography.headlineSmall)
+                        Text(user.name, style = MaterialTheme.typography.titleLarge)
+                        Text(user.email, style = MaterialTheme.typography.bodyMedium)
+                        if (user.emailVerified == false) Text(stringResource(R.string.qa_email_unverified), style = MaterialTheme.typography.bodyMedium)
+                        if (user.accountType == "marketplace") {
+                            Button(onClick = { onOpenTab(AppTab.Cart) }) { Text(stringResource(R.string.cart_title)) }
+                            Button(onClick = { onOpenOverlay(SettingsPage.Addresses.key) }) { Text(stringResource(R.string.settings_addresses)) }
+                        }
+                        Text(stringResource(R.string.qa_private_commerce_unavailable), style = MaterialTheme.typography.bodySmall)
+                        Button(onClick = onSignOut) { Text(stringResource(R.string.qa_mobile_sign_out)) }
+                    }
+                } else ProfileScreen(
                     user = user,
                     onOpenSettings = { onOpenOverlay("settings") },
                     onOpenEditProfile = { onOpenOverlay(SettingsPage.EditProfile.key) },

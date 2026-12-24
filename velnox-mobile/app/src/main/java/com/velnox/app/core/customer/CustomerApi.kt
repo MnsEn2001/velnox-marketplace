@@ -7,6 +7,8 @@ package com.velnox.app.core.customer
  */
 interface CustomerApi {
 
+    suspend fun profileMedia(token: String, path: String): CustomerResult<ByteArray> = CustomerResult.Failed(CustomerError.Server)
+
     // ---- profile & addresses
     /** `GET /api/customer/profile` */
     suspend fun profile(token: String): CustomerResult<CustomerProfile>
@@ -60,12 +62,23 @@ interface CustomerApi {
     /** `DELETE /api/customer/cart/item/:id` */
     suspend fun removeCartItem(token: String, itemId: String): CustomerResult<RemoteCart>
 
+    suspend fun primaryOrders(token:String,cursor:String?=null):CustomerResult<PrimaryOrderPage> = CustomerResult.Failed(CustomerError.Server)
+    suspend fun primaryOrder(token:String,id:String):CustomerResult<PrimaryOrderRead> = CustomerResult.Failed(CustomerError.Server)
+
     // ---- wishlist
     /** `GET /api/customer/wishlist` */
     suspend fun wishlist(token: String): CustomerResult<List<WishlistEntry>>
 
     /** `POST /api/customer/wishlist/toggle` — returns true when the product is now wishlisted. */
     suspend fun toggleWishlist(token: String, productId: String): CustomerResult<Boolean>
+
+    suspend fun deliveryPreview(token:String, request: DeliveryPreviewRequest): CustomerResult<DeliveryPreview> =
+        CustomerResult.Failed(CustomerError.Server)
+
+    suspend fun primaryCheckoutAvailable(token:String):CustomerResult<Boolean> = CustomerResult.Failed(CustomerError.Server)
+    suspend fun primaryCheckoutQuote(token:String,request:DeliveryPreviewRequest):CustomerResult<PrimaryCheckoutQuote> = CustomerResult.Failed(CustomerError.Server)
+    suspend fun primaryCheckoutStart(token:String,quoteId:String):CustomerResult<PrimaryCheckoutOrder> = CustomerResult.Failed(CustomerError.Server)
+    suspend fun primaryCheckoutOrder(token:String,batchId:String):CustomerResult<PrimaryCheckoutOrder> = CustomerResult.Failed(CustomerError.Server)
 
     // ---- checkout & orders
     /** `POST /api/customer/shipping/quote` — server-authoritative shipping & total quote. */

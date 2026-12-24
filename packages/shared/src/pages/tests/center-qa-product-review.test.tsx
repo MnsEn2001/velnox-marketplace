@@ -43,3 +43,15 @@ test("primary moderation scope is explicit and exposes verification block only",
  const html=renderToStaticMarkup(<CenterQaProductReview primary role="center_admin" sessionId="fixture" thai={false} onExpired={()=>{}}/>);
  expect(html).toContain("Unverified sellers cannot publish");
 });
+
+test("private gallery contract strips keys and rejects duplicate, oversized, or wrong product images",async()=>{
+ const {parseCenterMediaList}=await import("../CenterProductMediaReview");
+ const asset={id:"11111111-2222-4333-8444-555555555556",contentType:"image/png",sizeBytes:100,isPrimary:true};
+ expect(parseCenterMediaList({productId:id,items:[{...asset,key:"private/secret"}]},id)).toEqual([asset]);
+ expect(parseCenterMediaList({productId:id,items:[]},id)).toEqual([]);
+ expect(parseCenterMediaList({productId:"different",items:[asset]},id)).toBeNull();
+ expect(parseCenterMediaList({productId:id,items:[asset,asset]},id)).toBeNull();
+ expect(parseCenterMediaList({productId:id,items:[{...asset,contentType:"image/svg+xml"}]},id)).toBeNull();
+ expect(parseCenterMediaList({productId:id,items:[{...asset,sizeBytes:5242881}]},id)).toBeNull();
+ expect(parseCenterMediaList({productId:id,items:[{...asset,isPrimary:false}]},id)).toBeNull();
+});

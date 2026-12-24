@@ -13,11 +13,13 @@ android {
         applicationId = "com.velnox.app"
         minSdk = 26
         targetSdk = 35
-        versionCode = 1
-        versionName = "1.0.0"
+        versionCode = 11
+        versionName = "1.0.10"
+        // Primary marketplace identity/commerce for every install; server gates remain authoritative.
+        buildConfigField("boolean", "PRIMARY_MARKETPLACE_MODE", "true")
 
         // The deployed Velnox API. Primary target is Cloudflare Workers (velnox-api.ma0979354966-js91934.workers.dev),
-        // with automatic fallback to api.velnox.live (future custom domain).
+        // without an unverified fallback host.
         // Overridable via gradle property -PvelnoxApiBaseUrl=...
         val apiBaseUrl = (project.findProperty("velnoxApiBaseUrl") as String?)
             ?.trim()
@@ -28,13 +30,13 @@ android {
         val fallbackUrls = (project.findProperty("velnoxFallbackUrls") as String?)
             ?.trim()
             ?.ifEmpty { null }
-            ?: "https://api.velnox.live"
+            ?: ""
         buildConfigField("String", "API_FALLBACK_URLS", "\"$fallbackUrls\"")
 
         val mediaBaseUrl = (project.findProperty("velnoxMediaBaseUrl") as String?)
             ?.trim()
             ?.ifEmpty { null }
-            ?: "https://pub-75f6f26e59df431b854fe53caedb49b6.r2.dev"
+            ?: ""
         buildConfigField("String", "MEDIA_BASE_URL", "\"$mediaBaseUrl\"")
 
         // Google Sign-In needs the *Web* OAuth client id as its `serverClientId`,
@@ -44,7 +46,7 @@ android {
         val googleClientId = (project.findProperty("velnoxGoogleClientId") as String?)
             ?.trim()
             ?.ifEmpty { null }
-            ?: "133324383928-de3hpaliq2t0ndjpo5c3q1h8amc46n0v.apps.googleusercontent.com"
+            ?: ""
         buildConfigField("String", "GOOGLE_WEB_CLIENT_ID", "\"$googleClientId\"")
 
         // Stripe Publishable Key for in-app client card / payments
@@ -63,6 +65,13 @@ android {
     }
 
     buildTypes {
+        debug {
+            // Keep developer debug builds separate from the Velnox release app.
+            applicationIdSuffix = ".qa"
+            versionNameSuffix = "-qa"
+            resValue("string", "app_name", "Velnox QA")
+            buildConfigField("boolean", "PRIMARY_MARKETPLACE_MODE", "true")
+        }
         release {
             isMinifyEnabled = false
             proguardFiles(

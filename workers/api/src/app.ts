@@ -1,8 +1,28 @@
 import { Hono } from "hono";
 import { cors } from "hono/cors";
+import { bodyLimit } from "hono/body-limit";
+import {qaPasswordEmail,requireQaDatabase} from "./modules/identity/qa-database.js";
+import {qaGoogleConfig} from "./modules/identity/qa-google.js";
+import {createNeonClient} from "./core/database/db-client.js";
+import { isLocalIdentity, isTrustedAuthOrigin } from "./core/security/identity-policy.js";
 import { errorHandler, notFoundHandler } from "./middleware/error.js";
 import { healthRoutes } from "./routes/health.js";
+import {buyerMobileAuthRoutes} from "./routes/buyer-mobile-auth.js";
+import {buyerQaCartAddressRoutes} from "./routes/buyer-qa-cart-address.js";
+import {buyerQaDeliveryRoutes} from "./routes/buyer-qa-delivery.js";
+import {buyerQaCheckoutRoutes} from "./routes/buyer-qa-checkout.js";
+import { buyerQaProfileRoutes } from "./routes/buyer-qa-profile.js";
 import { authRoutes } from "./routes/auth.js";
+import { primaryProductMediaRoutes } from "./routes/primary-product-media.js";
+import { primarySellerProductRoutes } from "./routes/primary-seller-products.js";
+import { primaryBuyerProfileRoutes } from "./routes/primary-buyer-profile.js";
+import { primaryOrderReadRoutes } from "./routes/primary-order-reads.js";
+import { primaryCheckoutRoutes } from "./routes/primary-checkout.js";
+import { primaryDeliveryPreviewRoutes } from "./routes/primary-delivery-preview.js";
+import { primaryBuyerCartAddressRoutes } from "./routes/primary-buyer-cart-address.js";
+import { provisionalSellerPortal } from "./routes/provisional-seller-portal.js";
+import { provisionalSandboxRoutes } from "./routes/provisional-sandbox-checkout.js";
+import { provisionalAuthRoutes } from "./routes/provisional-auth.js";
 import { catalogRoutes } from "./routes/catalog.js";
 import { sellerRoutes } from "./routes/seller.js";
 import { mediaRoutes } from "./routes/media.js";
@@ -28,30 +48,65 @@ export function createApplication() {
     c.header("X-Response-Time", `${duration}ms`);
   });
 
-  // CORS configuration
-  app.use("*", async (c, next) => {
-    const allowed = cors({
-      origin: (origin) => {
-        if (!origin) return "*";
-        // Allow localhost development on any port
-        if (/^http:\/\/localhost(:\d+)?$/.test(origin)) return origin;
-        if (/^http:\/\/127\.0\.0\.1(:\d+)?$/.test(origin)) return origin;
-        // Allow all *.velnox.live and velnox.live domains
-        if (/^https:\/\/([a-zA-Z0-9-]+\.)*velnox\.live$/.test(origin)) return origin;
-        // Allow Cloudflare Pages preview & production domains (*.pages.dev)
-        if (/^https:\/\/([a-zA-Z0-9-]+\.)*pages\.dev$/.test(origin)) return origin;
-        // Check custom CORS_ORIGINS from environment
-        const customOrigins = c.env?.CORS_ORIGINS?.split(",").map((o) => o.trim()) || [];
-        if (customOrigins.includes(origin)) return origin;
-        return null;
-      },
-      allowMethods: ["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
-      allowHeaders: ["Content-Type", "Authorization", "X-Requested-With", "Idempotency-Key", "stripe-signature"],
-      exposeHeaders: ["X-Request-Id", "X-Response-Time"],
-      credentials: true,
-      maxAge: 86400,
+  // Production legacy Worker is an auth-only candidate, never a shortcut to unverified commerce/admin routes.
+  app.use("*", async(c,next)=>{
+    const local=isLocalIdentity(c.env);
+    const origin=c.req.header("Origin");
+    if(origin&&!isTrustedAuthOrigin(origin,c.env))return c.json({success:false,error:{code:"FORBIDDEN",message:"Origin is not allowed."}},403);
+    if(!local){
+      const path=c.req.path;
+      const health=/^\/(?:api\/(?:v1\/)?)?health(?:\/(?:live|ready))?$/.test(path);
+      const google=!!qaGoogleConfig(c.env)&&/^\/api\/auth\/google\/(?:start|callback)$/.test(path);
+      const auth=google||/^\/(?:api\/(?:v1\/)?)?auth\/(?:register|password-register|login|password-login|email\/start|email\/complete|refresh|logout|me|status)$/.test(path);
+      const buyerProfile=c.env?.AUTH_QA_PROFILE_ENABLED==="1"&&/^\/api\/buyer-qa\/(?:profile|upload\/(?:avatar|cover)|media\/[a-f0-9-]{36})$/.test(path);
+      const buyerCheckout=c.env?.BUYER_QA_CHECKOUT_ENABLED==="1"&&/^\/api\/buyer-qa\/(?:status|checkout(?:\/[a-f0-9-]{36})?|stripe\/webhook)$/.test(path);
+      const buyerDelivery=c.env?.BUYER_QA_DELIVERY_ENABLED==="1"&&path==="/api/buyer-qa/shipping/quote"&&c.req.method==="POST";
+      const buyerCartAddress=c.env?.BUYER_QA_CART_ADDRESS_ENABLED==="1"&&/^\/api\/buyer-qa\/(?:cart|cart\/(?:add|remove|item\/[a-f0-9-]{36})|addresses(?:\/(?:create|[a-f0-9-]{36}))?)$/.test(path);
+      const buyerMobile=c.env?.BUYER_QA_MOBILE_AUTH_ENABLED==="1"&&/^\/api\/mobile-auth\/(?:status|login|register|authorize|exchange|me|refresh|logout)$/.test(path);
+      const provisional=c.env?.AUTH_PROVISIONAL_SIGNUP_ENABLED==="1"&&/^\/api\/provisional-auth\/(?:web|mobile)\/(?:status|register|login|me|logout|seller|seller-enroll)$/.test(path);
+      const provisionalSeller=c.env?.AUTH_PROVISIONAL_SELLER_WEB==="1"&&/^\/api\/provisional-seller\/(?:status|login|me|logout)$/.test(path);
+      const provisionalSandbox=c.env?.PROVISIONAL_SANDBOX_CHECKOUT_ENABLED==="1"&&/^\/api\/provisional-sandbox\/(?:stripe\/webhook|(?:web|mobile)\/(?:status|cart|delivery|quote|start|order))$/.test(path);
+      const primaryProfile=c.env?.AUTH_PRIMARY_MARKETPLACE_ENABLED==="1"&&c.env?.PRIMARY_BUYER_PROFILE_ENABLED==="1"&&/^\/api\/primary-buyer\/(?:web|mobile)\/(?:profile|upload\/(?:avatar|cover)|media\/[a-f0-9-]{36})$/.test(path);
+      const primaryBuyer=c.env?.AUTH_PRIMARY_MARKETPLACE_ENABLED==="1"&&c.env?.PRIMARY_BUYER_CART_ADDRESS_ENABLED==="1"&&/^\/api\/primary-buyer\/(?:web|mobile)\/(?:cart(?:\/(?:add|remove|item\/[a-f0-9-]{36}))?|addresses(?:\/(?:create|[a-f0-9-]{36}))?)$/.test(path);
+      const primarySeller=c.env?.AUTH_PRIMARY_MARKETPLACE_ENABLED==="1"&&c.env?.PRIMARY_SELLER_PRODUCTS_ENABLED==="1"&&/^\/api\/primary-seller\/(?:categories|products(?:\/[a-f0-9-]{36}\/(?:stock|submit-review))?|shops\/[a-f0-9-]{36}\/drafts)$/.test(path);
+      const primaryDelivery=c.env?.AUTH_PRIMARY_MARKETPLACE_ENABLED==="1"&&c.env?.PRIMARY_DELIVERY_PREVIEW_ENABLED==="1"&&/^\/api\/primary-delivery\/(?:web|mobile)\/shipping\/quote$/.test(path);
+      const primaryProductMedia=(c.env?.PRIMARY_PRODUCT_MEDIA_ENABLED==="1"&&/^\/api\/primary-product-media\/seller\/[a-f0-9-]{36}(?:\/[a-f0-9-]{36}(?:\/primary)?)?$/.test(path))||(c.env?.PRIMARY_PUBLIC_PRODUCT_MEDIA_ENABLED==="1"&&/^\/api\/primary-product-media\/public\/[a-f0-9-]{36}$/.test(path));
+      const primaryOrderReads=c.env?.AUTH_PRIMARY_MARKETPLACE_ENABLED==="1"&&c.env?.PRIMARY_ORDER_READ_ENABLED==="1"&&/^\/api\/primary-orders\/(?:web|mobile|seller-web)\/(?:orders(?:\/[a-f0-9-]{36})?|order-credits)$/.test(path);
+      const primaryCheckout=c.env?.PRIMARY_CHECKOUT_RECONCILE_ENABLED==="1"&&
+        (/^\/api\/primary-checkout\/(?:stripe\/webhook|(?:web|mobile)\/order)$/.test(path)||
+         c.env?.AUTH_PRIMARY_MARKETPLACE_ENABLED==="1"&&c.env?.PRIMARY_CHECKOUT_ENABLED==="1"&&/^\/api\/primary-checkout\/(?:web|mobile)\/(?:status|quote|start)$/.test(path));
+      if(!health&&!auth&&!primaryProductMedia&&!primaryOrderReads&&!primaryCheckout&&!primaryDelivery&&!primarySeller&&!primaryProfile&&!primaryBuyer&&!provisionalSeller&&!provisionalSandbox&&!provisional&&!buyerMobile&&!buyerProfile&&!buyerCheckout&&!buyerDelivery&&!buyerCartAddress)return c.json({success:false,error:{code:"UNAVAILABLE",message:"This route is not enabled."}},503);
+      if(auth&&!["GET","OPTIONS"].includes(c.req.method)&&!origin)
+        return c.json({success:false,error:{code:"FORBIDDEN",message:"Trusted origin is required."}},403);
+      if(auth&&c.req.method!=="OPTIONS")c.header("Cache-Control","no-store");
+
+    }
+    const allowed=cors({
+      origin:(value)=>isTrustedAuthOrigin(value,c.env)?value:null,
+      allowMethods:["GET","POST","PUT","PATCH","DELETE","OPTIONS"],
+      allowHeaders:["Content-Type","Authorization","X-Requested-With","Idempotency-Key","stripe-signature"],
+      exposeHeaders:["X-Request-Id","X-Response-Time"],credentials:true,maxAge:600,
     });
-    return allowed(c, next);
+    return allowed(c,next);
+  });
+
+  app.use("*", async(c,next)=>{
+    if(!isLocalIdentity(c.env)&&/\/auth\//.test(c.req.path)&&!["GET","OPTIONS"].includes(c.req.method)){
+      return bodyLimit({maxSize:16*1024,onError:ctx=>ctx.json({success:false,error:{code:"PAYLOAD_TOO_LARGE",message:"Request is too large."}},413)})(c,next);
+    }
+    return next();
+  });
+
+  // A shared-sender QA deployment cannot read or change a production account even if
+  // its DB URL is accidentally misconfigured. The exact marker exists only on the test branch.
+  app.use("*",async(c,next)=>{
+    if((c.env?.AUTH_EMAIL_MODE==="resend-test"||c.env?.AUTH_QA_PASSWORD_SIGNUP==="1")&&/\/auth\//.test(c.req.path)&&!c.req.path.endsWith("/status")&&c.req.method!=="OPTIONS"){
+      if(c.env.AUTH_QA_PASSWORD_SIGNUP==="1"&&(!qaPasswordEmail(c.env)||c.req.header("Origin")!=="https://velshop.pages.dev"))return c.json({success:false,error:{code:"UNAVAILABLE",message:"QA identity not configured."}},503);
+      if(!c.env.DATABASE_URL)return c.json({success:false,error:{code:"UNAVAILABLE",message:"QA database not configured."}},503);
+      try{await requireQaDatabase(c.env,createNeonClient(c.env.DATABASE_URL,c.env.ENVIRONMENT));}
+      catch{return c.json({success:false,error:{code:"UNAVAILABLE",message:"QA database not configured."}},503);}
+    }
+    return next();
   });
 
   // Register Global Error & 404 Handlers
@@ -87,6 +142,21 @@ export function createApplication() {
   // Mount Unversioned /api Aliases for Full Frontend & Legacy Client Compatibility
   app.route("/api/health", healthRoutes);
   app.route("/api/auth", authRoutes);
+  app.route("/api/mobile-auth",buyerMobileAuthRoutes);
+  app.route("/api/provisional-auth",provisionalAuthRoutes);
+  app.route("/api/primary-seller",primarySellerProductRoutes);
+  app.route("/api/primary-delivery",primaryDeliveryPreviewRoutes);
+  app.route("/api/primary-product-media",primaryProductMediaRoutes);
+  app.route("/api/primary-orders",primaryOrderReadRoutes);
+  app.route("/api/primary-checkout",primaryCheckoutRoutes);
+  app.route("/api/primary-buyer",primaryBuyerCartAddressRoutes);
+  app.route("/api/primary-buyer",primaryBuyerProfileRoutes);
+  app.route("/api/provisional-sandbox",provisionalSandboxRoutes);
+  app.route("/api/provisional-seller",provisionalSellerPortal);
+  app.route("/api/buyer-qa",buyerQaProfileRoutes);
+  app.route("/api/buyer-qa",buyerQaCartAddressRoutes);
+  app.route("/api/buyer-qa",buyerQaDeliveryRoutes);
+  app.route("/api/buyer-qa",buyerQaCheckoutRoutes);
   app.route("/auth", authRoutes);
   app.route("/api/catalog", catalogRoutes);
   app.route("/api/seller", sellerRoutes);

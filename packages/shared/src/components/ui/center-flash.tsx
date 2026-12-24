@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { CircleCheck, CircleAlert, TriangleAlert, Info } from "lucide-react";
-import { cn } from "@velnox/shared/lib/utils";
+import { cn } from "../../lib/utils";
 
 /**
  * CenterFlash — one confirmation message, centred in the viewport, that fades

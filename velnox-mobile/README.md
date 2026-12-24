@@ -1,5 +1,7 @@
 # Velnox — Mobile (Android)
 
+> This original Kotlin/Compose app is preserved. The mobile/web parity work and Flutter Android/iOS port are tracked in [the parity plan](../Docs-Main/architecture/mobile-web-parity.md). The historical phase-one notes below describe the original baseline, not current feature readiness. The public catalog now reads the shared real Worker, while private mobile account/checkout integrations still require separate validation.
+
 Android app for **Velnox**. Phase 1 ships the Home and Login UI on top of the
 Velnox Design System v2.2 (`.ai/VELNOX_DESIGN_THEME.md`). Frontend only: no
 backend, no authentication, no database.

@@ -18,6 +18,7 @@ class CustomerRepository(
     private val onUnauthorized: suspend () -> Unit = {},
     private val tokenRefresher: TokenRefresher? = null,
     private val sessions: SessionManager? = null,
+    private val rejectChangedSession: Boolean = false,
 ) {
 
     suspend fun <T> call(
@@ -30,6 +31,7 @@ class CustomerRepository(
 
         var current = token() ?: return CustomerResult.Failed(CustomerError.Unauthorized)
         var result = block(api, current)
+        if (rejectChangedSession && token() != current) return CustomerResult.Failed(CustomerError.Unauthorized)
 
         // 2. Reactive single-flight refresh on 401
         if (result is CustomerResult.Failed && result.error == CustomerError.Unauthorized) {
