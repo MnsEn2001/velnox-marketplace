@@ -1,3 +1,4 @@
+import {primaryTestPurchaseGateway} from "../../../packages/shared/cloudflare/primary-test-purchase-gateway.mjs";
 import {isPrimarySellerFulfillmentRequest,primarySellerFulfillmentGateway} from "../../../packages/shared/cloudflare/primary-seller-fulfillment-gateway.mjs";
 import {isPrimaryWishlistRequest,primaryWishlistGateway} from "../../../packages/shared/cloudflare/primary-wishlist-gateway.mjs";
 import {isPrimaryChatRequest,primaryChatGateway} from "../../../packages/shared/cloudflare/primary-chat-gateway.mjs";
@@ -18,7 +19,8 @@ export const onRequest = context => isPrimarySellerFulfillmentRequest(context.re
   ? primaryOrderGateway(context) : new URL(context.request.url).pathname.startsWith("/api/auth/provisional-seller/")
   ? provisionalSellerGateway(context)
   : new URL(context.request.url).pathname.startsWith("/api/auth/provisional/commerce/checkout/")
-  ? primaryCheckoutGateway(context) : new URL(context.request.url).pathname.startsWith("/api/auth/provisional/commerce/")
+  ? primaryCheckoutGateway(context) : new URL(context.request.url).pathname.startsWith("/api/auth/provisional/commerce/test-purchase/")
+  ? primaryTestPurchaseGateway(context) : new URL(context.request.url).pathname.startsWith("/api/auth/provisional/commerce/")
   ? primaryBuyerGateway(context)
   : new URL(context.request.url).pathname.startsWith("/api/auth/provisional/sandbox/")
   ? provisionalSandboxGateway(context)

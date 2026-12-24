@@ -33,6 +33,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link, useLocation } from "react-router";
 import {primaryDeliveryPreview,primaryPreviewMessage,type PrimaryDeliveryPreview} from "@/lib/primary-delivery-preview";
 import {checkoutAvailable,checkoutOrder,checkoutQuote,checkoutRequest,PrimaryCheckoutError,type PrimaryQuote} from "@/lib/primary-checkout";
+import {confirmedTestAmount,stableTestRequest,testPurchaseAvailable,testPurchaseBatch,testPurchaseRequest} from "@/lib/primary-test-purchase";
 import { toast } from "@velnox/shared/lib/flash-toast";
 
 /* ── Types ─────────────────────────────────────────────────────────────── */
@@ -381,6 +382,10 @@ function PrimaryCheckoutPreview({owner}:{owner:string}){
  const [quote,setQuote]=useState<{signature:string;value:PrimaryQuote}|null>(null);
  const [payError,setPayError]=useState(""),[payBusy,setPayBusy]=useState(false);
  const payRef=useRef(false);
+ const [testReady,setTestReady]=useState(false),[testConsent,setTestConsent]=useState<string|null>(null),[testError,setTestError]=useState("");
+ const testRequestRef=useRef<AbortController|null>(null);
+ useEffect(()=>()=>testRequestRef.current?.abort(),[]);
+ useEffect(()=>{const c=new AbortController();setTestReady(false);if(testDelivery)testPurchaseRequest("status",undefined,c.signal).then(v=>{if(!c.signal.aborted)setTestReady(testPurchaseAvailable(v));}).catch(()=>{});return()=>c.abort();},[testDelivery,retry]);
  const pendingKey="velnox.primary.checkout.pendingQuote."+owner;
  const [pending,setPending]=useState<string|null>(()=>{try{const id=sessionStorage.getItem(pendingKey);return id&&/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(id)?id:null;}catch{return null;}});
  const remember=(id:string|null)=>{setPending(id);try{if(id)sessionStorage.setItem(pendingKey,id);else sessionStorage.removeItem(pendingKey);}catch{}};
@@ -466,6 +471,27 @@ function PrimaryCheckoutPreview({owner}:{owner:string}){
   }
   finally{payRef.current=false;setPayBusy(false);}
  };
+ const testAmount=total?.testOnly===true?confirmedTestAmount(total.total):null;
+ const testIdentity=JSON.stringify([signature,testAmount]);
+ const startTestPay=async()=>{
+  if(!testDelivery||!testReady||testConsent!==testIdentity||payRef.current||pending||!payload||testAmount===null)return;
+  const selections=Object.entries(choices).sort(([a],[b])=>a.localeCompare(b)).map(([shopId,offerId])=>({shopId,offerId}));
+  const c=new AbortController();testRequestRef.current=c;
+  payRef.current=true;setPayBusy(true);setTestError("");
+  try{
+   const requestId=await stableTestRequest(owner,[payload,selections,testAmount]);
+   if(c.signal.aborted)return;
+   const issued=testPurchaseBatch(await testPurchaseRequest("issue",{...payload,selections,requestId,confirmedAmountSatang:testAmount,confirmSimulation:true},c.signal),undefined,testAmount);
+   if(!issued||issued.checkoutUrl!==null)throw Error("Invalid test batch");
+   if(c.signal.aborted)return;
+   const receipt="/checkout/return?testBatchId="+encodeURIComponent(issued.id);
+   if(!["reserved","open"].includes(issued.status)){window.location.assign(receipt);return;}
+   const started=testPurchaseBatch(await testPurchaseRequest("start",{batchId:issued.id,confirmSimulation:true},c.signal),issued.id,testAmount);
+   if(!started)throw Error("Invalid test session");
+   if(!c.signal.aborted)window.location.assign(started.checkoutUrl??receipt);
+  }catch{if(!c.signal.aborted)setTestError("ยังเปิดการชำระเงินทดสอบไม่ได้ โปรดลองรายการเดิมอีกครั้ง ระบบจะใช้รหัสเดิม");}
+  finally{if(!c.signal.aborted){payRef.current=false;setPayBusy(false);}}
+ };
  const displayed=payable?.preview??total;
  // Keep the original order review visible even when the server has no delivery offer.
  // This snapshot is display-only; the server still owns purchase quantity/price/stock.
@@ -496,7 +522,7 @@ function PrimaryCheckoutPreview({owner}:{owner:string}){
        </div>)}</div>:<p className="text-sm text-slate-500">{buy?"สินค้าที่เลือกซื้อ × "+quantity:t("checkout.emptyTitle")}</p>}
      </section>
      <section className="min-w-0 rounded-xl border border-slate-200 bg-white p-4">
-      <label className="mb-3 flex items-start gap-2 text-sm"><input type="checkbox" checked={testDelivery} disabled={payBusy||!!pending} onChange={e=>{setTestDelivery(e.target.checked);setChoice(null);setQuote(null);setAcceptTest(false);}}/>ใช้ค่าขนส่งจำลองเพื่อทดสอบเท่านั้น (ไม่ส่งสินค้าจริง)</label>
+      <label className="mb-3 flex items-start gap-2 text-sm"><input type="checkbox" checked={testDelivery} disabled={payBusy||!!pending} onChange={e=>{setTestDelivery(e.target.checked);setChoice(null);setQuote(null);setAcceptTest(false);setTestConsent(null);setTestError("");}}/>ใช้ค่าขนส่งจำลองเพื่อทดสอบเท่านั้น (ไม่ส่งสินค้าจริง)</label>
       {options?<BuyerDeliverySelector shops={options.shops} choices={choices} onChoose={(shopId,offerId)=>{setQuote(null);setChoice({key,map:{...choices,[shopId]:offerId}})}} t={t} disabled={busy||payBusy||!!pending} testOnly={testDelivery}/>:<h2 className="font-semibold">{t("checkout.chooseCarrier")}</h2>}
       {options?.shops.some(shop=>shop.deliveryAvailable===false)&&!busy&&<Button variant="outline" onClick={()=>setRetry(n=>n+1)}>{t("common.retry")}</Button>}
       {busy&&<p role="status" className="mt-2 flex gap-2 text-sm text-slate-600"><Loader2 className="size-4 animate-spin"/>กำลังตรวจสอบค่าจัดส่ง</p>}
@@ -513,7 +539,11 @@ function PrimaryCheckoutPreview({owner}:{owner:string}){
       <div className="flex justify-between gap-3 border-t pt-2 text-base font-bold"><dt>{t("checkout.total")}</dt><dd>{displayed?formatBaht(Number(displayed.total)):"—"}</dd></div>
      </dl>
      {!displayed&&<p className="mt-2 text-sm text-slate-500">เลือกขนส่งครบทุกร้านเพื่อดูยอดรวม</p>}
-     {payReady&&!testDelivery?<><p className="my-4 rounded-lg bg-amber-50 p-3 text-sm text-amber-900">จำลองการชำระเงินด้วย Stripe Sandbox เท่านั้น ไม่ตัดเงินจริง</p>
+     {testDelivery&&testReady&&!pending?<><p className="my-4 rounded-lg bg-amber-50 p-3 text-sm text-amber-900">ขนส่งจำลองและชำระเงินผ่าน Stripe Sandbox เท่านั้น ไม่ตัดเงินจริง ไม่จัดส่งสินค้า ไม่จองสต็อก</p>
+      <label className="mb-3 flex items-start gap-2 text-sm"><input type="checkbox" checked={testConsent===testIdentity} disabled={payBusy||testAmount===null} onChange={e=>setTestConsent(e.target.checked?testIdentity:null)}/>ฉันยืนยันยอดชำระเงินทดสอบและเข้าใจว่าจะไม่จัดส่งสินค้าจริง</label>
+      <Button className="w-full" disabled={payBusy||testAmount===null||testConsent!==testIdentity} onClick={startTestPay}>ชำระเงินทดสอบ (ไม่จัดส่งจริง)</Button>
+      {testError&&<p role="alert" className="mt-2 text-sm text-rose-700">{testError}</p>}
+      </>:payReady&&!testDelivery?<><p className="my-4 rounded-lg bg-amber-50 p-3 text-sm text-amber-900">จำลองการชำระเงินด้วย Stripe Sandbox เท่านั้น ไม่ตัดเงินจริง</p>
       <label className="flex items-start gap-2 text-sm mb-3"><input type="checkbox" checked={acceptTest} disabled={payBusy} onChange={e=>setAcceptTest(e.target.checked)}/>ฉันเข้าใจว่าเป็นการชำระเงินทดสอบ</label>
       {(pending||payable)?<><p className="text-sm mb-2">{pending?"มีรายการที่ยังรอตรวจสอบ กรุณาดำเนินการรายการเดิม":"ตรวจสอบยอดรวมจากระบบก่อนยืนยันคำสั่งซื้อ"}</p><Button className="w-full" disabled={payBusy||!acceptTest} onClick={startPay}>{pending?"ดำเนินการรายการเดิม":"ยืนยันและชำระเงินทดสอบ"}</Button></>:<Button className="w-full" disabled={payBusy||!acceptTest||!total} onClick={makeQuote}>ตรวจสอบยอดก่อนสั่งซื้อ</Button>}
       {payError&&<p role="alert" className="text-sm text-rose-700 mt-2">{payError}</p>}
