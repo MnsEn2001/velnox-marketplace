@@ -204,7 +204,9 @@ try{
  // Real primary orders only: submission and acknowledgement have no payment,
  // reservation, fulfillment or order status side effects.
  await owner.query(readFileSync(migrations+"/0068_primary_order_support_requests.sql","utf8"));
+ await owner.query(readFileSync(migrations+"/0070_primary_support_notifications.sql","utf8"));
  await owner.query("CREATE ROLE velnox_order_support_fixture LOGIN; GRANT USAGE ON SCHEMA velnox_marketplace_auth TO velnox_order_support_fixture; GRANT EXECUTE ON FUNCTION velnox_marketplace_auth.primary_order_support(text,text,uuid,uuid,text,text,text,uuid) TO velnox_order_support_fixture");
+ await owner.query("GRANT EXECUTE ON FUNCTION velnox_marketplace_auth.buyer_notifications_list(text,text,uuid),velnox_marketplace_auth.buyer_notifications_change(text,text,uuid,text,uuid),velnox_marketplace_auth.seller_notifications_list(text,uuid),velnox_marketplace_auth.seller_notifications_change(text,uuid,text,uuid) TO velnox_order_support_fixture");
  const supportDb=new Pool({...dbConfig,user:"velnox_order_support_fixture"});
  try{
   const order=(await one("SELECT id FROM public.orders WHERE user_id=$1 AND shop_id=$2",[a.id,first.shop])).id;
@@ -241,20 +243,51 @@ try{
   const case1=(await supportData(c1)),case2=(await supportData(c2));
   assert.equal(case1.items[0].id,case2.items[0].id);assert.equal(case1.requestOnly,true);assert.equal(case1.canCancel,false);
   const requestId=case1.items[0].id;
+  const supportOne=async(sql:string,params:unknown[]) => (await supportDb.query(sql,params)).rows[0];
+  const buyerList=async(d=a.token, surface="web", expected=a.id)=>(await supportOne("SELECT velnox_marketplace_auth.buyer_notifications_list($1,$2,$3) data",[d,surface,expected])).data;
+  const sellerList=async(d=sellerDigest,shop=first.shop)=>(await supportOne("SELECT velnox_marketplace_auth.seller_notifications_list($1,$2) data",[d,shop])).data;
+  const sellerChange=async(operation:string,id:string|null,d=sellerDigest,shop=first.shop)=>(await supportOne("SELECT velnox_marketplace_auth.seller_notifications_change($1,$2,$3,$4) data",[d,shop,operation,id])).data;
+  const buyerChange=async(operation:string,id:string|null,d=a.token,expected=a.id)=>(await supportOne("SELECT velnox_marketplace_auth.buyer_notifications_change($1,'web',$2,$3,$4) data",[d,expected,operation,id])).data;
+  const sellerRequest=(await sellerList()).items.filter((x:any)=>x.title==="คำขอหลังการขายใหม่");
+  assert.equal(sellerRequest.length,1);assert.equal(sellerRequest[0].type,"order");assert.equal(sellerRequest[0].link,"order:"+order);assert.equal(sellerRequest[0].isRead,false);
+  assert.equal((await buyerList()).items.filter((x:any)=>x.title==="ร้านค้ารับทราบคำขอแล้ว").length,0);
+  assert.equal((await sellerList(seller2Digest,second.shop)).items.some((x:any)=>x.id===sellerRequest[0].id),false);
+  assert.equal((await sellerChange("read",sellerRequest[0].id,seller2Digest,second.shop)).error,"NOT_FOUND");
+  assert.equal((await sellerChange("read",sellerRequest[0].id)).updated,true);
+  assert.equal((await sellerList()).items.find((x:any)=>x.id===sellerRequest[0].id).isRead,true);
+  assert.equal((await sellerChange("dismiss",sellerRequest[0].id)).updated,true);
+  assert.equal((await sellerList()).items.some((x:any)=>x.id===sellerRequest[0].id),false);
   assert.equal((await callSupport("web",a.raw,a.id,order,{...payload,reason:"other"})).status,409);
   assert.equal((await callSupport("seller-web",sellerRaw,first.shop,secondOrder,{action:"acknowledge",requestId})).status,404);
   assert.equal((await callSupport("web",a.raw,a.id,order,{action:"acknowledge",requestId})).status,403);
   const ack=await callSupport("seller-web",sellerRaw,first.shop,order,{action:"acknowledge",requestId});assert.equal(ack.status,200);
   assert.equal((await supportData(ack)).items[0].status,"acknowledged");
+  const buyerAck=(await buyerList()).items.filter((x:any)=>x.title==="ร้านค้ารับทราบคำขอแล้ว");
+  assert.equal(buyerAck.length,1);assert.equal(buyerAck[0].link,"order:"+order);assert.equal(buyerAck[0].type,"order");
+  assert.equal((await buyerList(mDigest,"mobile")).items.find((x:any)=>x.id===buyerAck[0].id).id,buyerAck[0].id);
+  assert.equal((await buyerList(b.token,"web",b.id)).items.some((x:any)=>x.id===buyerAck[0].id),false);
+  assert.equal((await buyerChange("read",buyerAck[0].id,b.token,b.id)).error,"NOT_FOUND");
+  assert.equal((await buyerChange("read",buyerAck[0].id)).updated,true);
+  assert.equal((await buyerList(mDigest,"mobile")).items.find((x:any)=>x.id===buyerAck[0].id).isRead,true);
+  assert.equal((await buyerChange("dismiss",buyerAck[0].id)).updated,true);
+  assert.equal((await buyerList()).items.some((x:any)=>x.id===buyerAck[0].id),false);
   assert.equal((await callSupport("seller-web",sellerRaw,first.shop,order,{action:"acknowledge",requestId})).status,200);
   const withdraw=await callSupport("mobile",mRaw,a.id,order,{action:"withdraw",requestId});assert.equal(withdraw.status,200);assert.equal((await supportData(withdraw)).items[0].status,"withdrawn");
   assert.equal((await callSupport("seller-web",sellerRaw,first.shop,order,{action:"acknowledge",requestId})).status,409);
   assert.equal((await callSupport("web",a.raw,a.id,order,payload)).status,409);
+  const sellerWithdraw=(await sellerList()).items.filter((x:any)=>x.title==="ผู้ซื้อถอนคำขอแล้ว");
+  assert.equal(sellerWithdraw.length,1);assert.equal(sellerWithdraw[0].link,"order:"+order);assert.equal(sellerWithdraw[0].isRead,false);
+  assert.equal((await sellerList()).items.some((x:any)=>x.id===sellerRequest[0].id),false);
+  assert.equal((await sellerList(seller2Digest,second.shop)).items.some((x:any)=>x.id===sellerWithdraw[0].id),false);
+  for(const x of [buyerAck[0],sellerWithdraw[0],sellerRequest[0]]){assert.deepEqual(Object.keys(x).sort(),["id","type","createdAt","isRead","link","title","message"].sort());assert(!JSON.stringify(x).includes("ordered_by_mistake"));}
   assert.equal(Number((await one("SELECT count(*) FROM velnox_marketplace_auth.primary_order_support_events WHERE request_id=$1",[requestId])).count),3);
   assert.deepEqual((await one("SELECT status,payment_status,total_amount FROM public.orders WHERE id=$1",[order])),before);
   assert.equal(Number((await one("SELECT count(*) FROM public.payments WHERE user_id=$1 AND status='pending'",[a.id])).count),2);
   await assert.rejects(supportDb.query("SELECT * FROM public.orders"),/permission denied/);
   await assert.rejects(supportDb.query("SELECT * FROM velnox_marketplace_auth.primary_order_support_requests"),/permission denied/);
+  await assert.rejects(supportDb.query("SELECT * FROM velnox_marketplace_auth.primary_order_support_events"),/permission denied/);
+  await assert.rejects(supportDb.query("SELECT * FROM velnox_marketplace_auth.buyer_notification_events($1,'web')",[a.id]),/permission denied/);
+  await assert.rejects(supportDb.query("SELECT * FROM velnox_marketplace_auth.seller_notification_events($1,$2)",[first.u,first.shop]),/permission denied/);
   console.log("PASS real primary order support: buyer/mobile request, exact seller acknowledgment, idempotency, audit and zero financial side effects");
  }finally{await supportDb.end();}
 
