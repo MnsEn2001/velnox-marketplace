@@ -269,12 +269,12 @@ private fun VelnoxNavHost(
     // shown to the next.
     val customer = rememberCustomerRepository()
     LaunchedEffect(sessionState.user?.id) {
-        if (BuildConfig.QA_CATALOG_ONLY && sessionState.user?.accountType == "marketplace") {
+        if (BuildConfig.PRIMARY_MARKETPLACE_MODE && sessionState.user?.accountType == "marketplace") {
             AddressBookState.clear()
             cart.clear()
             AddressBookState.load(customer)
             cart.load(customer)
-        } else if (sessionState.isAuthenticated && !BuildConfig.QA_CATALOG_ONLY) {
+        } else if (sessionState.isAuthenticated && !BuildConfig.PRIMARY_MARKETPLACE_MODE) {
             AddressBookState.load(customer)
             cart.syncLocalAndLoad(customer)
             OrdersState.load(customer)
@@ -349,7 +349,7 @@ private fun VelnoxNavHost(
         Toast.makeText(activityContext, R.string.qa_private_commerce_unavailable, Toast.LENGTH_SHORT).show()
     }
     fun requestTab(next: AppTab) {
-        if (BuildConfig.QA_CATALOG_ONLY && ((next == AppTab.Orders && sessionState.isAuthenticated && sessionState.user?.accountType != "marketplace") ||
+        if (BuildConfig.PRIMARY_MARKETPLACE_MODE && ((next == AppTab.Orders && sessionState.isAuthenticated && sessionState.user?.accountType != "marketplace") ||
             (next == AppTab.Cart && sessionState.isAuthenticated && sessionState.user?.accountType != "marketplace"))) {
             privateUnavailable()
             return
@@ -365,7 +365,7 @@ private fun VelnoxNavHost(
     /** The only way an overlay (including checkout) may open. */
     fun requestOverlay(key: String) {
         val reason = AccessPolicy.reasonForOverlay(key)
-        if (BuildConfig.QA_CATALOG_ONLY && (reason != null || key == "notifications") &&
+        if (BuildConfig.PRIMARY_MARKETPLACE_MODE && (reason != null || key == "notifications") &&
             !((key in setOf("settings",SettingsPage.Addresses.key,SettingsPage.EditProfile.key,"checkout","delivery-buy-now") || key.startsWith("order:")) && sessionState.user?.accountType == "marketplace")) {
             privateUnavailable()
             return
@@ -409,11 +409,11 @@ private fun VelnoxNavHost(
     }
 
     LaunchedEffect(sessionState) {
-        if (BuildConfig.QA_CATALOG_ONLY && sessionState.isAuthenticated && loginReasonKey != null) {
+        if (BuildConfig.PRIMARY_MARKETPLACE_MODE && sessionState.isAuthenticated && loginReasonKey != null) {
             closeAuth()
             openTab(AppTab.Account)
         }
-        if (BuildConfig.QA_CATALOG_ONLY && sessionState !is SessionState.Authenticated && tab == AppTab.Account) {
+        if (BuildConfig.PRIMARY_MARKETPLACE_MODE && sessionState !is SessionState.Authenticated && tab == AppTab.Account) {
             openTab(AppTab.Home)
         }
     }
@@ -440,7 +440,7 @@ private fun VelnoxNavHost(
     // Resolve whether Google can be offered whenever the gate opens. Cheap: the
     // client id comes from the build or from one cached config request.
     LaunchedEffect(loginReason) {
-        googleAvailable = if (loginReason == null || BuildConfig.QA_CATALOG_ONLY) false else googleProvider.isAvailable()
+        googleAvailable = if (loginReason == null || BuildConfig.PRIMARY_MARKETPLACE_MODE) false else googleProvider.isAvailable()
     }
 
     /**
@@ -451,7 +451,7 @@ private fun VelnoxNavHost(
      * or a misconfigured build each leave the session exactly as it was.
      */
     fun startGoogleSignIn() {
-        if (BuildConfig.QA_CATALOG_ONLY) {
+        if (BuildConfig.PRIMARY_MARKETPLACE_MODE) {
             signInErrorRes = R.string.login_error_qa_catalog_only
             return
         }
@@ -520,7 +520,7 @@ private fun VelnoxNavHost(
      * nothing here can mark the user signed in without a server answer.
      */
     fun submitCredentials(email: String, password: String) {
-        if (BuildConfig.QA_CATALOG_ONLY) {
+        if (BuildConfig.PRIMARY_MARKETPLACE_MODE) {
             if (isSubmitting) return
             isSubmitting = true
             signInErrorRes = null
@@ -579,7 +579,7 @@ private fun VelnoxNavHost(
      * pending destination is applied the same way.
      */
     fun submitRegistration(name: String, email: String, password: String) {
-        if (BuildConfig.QA_CATALOG_ONLY) {
+        if (BuildConfig.PRIMARY_MARKETPLACE_MODE) {
             if (isSubmitting) return
             isSubmitting = true
             signInErrorRes = null
@@ -631,7 +631,7 @@ private fun VelnoxNavHost(
      * registered.
      */
     fun submitForgotPassword(email: String) {
-        if (BuildConfig.QA_CATALOG_ONLY) {
+        if (BuildConfig.PRIMARY_MARKETPLACE_MODE) {
             signInErrorRes = R.string.login_error_qa_catalog_only
             return
         }
@@ -649,7 +649,7 @@ private fun VelnoxNavHost(
     }
 
     fun submitResetPassword(token: String, password: String) {
-        if (BuildConfig.QA_CATALOG_ONLY) {
+        if (BuildConfig.PRIMARY_MARKETPLACE_MODE) {
             signInErrorRes = R.string.login_error_qa_catalog_only
             return
         }
@@ -716,7 +716,7 @@ private fun VelnoxNavHost(
                         googleBusy = googleBusy,
                         reason = reason,
                         onDismiss = ::dismissLogin,
-                        nativeQa = BuildConfig.QA_CATALOG_ONLY,
+                        nativeQa = BuildConfig.PRIMARY_MARKETPLACE_MODE,
                         registrationComplete = registrationComplete,
                         registrationProvisional = registrationProvisional,
                         emailPrefill = registrationEmail,
@@ -727,7 +727,7 @@ private fun VelnoxNavHost(
                         isSubmitting = isSubmitting,
                         errorRes = signInErrorRes,
                         onBackToLogin = { goToStep(AuthStep.Login) },
-                        nativeQa = BuildConfig.QA_CATALOG_ONLY,
+                        nativeQa = BuildConfig.PRIMARY_MARKETPLACE_MODE,
                         onGoogleSignIn = ::startGoogleSignIn,
                         googleAvailable = googleAvailable,
                         googleBusy = googleBusy,
@@ -805,10 +805,10 @@ private fun VelnoxNavHost(
                             onOpenCategory = ::openCategory,
                         )
 
-                        "delivery-buy-now" -> if (BuildConfig.QA_CATALOG_ONLY && sessionState.user?.accountType=="marketplace") {
+                        "delivery-buy-now" -> if (BuildConfig.PRIMARY_MARKETPLACE_MODE && sessionState.user?.accountType=="marketplace") {
                             PrimaryDeliveryPreviewScreen(null,previewBuyNow,::popOverlay,{requestOverlay(SettingsPage.Addresses.key)})
                         }
-                        "checkout" -> if (BuildConfig.QA_CATALOG_ONLY && sessionState.user?.accountType=="marketplace") {
+                        "checkout" -> if (BuildConfig.PRIMARY_MARKETPLACE_MODE && sessionState.user?.accountType=="marketplace") {
                             val ids=cart.items.filter{it.selected}.mapNotNull{it.remoteItemId}
                             PrimaryDeliveryPreviewScreen(ids,null,::popOverlay,{requestOverlay(SettingsPage.Addresses.key)})
                         } else CheckoutScreen(
@@ -875,7 +875,7 @@ private fun VelnoxNavHost(
                                     onOpenShop = ::openShop,
                                     onOpenProduct = ::openProduct,
                                     onContactSeller = { shopId, prodId ->
-                                        if (BuildConfig.QA_CATALOG_ONLY) privateUnavailable()
+                                        if (BuildConfig.PRIMARY_MARKETPLACE_MODE) privateUnavailable()
                                         else if (!sessionState.isAuthenticated) {
                                             askForSignIn(LoginReason.Messages, overlayDestination("shop:$shopId"))
                                         } else {
@@ -888,7 +888,7 @@ private fun VelnoxNavHost(
                                         }
                                     },
                                     onAddToCart = { product, variant, qty, imageUrl ->
-                                        if (BuildConfig.QA_CATALOG_ONLY) {
+                                        if (BuildConfig.PRIMARY_MARKETPLACE_MODE) {
                                             if (!sessionState.isAuthenticated) {
                                                 askForSignIn(LoginReason.Cart, tabDestination(AppTab.Cart))
                                             } else if (sessionState.user?.accountType != "marketplace") privateUnavailable()
@@ -920,7 +920,7 @@ private fun VelnoxNavHost(
                                         }
                                     },
                                     onBuyNow = { product, variant, qty, imageUrl ->
-                                        if (BuildConfig.QA_CATALOG_ONLY) {
+                                        if (BuildConfig.PRIMARY_MARKETPLACE_MODE) {
                                             if(!sessionState.isAuthenticated) askForSignIn(LoginReason.Checkout,tabDestination(AppTab.Cart))
                                             else if(sessionState.user?.accountType!="marketplace") privateUnavailable()
                                             else {previewBuyNow=CheckoutLine(product.id,variant?.id,qty);requestOverlay("delivery-buy-now")}
@@ -967,7 +967,7 @@ private fun VelnoxNavHost(
                                         onOpenSupportChat = { threadId -> requestOverlay("thread:$threadId") },
                                     )
                                 } else if (overlay.startsWith("order:")) {
-                                    if(BuildConfig.QA_CATALOG_ONLY){
+                                    if(BuildConfig.PRIMARY_MARKETPLACE_MODE){
                                         val owner=sessionState.user?.takeIf{it.accountType=="marketplace"}?.id
                                         if(owner!=null)PrimaryOrderDetailReadScreen(owner,overlay.removePrefix("order:"),::popOverlay)
                                     }else OrderDetailScreen(
@@ -1322,7 +1322,7 @@ private fun TabContent(
             onOpenCategory = { slug -> onOpenOverlay("category:$slug") },
         )
 
-        AppTab.Orders -> if(BuildConfig.QA_CATALOG_ONLY){
+        AppTab.Orders -> if(BuildConfig.PRIMARY_MARKETPLACE_MODE){
             val owner=sessionState.user?.takeIf{it.accountType=="marketplace"}?.id
             if(owner!=null)PrimaryOrdersReadScreen(owner,{onOpenOverlay("order:$it")},{onOpenTab(AppTab.Home)})
         }else OrdersScreen(
@@ -1344,7 +1344,7 @@ private fun TabContent(
             // nothing rather than an account that is not real.
             val user = sessionState.user
             if (user != null) {
-                if (BuildConfig.QA_CATALOG_ONLY && user.accountType != "marketplace") {
+                if (BuildConfig.PRIMARY_MARKETPLACE_MODE && user.accountType != "marketplace") {
                     Column(modifier = Modifier.fillMaxSize().padding(24.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                         Text(stringResource(if (user.accountType == "marketplace") R.string.qa_account_title else R.string.qa_provisional_account_title), style = MaterialTheme.typography.headlineSmall)
                         Text(user.name, style = MaterialTheme.typography.titleLarge)

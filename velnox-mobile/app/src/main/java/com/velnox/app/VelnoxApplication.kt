@@ -99,7 +99,7 @@ class VelnoxApplication : Application(), ImageLoaderFactory {
         val router = BackendEndpointRouter(client = sharedClient)
         backendRouter = router
 
-        val api: AuthApi = if (BuildConfig.QA_CATALOG_ONLY) MobileBrowserAuthApi(sharedClient) else AuthRemoteDataSource(client = sharedClient, router = router)
+        val api: AuthApi = if (BuildConfig.PRIMARY_MARKETPLACE_MODE) MobileBrowserAuthApi(sharedClient) else AuthRemoteDataSource(client = sharedClient, router = router)
         authApi = api
         googleClientId = GoogleClientIdSource(api)
 
@@ -118,9 +118,9 @@ class VelnoxApplication : Application(), ImageLoaderFactory {
         )
 
         customer = CustomerRepository(
-            api = if (BuildConfig.QA_CATALOG_ONLY) PrimaryCustomerApi(sharedClient) { session.state.user?.id } else CustomerRemoteDataSource(context = this, client = sharedClient, router = router),
+            api = if (BuildConfig.PRIMARY_MARKETPLACE_MODE) PrimaryCustomerApi(sharedClient) { session.state.user?.id } else CustomerRemoteDataSource(context = this, client = sharedClient, router = router),
             token = {
-                if (!BuildConfig.QA_CATALOG_ONLY) sessions.current()
+                if (!BuildConfig.PRIMARY_MARKETPLACE_MODE) sessions.current()
                 else if (session.state.user?.accountType == "marketplace") {
                     sessions.currentSession()?.takeIf {
                         it.backendFlavor == com.velnox.app.core.auth.PROVISIONAL_MOBILE_FLAVOR &&
@@ -129,9 +129,9 @@ class VelnoxApplication : Application(), ImageLoaderFactory {
                 } else null
             },
             onUnauthorized = { session.onUnauthorized() },
-            tokenRefresher = if (BuildConfig.QA_CATALOG_ONLY) null else refresher,
-            sessions = if (BuildConfig.QA_CATALOG_ONLY) null else sessions,
-            rejectChangedSession = BuildConfig.QA_CATALOG_ONLY,
+            tokenRefresher = if (BuildConfig.PRIMARY_MARKETPLACE_MODE) null else refresher,
+            sessions = if (BuildConfig.PRIMARY_MARKETPLACE_MODE) null else sessions,
+            rejectChangedSession = BuildConfig.PRIMARY_MARKETPLACE_MODE,
         )
     }
 

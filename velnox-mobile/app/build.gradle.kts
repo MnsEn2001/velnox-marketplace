@@ -13,9 +13,10 @@ android {
         applicationId = "com.velnox.app"
         minSdk = 26
         targetSdk = 35
-        versionCode = 10
-        versionName = "1.0.9"
-        buildConfigField("boolean", "QA_CATALOG_ONLY", "false")
+        versionCode = 11
+        versionName = "1.0.10"
+        // Primary marketplace identity/commerce for every install; server gates remain authoritative.
+        buildConfigField("boolean", "PRIMARY_MARKETPLACE_MODE", "true")
 
         // The deployed Velnox API. Primary target is Cloudflare Workers (velnox-api.ma0979354966-js91934.workers.dev),
         // without an unverified fallback host.
@@ -65,12 +66,11 @@ android {
 
     buildTypes {
         debug {
-            // The original release signer is not available. Keep test builds
-            // separate and keep the same local QA debug keystore on rebuild.
+            // Keep developer debug builds separate from the Velnox release app.
             applicationIdSuffix = ".qa"
             versionNameSuffix = "-qa"
             resValue("string", "app_name", "Velnox QA")
-            buildConfigField("boolean", "QA_CATALOG_ONLY", "true")
+            buildConfigField("boolean", "PRIMARY_MARKETPLACE_MODE", "true")
         }
         release {
             isMinifyEnabled = false

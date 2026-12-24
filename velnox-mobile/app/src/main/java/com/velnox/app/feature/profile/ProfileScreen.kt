@@ -169,7 +169,7 @@ fun ProfileScreen(
     val customerRepository = rememberCustomerRepository()
     val scope = rememberCoroutineScope()
     val snackbarHostState = remember { SnackbarHostState() }
-    val primary = com.velnox.app.BuildConfig.QA_CATALOG_ONLY && user.accountType == "marketplace"
+    val primary = com.velnox.app.BuildConfig.PRIMARY_MARKETPLACE_MODE && user.accountType == "marketplace"
     val primaryAvatar = user.avatar?.takeIf { primary && it.isNotBlank() }
     val primaryCover = user.coverUrl?.takeIf { primary && it.isNotBlank() }
     var avatarBytes by remember(user.id, primaryAvatar) { mutableStateOf<ByteArray?>(null) }

@@ -20,3 +20,10 @@ keystore.properties
 
 # Logs
 *.log
+
+# Release private material must never enter Git.
+*.p12
+*.jks
+*.keystore
+signing-password
+signing-bundle.json

@@ -365,7 +365,7 @@ private fun EditProfilePage() {
         onClick = {
             if (saving) {
                 // A save is already in flight.
-            } else if (!loaded && com.velnox.app.BuildConfig.QA_CATALOG_ONLY) {
+            } else if (!loaded && com.velnox.app.BuildConfig.PRIMARY_MARKETPLACE_MODE) {
                 errorMessage = context.getString(R.string.customer_error_server)
             } else if (name.isBlank()) {
                 errorMessage = context.getString(R.string.address_validation_error)
