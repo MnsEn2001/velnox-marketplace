@@ -4,6 +4,7 @@ import {
   useContext,
   useEffect,
   useMemo,
+  useRef,
   useState,
   type ReactNode,
 } from "react";
@@ -15,7 +16,8 @@ import {
   languageLabel,
   type Language,
 } from "./config";
-import { translations } from "./locales";
+import { cachedDictionary, fallbackDictionary, loadDictionary } from "./locales/runtime";
+import type { Dict } from "./locales/dictionary-types";
 
 export type TranslateVars = Record<string, string | number>;
 
@@ -76,19 +78,19 @@ function interpolate(raw: string, vars?: TranslateVars): string {
  * itself (never "undefined", never a crash). Missing keys are logged once in
  * development so gaps are caught early.
  */
-function makeT(lang: Language): TranslateFn {
+function makeT(dict: Dict): TranslateFn {
   const warned = new Set<string>();
   return (key, vars) => {
     const raw =
-      resolvePath(translations[lang], key) ??
-      resolvePath(translations[DEFAULT_LANGUAGE], key) ??
+      resolvePath(dict, key) ??
+      resolvePath(fallbackDictionary, key) ??
       key;
     if (raw === key && !warned.has(key)) {
       warned.add(key);
       if (import.meta.env.DEV) {
         // A value that exists but is not a string (e.g. a function) would also
         // land here — say which one it was instead of only "missing".
-        const node = resolveNode(translations[lang], key);
+        const node = resolveNode(dict, key);
         console.warn(
           node === undefined
             ? `[i18n] missing translation key: ${key}`
@@ -100,32 +102,63 @@ function makeT(lang: Language): TranslateFn {
   };
 }
 
-const fallbackT: TranslateFn = makeT(DEFAULT_LANGUAGE);
+const fallbackT: TranslateFn = makeT(fallbackDictionary);
 
 export function LanguageProvider({ children }: { children: ReactNode }) {
-  const [lang, setLangState] = useState<Language>(readStoredLanguage);
-
-  const setLang = useCallback((next: Language) => {
-    setLangState(next);
-    try {
-      localStorage.setItem(LANGUAGE_STORAGE_KEY, next);
-    } catch {
-      // storage unavailable — in-memory only
-    }
-  }, []);
+  const [initial] = useState<Language>(readStoredLanguage);
+  const [active,setActive] = useState<{lang:Language;dict:Dict}>(() => {
+    const cached = cachedDictionary(initial);
+    return cached ? {lang:initial,dict:cached} : {lang:DEFAULT_LANGUAGE,dict:fallbackDictionary};
+  });
+  const [initializing,setInitializing] = useState(() => !cachedDictionary(initial));
+  const [loadFailed,setLoadFailed] = useState(false);
+  const revision=useRef(0);
+  const alive=useRef(true);
 
   useEffect(() => {
-    try {
-      document.documentElement.lang = lang;
-    } catch {
-      // non-browser environment
+    alive.current=true;
+    const request=++revision.current;
+    const cached=cachedDictionary(initial);
+    if(cached){setActive({lang:initial,dict:cached});setInitializing(false);}
+    else{
+      // Render the chosen language atomically, not a flash of Thai mixed with
+      // another locale. A failed initial request retains a usable Thai fallback.
+      void loadDictionary(initial).then(dict=>{
+        if(alive.current&&request===revision.current)setActive({lang:initial,dict});
+      }).catch(()=>{if(alive.current&&request===revision.current)setLoadFailed(true);}).finally(()=>{
+        if(alive.current&&request===revision.current)setInitializing(false);
+      });
     }
-  }, [lang]);
+    return()=>{alive.current=false;revision.current++;};
+  },[initial]);
 
-  const t = useMemo(() => makeT(lang), [lang]);
-  const value = useMemo(() => ({ lang, setLang, t }), [lang, setLang, t]);
+  const setLang=useCallback((next:Language)=>{
+    if(!isLanguage(next))return;
+    const request=++revision.current;
+    setLoadFailed(false);
+    const apply=(dict:Dict)=>{
+      if(!alive.current||request!==revision.current)return;
+      setActive({lang:next,dict});setInitializing(false);
+      try{localStorage.setItem(LANGUAGE_STORAGE_KEY,next);}catch{/* storage unavailable */}
+    };
+    const cached=cachedDictionary(next);
+    if(cached){apply(cached);return;}
+    // Keep the currently rendered language until the selected dictionary is
+    // ready; missing network chunks never leave a partially translated screen.
+    void loadDictionary(next).then(apply).catch(()=>{if(alive.current&&request===revision.current){setInitializing(false);setLoadFailed(true);}});
+  },[]);
 
-  return <LanguageContext.Provider value={value}>{children}</LanguageContext.Provider>;
+  useEffect(()=>{
+    if(initializing)return;
+    try{document.documentElement.lang=active.lang;}catch{/* non-browser environment */}
+  },[active.lang,initializing]);
+
+  const t=useMemo(()=>makeT(active.dict),[active.dict]);
+  const value=useMemo(()=>({lang:active.lang,setLang,t}),[active.lang,setLang,t]);
+  return <LanguageContext.Provider value={value}>{initializing?
+    <div className="min-h-screen grid place-items-center" role="status" aria-busy="true" lang={initial}>
+      <span>{initial==="my"?"ဘာသာစကားကို ဖွင့်နေသည်":initial==="en"?"Loading language":"กำลังโหลดภาษา"}</span>
+    </div>:<>{loadFailed&&<p role="alert" className="bg-amber-50 px-3 py-2 text-center text-sm text-amber-900">{active.lang==="my"?"ဘာသာစကားကို ဖွင့်၍မရပါ။ ထပ်မံရွေးချယ်ပါ သို့မဟုတ် စာမျက်နှာကို ပြန်ဖွင့်ပါ။":active.lang==="en"?"Language could not be loaded. Try selecting it again or reload.":"โหลดภาษาไม่สำเร็จ กรุณาเลือกใหม่หรือรีเฟรชหน้าเว็บ"}</p>}{children}</>}</LanguageContext.Provider>;
 }
 
 /**
