@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:velshop_flutter/mobile_auth.dart';
 import 'package:velshop_flutter/primary_orders.dart';
+import 'package:velshop_flutter/primary_order_support.dart';
 
 const owner = '11111111-1111-4111-8111-111111111111',
     order = '22222222-2222-4222-8222-222222222222',
@@ -77,6 +78,67 @@ void main() {
             .containsKey('shippingAddress'),
         isFalse);
   });
+  testWidgets(
+      'case panel saves request only after exact owner reply and withdraws',
+      (tester) async {
+    final actions = <String>[];
+    var status = '';
+    messenger.setMockMethodCallHandler(MobileAuth.channel, (call) async {
+      final args = Map<String, dynamic>.from(call.arguments as Map);
+      expect(args['ownerId'], owner);
+      expect(args['orderId'], order);
+      final op = args['operation'] as String;
+      actions.add(op);
+      if (op == 'orderSupportRequest') {
+        expect(args['kind'], 'cancel');
+        expect(args['reason'], 'ordered_by_mistake');
+        status = 'requested';
+      }
+      if (op == 'orderSupportWithdraw') {
+        expect(args['requestId'], line);
+        status = 'withdrawn';
+      }
+      return {
+        'ownerId': owner,
+        'orderId': order,
+        'requestOnly': true,
+        'testOnly': false,
+        'paymentEnvironment': 'stripe_sandbox',
+        'canCancel': status.isEmpty,
+        'canReturn': false,
+        'items': status.isEmpty
+            ? []
+            : [
+                {
+                  'id': line,
+                  'kind': 'cancel',
+                  'reason': 'ordered_by_mistake',
+                  'status': status,
+                  'updatedAt': '2026-12-24T00:00:00Z'
+                }
+              ]
+      };
+    });
+    await tester.pumpWidget(const MaterialApp(
+        home: Scaffold(
+            body: SingleChildScrollView(
+                child: PrimaryOrderSupportPanel(owner: owner, order: order)))));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('ขอยกเลิกคำสั่งซื้อ'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byType(DropdownButton<String>));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('สั่งซื้อผิด').last);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('ส่งคำขอ'));
+    await tester.pumpAndSettle();
+    expect(find.text('รอรับทราบ'), findsOneWidget);
+    await tester.tap(find.text('ถอนคำขอ'));
+    await tester.pumpAndSettle();
+    expect(find.text('ถอนคำขอแล้ว'), findsOneWidget);
+    expect(actions,
+        ['orderSupport', 'orderSupportRequest', 'orderSupportWithdraw']);
+  });
   testWidgets('renders owned order list and read-only detail', (tester) async {
     final ops = <String>[];
     messenger.setMockMethodCallHandler(MobileAuth.channel, (call) async {
@@ -90,6 +152,19 @@ void main() {
           'items': [fixture()],
           'nextCursor': null
         };
+      if (args['operation'] == 'orderSupport') {
+        expect(args['orderId'], order);
+        return {
+          'ownerId': owner,
+          'orderId': order,
+          'testOnly': false,
+          'requestOnly': true,
+          'paymentEnvironment': 'stripe_sandbox',
+          'canCancel': true,
+          'canReturn': false,
+          'items': []
+        };
+      }
       expect(args['id'], order);
       return {'ownerId': owner, 'testOnly': false, 'order': fixture()};
     });
@@ -101,6 +176,6 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('Test product'), findsOneWidget);
     expect(find.text('ยกเลิกคำสั่งซื้อ'), findsNothing);
-    expect(ops, ['primaryOrders', 'primaryOrder']);
+    expect(ops, ['primaryOrders', 'primaryOrder', 'orderSupport']);
   });
 }

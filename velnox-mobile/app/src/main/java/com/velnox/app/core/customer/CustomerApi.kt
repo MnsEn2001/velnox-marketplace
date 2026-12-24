@@ -64,6 +64,7 @@ interface CustomerApi {
 
     suspend fun primaryOrders(token:String,cursor:String?=null):CustomerResult<PrimaryOrderPage> = CustomerResult.Failed(CustomerError.Server)
     suspend fun primaryOrder(token:String,id:String):CustomerResult<PrimaryOrderRead> = CustomerResult.Failed(CustomerError.Server)
+    suspend fun primaryOrderSupport(token:String,owner:String,order:String,action:PrimarySupportAction?=null):CustomerResult<PrimarySupportData> = CustomerResult.Failed(CustomerError.Server)
 
     suspend fun primaryWishlist(token:String,owner:String,cursor:String?):CustomerResult<PrimaryWishlistPage> = CustomerResult.Failed(CustomerError.Server)
     suspend fun primaryWishlistSet(token:String,owner:String,productId:String,saved:Boolean):CustomerResult<Boolean> = CustomerResult.Failed(CustomerError.Server)

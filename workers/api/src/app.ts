@@ -1,3 +1,4 @@
+import {primaryOrderSupportRoutes} from "./routes/primary-order-support.js";
 import { Hono } from "hono";
 import { cors } from "hono/cors";
 import { bodyLimit } from "hono/body-limit";
@@ -82,6 +83,7 @@ export function createApplication() {
       const primaryProductMedia=(c.env?.PRIMARY_PRODUCT_MEDIA_ENABLED==="1"&&/^\/api\/primary-product-media\/seller\/[a-f0-9-]{36}(?:\/[a-f0-9-]{36}(?:\/primary)?)?$/.test(path))||(c.env?.PRIMARY_PUBLIC_PRODUCT_MEDIA_ENABLED==="1"&&/^\/api\/primary-product-media\/public\/[a-f0-9-]{36}$/.test(path));
       const primaryWishlist=c.env?.AUTH_PRIMARY_MARKETPLACE_ENABLED==="1"&&c.env?.PRIMARY_WISHLIST_ENABLED==="1"&&/^\/api\/primary-wishlist\/(?:web|mobile)\/items(?:\/(?:state|[a-f0-9-]{36}))?$/.test(path);
       const primaryChat=c.env?.AUTH_PRIMARY_MARKETPLACE_ENABLED==="1"&&c.env?.PRIMARY_CHAT_ENABLED==="1"&&/^\/api\/primary-chat\/(?:web|mobile|seller-web)\/threads(?:\/(?:start|[a-f0-9-]{36}\/messages))?$/.test(path);
+      const primarySupport=c.env?.AUTH_PRIMARY_MARKETPLACE_ENABLED==="1"&&c.env?.PRIMARY_ORDER_READ_ENABLED==="1"&&/^\/api\/primary-order-support\/(?:web|mobile|seller-web)\/order-support\/[a-f0-9-]{36}$/.test(path);
       const primaryOrderReads=c.env?.AUTH_PRIMARY_MARKETPLACE_ENABLED==="1"&&c.env?.PRIMARY_ORDER_READ_ENABLED==="1"&&/^\/api\/primary-orders\/(?:web|mobile|seller-web)\/(?:orders(?:\/[a-f0-9-]{36})?|order-credits)$/.test(path);
       const primaryCheckout=c.env?.PRIMARY_CHECKOUT_RECONCILE_ENABLED==="1"&&
         (/^\/api\/primary-checkout\/(?:stripe\/webhook|(?:web|mobile)\/order)$/.test(path)||
@@ -89,7 +91,7 @@ export function createApplication() {
       const testPurchase=c.env?.PRIMARY_TEST_PURCHASE_RECONCILE_ENABLED==="1"&&
         (/^\/api\/primary-test-purchase\/(?:stripe\/webhook|(?:web|mobile)\/receipt)$/.test(path)||
          c.env?.AUTH_PRIMARY_MARKETPLACE_ENABLED==="1"&&c.env?.PRIMARY_TEST_PURCHASE_ENABLED==="1"&&/^\/api\/primary-test-purchase\/(?:web|mobile)\/(?:status|issue|start)$/.test(path));
-      if(!buyerNotifications&&!sellerNotifications&&!testPurchase&&!health&&!auth&&!primaryProductMedia&&!primaryWishlist&&!primaryChat&&!primaryOrderReads&&!primaryCheckout&&!primaryDelivery&&!primarySellerFulfillment&&!primarySeller&&!primaryProfile&&!primaryBuyer&&!provisionalSeller&&!provisionalSandbox&&!provisional&&!buyerMobile&&!buyerProfile&&!buyerCheckout&&!buyerDelivery&&!buyerCartAddress)return c.json({success:false,error:{code:"UNAVAILABLE",message:"This route is not enabled."}},503);
+      if(!primarySupport&&!buyerNotifications&&!sellerNotifications&&!testPurchase&&!health&&!auth&&!primaryProductMedia&&!primaryWishlist&&!primaryChat&&!primaryOrderReads&&!primaryCheckout&&!primaryDelivery&&!primarySellerFulfillment&&!primarySeller&&!primaryProfile&&!primaryBuyer&&!provisionalSeller&&!provisionalSandbox&&!provisional&&!buyerMobile&&!buyerProfile&&!buyerCheckout&&!buyerDelivery&&!buyerCartAddress)return c.json({success:false,error:{code:"UNAVAILABLE",message:"This route is not enabled."}},503);
       if(auth&&!["GET","OPTIONS"].includes(c.req.method)&&!origin)
         return c.json({success:false,error:{code:"FORBIDDEN",message:"Trusted origin is required."}},403);
       if(auth&&c.req.method!=="OPTIONS")c.header("Cache-Control","no-store");
@@ -164,6 +166,7 @@ export function createApplication() {
   app.route("/api/primary-delivery",primaryDeliveryPreviewRoutes);
   app.route("/api/primary-product-media",primaryProductMediaRoutes);
   app.route("/api/primary-orders",primaryOrderReadRoutes);
+  app.route("/api/primary-order-support",primaryOrderSupportRoutes);
   app.route("/api/primary-chat",primaryChatRoutes);
   app.route("/api/primary-wishlist",primaryWishlistRoutes);
   app.route("/api/primary-checkout",primaryCheckoutRoutes);

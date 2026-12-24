@@ -106,6 +106,7 @@ fun PrimaryOrderDetailReadScreen(owner:String,orderId:String,onBack:()->Unit){
                         Text(satangText(line.subtotalSatang))
                     }}}
                     item{Text("ค่าจัดส่ง: "+satangText(value.shippingSatang));Text("ส่วนลด: "+satangText(value.discountSatang));Text("ยอดรวม: "+satangText(value.totalSatang),style=MaterialTheme.typography.titleLarge)}
+                    item{PrimaryOrderSupportCard(owner,value.id)}
                 }
             }
         }

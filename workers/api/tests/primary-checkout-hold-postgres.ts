@@ -3,6 +3,8 @@ import { readdirSync, readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { randomUUID, randomBytes, createHash, createHmac } from "node:crypto";
 import {Hono} from "hono";
+import {createPrimaryOrderSupportRoutes} from "../src/routes/primary-order-support.ts";
+import {primaryOrderSupportGateway} from "../../../packages/shared/cloudflare/primary-order-support-gateway.mjs";
 import {createPrimaryTestPurchaseRoutes,testPurchaseRoleScoped} from "../src/routes/primary-test-purchase.ts";
 import {primaryTestPurchaseGateway} from "../../../packages/shared/cloudflare/primary-test-purchase-gateway.mjs";
 import type {IDatabaseClient} from "../src/core/database/db-client.ts";
@@ -199,6 +201,62 @@ try{
  assert.equal(sellerActivity.length,1);assert.equal(sellerActivity[0].kind,"order");
  assert.equal((await owner.query("SELECT * FROM velnox_marketplace_auth.seller_notification_events($1,$2)",[first.u,second.shop])).rowCount,0);
  console.log("PASS primary Sandbox order activity derived with buyer isolation and no shipping/payment details");
+ // Real primary orders only: submission and acknowledgement have no payment,
+ // reservation, fulfillment or order status side effects.
+ await owner.query(readFileSync(migrations+"/0068_primary_order_support_requests.sql","utf8"));
+ await owner.query("CREATE ROLE velnox_order_support_fixture LOGIN; GRANT USAGE ON SCHEMA velnox_marketplace_auth TO velnox_order_support_fixture; GRANT EXECUTE ON FUNCTION velnox_marketplace_auth.primary_order_support(text,text,uuid,uuid,text,text,text,uuid) TO velnox_order_support_fixture");
+ const supportDb=new Pool({...dbConfig,user:"velnox_order_support_fixture"});
+ try{
+  const order=(await one("SELECT id FROM public.orders WHERE user_id=$1 AND shop_id=$2",[a.id,first.shop])).id;
+  const secondOrder=(await one("SELECT id FROM public.orders WHERE user_id=$1 AND shop_id=$2",[a.id,second.shop])).id;
+  const sellerRaw=randomBytes(32).toString("hex"),sellerDigest=createHash("sha256").update(sellerRaw).digest("hex");
+  const seller2Raw=randomBytes(32).toString("hex"),seller2Digest=createHash("sha256").update(seller2Raw).digest("hex");
+  await owner.query("INSERT INTO velnox_marketplace_auth.credentials(user_id,password_hash) VALUES($1,$3),($2,$3)",[first.u,second.u,passwordHash]);
+  await owner.query("INSERT INTO velnox_marketplace_auth.sessions(token_hash,user_id,surface) VALUES($1,$2,'seller-web'),($3,$4,'seller-web')",[sellerDigest,first.u,seller2Digest,second.u]);
+  const mRaw=randomBytes(32).toString("hex"),mDigest=createHash("sha256").update(mRaw).digest("hex");
+  assert((await one("SELECT velnox_marketplace_auth.issue_session($1,$2,$3,'mobile') ok",[a.id,passwordHash,mDigest])).ok);
+  const db:IDatabaseClient={async query<T>(sql:string,params?:unknown[]){const r=await supportDb.query(sql,params);return {rows:r.rows as T[],rowCount:r.rowCount??0};},async transaction(){throw Error("Unexpected transaction");}};
+  const api=new Hono();api.route("/api/primary-order-support",createPrimaryOrderSupportRoutes({database:()=>db}));
+  const env={AUTH_PRIMARY_MARKETPLACE_ENABLED:"1",PRIMARY_ORDER_READ_ENABLED:"1",AUTH_PROVISIONAL_DATABASE_URL:"fixture"};
+  const gatewayEnv={PRIMARY_ORDER_READ_ENABLED:"1",VELNOX_API:{fetch:(r:Request)=>api.fetch(r,env)}};
+  const callSupport=(surface:string,raw:string,expected:string,oid=order,body?:unknown)=>{
+   const seller=surface==="seller-web",mobile=surface==="mobile",site=seller?"https://velseller.pages.dev":"https://velshop.pages.dev";
+   const path=seller?"/api/auth/provisional-seller/order-support/":"/api/"+(mobile?"mobile-auth":"auth")+"/provisional/commerce/order-support/";
+   return primaryOrderSupportGateway({request:new Request(site+path+oid,{method:body?"POST":"GET",headers:{
+    ...(mobile?{Authorization:"Bearer "+raw}:{Origin:site,Cookie:(seller?"velnox_provisional_seller":"velnox_provisional")+"="+raw}),
+    "X-Velnox-Support-Owner":expected,...(body?{"Content-Type":"application/json"}:{})},body:body?JSON.stringify(body):undefined}),env:gatewayEnv});
+  };
+  const before=(await one("SELECT status,payment_status,total_amount FROM public.orders WHERE id=$1",[order]));
+  const read=await callSupport("web",a.raw,a.id);assert.equal(read.status,200);assert.equal((await read.json()).data.canCancel,true);
+  assert.equal((await callSupport("web",b.raw,b.id)).status,404);
+  assert.equal((await callSupport("web",b.raw,a.id)).status,403);
+  assert.equal((await callSupport("seller-web",seller2Raw,second.shop)).status,404);
+  assert.equal((await callSupport("seller-web",sellerRaw,second.shop)).status,403);
+  assert.equal((await callSupport("web",a.raw,a.id,order,{action:"request",kind:"return",reason:"wrong_item"})).status,409);
+  const payload={action:"request",kind:"cancel",reason:"ordered_by_mistake"};
+  assert.equal((await callSupport("seller-web",sellerRaw,first.shop,order,payload)).status,403);
+  const [c1,c2]=await Promise.all([callSupport("web",a.raw,a.id,order,payload),callSupport("mobile",mRaw,a.id,order,payload)]);
+  assert.equal(c1.status,200);assert.equal(c2.status,200);
+  const case1=(await c1.json()).data,case2=(await c2.json()).data;
+  assert.equal(case1.items[0].id,case2.items[0].id);assert.equal(case1.requestOnly,true);assert.equal(case1.canCancel,false);
+  const requestId=case1.items[0].id;
+  assert.equal((await callSupport("web",a.raw,a.id,order,{...payload,reason:"other"})).status,409);
+  assert.equal((await callSupport("seller-web",sellerRaw,first.shop,secondOrder,{action:"acknowledge",requestId})).status,404);
+  assert.equal((await callSupport("web",a.raw,a.id,order,{action:"acknowledge",requestId})).status,403);
+  const ack=await callSupport("seller-web",sellerRaw,first.shop,order,{action:"acknowledge",requestId});assert.equal(ack.status,200);
+  assert.equal((await ack.json()).data.items[0].status,"acknowledged");
+  assert.equal((await callSupport("seller-web",sellerRaw,first.shop,order,{action:"acknowledge",requestId})).status,200);
+  const withdraw=await callSupport("mobile",mRaw,a.id,order,{action:"withdraw",requestId});assert.equal(withdraw.status,200);assert.equal((await withdraw.json()).data.items[0].status,"withdrawn");
+  assert.equal((await callSupport("seller-web",sellerRaw,first.shop,order,{action:"acknowledge",requestId})).status,409);
+  assert.equal((await callSupport("web",a.raw,a.id,order,payload)).status,409);
+  assert.equal(Number((await one("SELECT count(*) FROM velnox_marketplace_auth.primary_order_support_events WHERE request_id=$1",[requestId])).count),3);
+  assert.deepEqual((await one("SELECT status,payment_status,total_amount FROM public.orders WHERE id=$1",[order])),before);
+  assert.equal(Number((await one("SELECT count(*) FROM public.payments WHERE user_id=$1 AND status='pending'",[a.id])).count),2);
+  await assert.rejects(supportDb.query("SELECT * FROM public.orders"),/permission denied/);
+  await assert.rejects(supportDb.query("SELECT * FROM velnox_marketplace_auth.primary_order_support_requests"),/permission denied/);
+  console.log("PASS real primary order support: buyer/mobile request, exact seller acknowledgment, idempotency, audit and zero financial side effects");
+ }finally{await supportDb.end();}
+
 
  assert.equal(Number((await one("SELECT count(*) FROM public.order_buyer_delivery WHERE quote_id=$1 AND selected_by_user_id=$2",[q.quoteId,a.id])).count),2);
  assert.equal((await one("SELECT reserved_quantity FROM public.products WHERE id=$1",[first.p])).reserved_quantity,2);
