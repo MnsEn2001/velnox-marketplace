@@ -71,6 +71,24 @@ try{
  assert.deepEqual(aList.map((p:any)=>p.id),[id]);
  const secondList=(await (await call("products",a.seller,"GET",undefined,origin,"velnox_provisional_seller",secondShop)).json()).data;
  assert.deepEqual(secondList.map((p:any)=>p.id),[alt.id]);
+ assert.match(alt.revision,/^[a-f0-9]{64}$/);
+ const details={revision:alt.revision,categoryId:categories[0].id,name:"Updated fixture draft",description:"Updated",priceBaht:180,originalPriceBaht:200};
+ const editPath="products/"+alt.id+"/details";
+ assert.equal((await call(editPath,a.seller,"PATCH",details)).status,404);
+ assert.equal((await call(editPath,b.seller,"PATCH",details,origin,"velnox_provisional_seller",secondShop)).status,404);
+ assert.equal((await call(editPath,a.seller,"PATCH",{...details,priceBaht:180.25},origin,"velnox_provisional_seller",secondShop)).status,400);
+ const edited=await call(editPath,a.seller,"PATCH",details,origin,"velnox_provisional_seller",secondShop);
+ assert.equal(edited.status,200);
+ const metadata=(await edited.json()).data;
+ assert.equal(metadata.name,details.name);assert.equal(metadata.price,180);assert.equal(metadata.originalPrice,200);assert.equal(metadata.inventory.quantity,10);assert.notEqual(metadata.revision,alt.revision);
+ assert.equal((await call(editPath,a.seller,"PATCH",details,origin,"velnox_provisional_seller",secondShop)).status,409);
+ const both=await Promise.all([call(editPath,a.seller,"PATCH",{...details,revision:metadata.revision,name:"Race one"},origin,"velnox_provisional_seller",secondShop),
+ call(editPath,a.seller,"PATCH",{...details,revision:metadata.revision,name:"Race two"},origin,"velnox_provisional_seller",secondShop)]);
+ assert.deepEqual(both.map(r=>r.status).sort(),[200,409]);
+ const latest=(await both.find(r=>r.status===200)!.json()).data;
+ await pgClient.query("INSERT INTO public.product_variants(product_id,name,price,stock) VALUES($1,'fixture variant',18000,1)",[alt.id]);
+ assert.equal((await call(editPath,a.seller,"PATCH",{...details,revision:latest.revision},origin,"velnox_provisional_seller",secondShop)).status,409);
+
  assert.equal((await call("products/"+id+"/stock",a.seller,"PATCH",{totalQuantity:5},origin,"velnox_provisional_seller",secondShop)).status,404);
  assert.equal((await call("products/"+id+"/submit-review",a.seller,"POST",undefined,origin,"velnox_provisional_seller",secondShop)).status,404);
  assert.equal(item.status,"draft");assert.equal(item.price,179);assert.equal(item.inventory.quantity,10);
@@ -88,6 +106,7 @@ try{
  const queued=await call(submit,a.seller,"POST");
  assert.equal(queued.status,200);assert.equal((await queued.json()).data.status,"pending_review");
  assert.equal((await call(submit,a.seller,"POST")).status,409);
+ assert.equal((await call("products/"+id+"/details",a.seller,"PATCH",{...details,revision:item.revision})).status,409);
  assert.equal((await call("products/"+id+"/stock",a.seller,"PATCH",{totalQuantity:15})).status,409);
  assert.equal((await pgClient.query("SELECT price,status FROM public.products WHERE id=$1",[id])).rows[0].price,"17900");
  assert.equal((await pgClient.query("SELECT count(*)::int count FROM public.products WHERE status='published'")).rows[0].count,0);
