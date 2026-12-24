@@ -1,0 +1,1 @@
+export function primaryTestPurchaseGateway(context: {request: Request;env: {VELNOX_API?: {fetch(request: Request): Promise<Response>};PRIMARY_TEST_PURCHASE_ENABLED?: string;PRIMARY_TEST_PURCHASE_RECONCILE_ENABLED?: string}}): Promise<Response>;

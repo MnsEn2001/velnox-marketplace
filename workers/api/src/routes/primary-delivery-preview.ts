@@ -2,7 +2,7 @@ import {Hono} from "hono";
 import {bodyLimit} from "hono/body-limit";
 import {createNeonClient,type IDatabaseClient} from "../core/database/db-client.js";
 import {hashToken} from "../core/security/password.js";
-import {parseQuoteRequest} from "../modules/shipping/buyer-shipping.js";
+import {parseQuoteRequest,parseTestQuoteRequest} from "../modules/shipping/buyer-shipping.js";
 import type {Bindings,Variables} from "../types.js";
 const site="https://velshop.pages.dev",headers={"Cache-Control":"private, no-store","Referrer-Policy":"no-referrer","X-Content-Type-Options":"nosniff"};
 const fail=(status:number,code:string)=>Response.json({success:false,error:{code,message:"Delivery preview unavailable."}},{status,headers});
@@ -30,7 +30,7 @@ export function createPrimaryDeliveryPreviewRoutes({database=(env:Bindings)=>cre
   }else return fail(404,"NOT_FOUND");
   if(!token)return fail(401,"UNAUTHORIZED");
   if(!/^application\/json(?:\s*;|$)/i.test(c.req.header("Content-Type")??""))return fail(415,"VALIDATION_ERROR");
-  const checked=parseQuoteRequest(await c.req.json().catch(()=>null));
+  const checked=(isTest?parseTestQuoteRequest:parseQuoteRequest)(await c.req.json().catch(()=>null));
   if(!checked.success)return fail(400,"VALIDATION_ERROR");
   const r=checked.data;
   try{

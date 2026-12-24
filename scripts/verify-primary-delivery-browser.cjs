@@ -8,7 +8,8 @@ const u="30000000-0000-4000-8000-000000000001",ad="30000000-0000-4000-8000-00000
 async function main(){
  const browser=await chromium.launch({executablePath:process.env.CHROMIUM_EXECUTABLE||undefined,args:["--no-sandbox"]});
  const context=await browser.newContext({viewport:{width:390,height:844},serviceWorkers:"block"});
- let requests=[],unexpected=[],noOffers=false,buyNow=false,reviewEnabled=false;
+ let requests=[],unexpected=[],noOffers=false,buyNow=false,reviewEnabled=false,testPaymentReady=false,testIssues=[],testStarts=[],testReceipts=[],failIssue=true;
+ const batch="30000000-0000-4000-8000-000000000009",batchData={id:batch,amountSatang:23600,expiresAt:"2030-01-01T00:00:00Z",status:"reserved",testOnly:true,shippingEnvironment:"simulation",paymentEnvironment:"stripe_sandbox",currency:"THB",fulfillable:false};
  try{
   await context.route("**/*",async route=>{
    const req=route.request(),url=new URL(req.url());
@@ -34,6 +35,24 @@ async function main(){
     return json({method:"buyer_selected_carrier",previewOnly:true,checkoutReady:false,quoteId:null,testOnly:false,currency:"THB",
      subtotal:"200.70",shippingTotal:selected?"30.00":null,discount:selected?"0.70":null,total:selected?"230.00":null,
      shops:[{shopId:shop,shopName:"Fixture shop",selectedOfferId:selected?offer:null,options:[{offerId:offer,carrierName:"Fixture Carrier",serviceName:"Standard",fee:"30.00",minDays:1,maxDays:3,testOnly:false}]}]});
+   }
+   if(url.pathname.startsWith("/api/auth/provisional/commerce/test-purchase/")){
+    const op=url.pathname.split("/").pop();assert.equal(req.headers()["x-velnox-test-purchase-owner"],u);
+    if(op==="status")return json({...batchData,enabled:testPaymentReady});
+    assert.equal(testPaymentReady,true);
+    const input=req.postDataJSON();
+    if(op==="issue"){
+     testIssues.push(input);assert.equal(input.confirmSimulation,true);assert.equal(input.confirmedAmountSatang,23600);
+     assert.equal(input.addressId,ad);assert.deepEqual(input.buyNow,{productId:product,variantId:null,quantity:2});
+     assert.deepEqual(input.selections,[{shopId:shop,offerId:"40000000-0000-4000-8000-000000000001"}]);
+     if(failIssue){failIssue=false;return route.abort();}
+     if(testIssues.length===3)return json({...batchData,status:"paid"});
+     if(testIssues.length===4){assert.equal(input.requestId,batch);return json({...batchData,status:"paid",id:"30000000-0000-4000-8000-000000000012"});}
+     return json(batchData);
+    }
+    if(op==="start"){testStarts.push(input);assert.deepEqual(input,{batchId:batch,confirmSimulation:true});return json({...batchData,status:"processing",checkoutUrl:null});}
+    if(op==="receipt"){testReceipts.push(input);assert.deepEqual(input,{batchId:batch});return json({...batchData,status:"paid"});}
+    throw Error("Unexpected test operation");
    }
    if(url.pathname.startsWith("/api/")){
     if(req.method()!=="GET"&&/\b(order|orders|checkout|payment|payments|stripe|cart)\b/.test(url.pathname))unexpected.push(url.pathname);
@@ -79,8 +98,40 @@ async function main(){
   for(const width of [320,390,768,1440]){await page.setViewportSize({width,height:844});assert(await page.locator("html").evaluate(el=>el.scrollWidth<=el.clientWidth+1),"test mode overflow "+width)}
   await toggle.uncheck();await page.getByText("ยังไม่มีค่าจัดส่งจริงที่รองรับที่อยู่นี้",{exact:true}).waitFor();
   assert.equal(await page.getByText("฿236",{exact:true}).count(),0);
+  testPaymentReady=true;await page.reload();
+  await page.getByText("ยังไม่มีค่าจัดส่งจริงที่รองรับที่อยู่นี้",{exact:true}).waitFor();
+  await toggle.check();await page.getByText("ขนส่งจำลอง (ทดสอบ)",{exact:false}).first().waitFor();
+  await page.getByRole("radio").last().check();await page.getByText("฿236",{exact:true}).waitFor();
+  const testPay=page.getByRole("button",{name:"ชำระเงินทดสอบ (ไม่จัดส่งจริง)",exact:true});
+  await testPay.waitFor();assert(await testPay.isDisabled());
+  for(const width of [320,390,768,1440]){await page.setViewportSize({width,height:844});assert(await page.locator("html").evaluate(el=>el.scrollWidth<=el.clientWidth+1),"test payment overflow "+width)}
+  await page.getByRole("checkbox",{name:"ฉันยืนยันยอดชำระเงินทดสอบและเข้าใจว่าจะไม่จัดส่งสินค้าจริง"}).check();
+  await testPay.click();await page.getByText("ยังเปิดการชำระเงินทดสอบไม่ได้",{exact:false}).waitFor();
+  assert.equal(testIssues.length,1);assert.equal(testStarts.length,0);
+  // Reload after ambiguous issue. Selection/consent must be explicit again, but request ID stable.
+  await page.reload();await toggle.check();await page.getByText("ขนส่งจำลอง (ทดสอบ)",{exact:false}).first().waitFor();
+  await page.getByRole("radio").last().check();await page.getByText("฿236",{exact:true}).waitFor();
+  await testPay.waitFor();assert(await testPay.isDisabled());
+  await page.getByRole("checkbox",{name:"ฉันยืนยันยอดชำระเงินทดสอบและเข้าใจว่าจะไม่จัดส่งสินค้าจริง"}).check();
+  await testPay.click();await page.waitForURL("**/checkout/return?testBatchId="+batch);
+  await page.getByText("ชำระเงินทดสอบสำเร็จ",{exact:true}).waitFor();await page.getByText("ยอดทดสอบ ฿236",{exact:true}).waitFor();
+  assert.equal(testIssues.length,2);assert.equal(testIssues[0].requestId,testIssues[1].requestId);assert.equal(testStarts.length,1);assert.equal(testReceipts.length,1);
+  assert.equal(await page.getByRole("link",{name:"ไปที่คำสั่งซื้อ"}).count(),0);
+  await page.goto(origin+"/checkout/return?testBatchId="+batch+"&batchId="+batch);
+  await page.getByText("ไม่สามารถตรวจสอบรายการทดสอบนี้ได้",{exact:true}).waitFor();
+  assert.equal(testReceipts.length,1);
+  await page.goto(origin+"/checkout");
+  await page.evaluate(({product})=>history.replaceState({usr:{buyNow:true,buyNowProductId:product,buyNowVariantId:null,buyNowQty:2,buyNowItem:{id:"buy-now-fixture",productId:product,variantId:null,name:"Original buy now item",unit:"piece",price:100.35,qty:2,stock:10,shopName:"Fixture shop"}},key:"buy-now-fixture",idx:0},"","/checkout"),{product});
+  await page.reload();await toggle.check();await page.getByText("ขนส่งจำลอง (ทดสอบ)",{exact:false}).first().waitFor();
+  await page.getByRole("radio").last().check();await page.getByText("฿236",{exact:true}).waitFor();
+  await page.getByRole("checkbox",{name:"ฉันยืนยันยอดชำระเงินทดสอบและเข้าใจว่าจะไม่จัดส่งสินค้าจริง"}).check();
+  await testPay.click();const repeat=page.getByRole("button",{name:"เริ่มรายการทดสอบใหม่"});await repeat.waitFor();
+  assert.equal(testIssues[2].requestId,testIssues[1].requestId);
+  await repeat.click();await testPay.waitFor();assert(await testPay.isDisabled());assert.equal(testReceipts.length,2);
+  await page.getByRole("checkbox",{name:"ฉันยืนยันยอดชำระเงินทดสอบและเข้าใจว่าจะไม่จัดส่งสินค้าจริง"}).check();
+  await testPay.click();await repeat.waitFor();assert.equal(testIssues[3].requestId,batch);assert.equal(testStarts.length,1);
   assert.deepEqual(unexpected,[]);
-  console.log("PASS built VelShop checkout UI in Chromium, synthetic canonical API fixture: selected carrier, exact server total, payment disabled, four widths, original buy-now display retained when no genuine rate, actual server priced review when no genuine rates, no false payable total and no other commerce mutations");
+  console.log("PASS built VelShop checkout UI in Chromium, synthetic canonical API fixture: selected carrier, exact server total, payment disabled, four widths, original buy-now display retained when no genuine rate, actual server priced review when no genuine rates, no false payable total, explicit test payment consent, same request ID after ambiguous issue and reload, isolated receipt, mixed return rejection, no other commerce mutations");
  }finally{await browser.close();}
 }
 main().catch(error=>{console.error(error.message);process.exitCode=1});

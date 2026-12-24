@@ -30,7 +30,7 @@ export default function ShopWishlist() {
   }, []);
 
   const handleRemove = async (row: WishlistRow) => {
-    if(busyId)return;
+    if(busyId||!wishlist.writable)return;
     try {
       await wishlist.change(row.productId,false);
       toast.success(t("wishlist.removed"));
@@ -80,6 +80,7 @@ export default function ShopWishlist() {
           </p>
           <h1 className="mt-1 text-2xl font-bold tracking-tight text-slate-900 sm:text-3xl">{t("wishlist.title")}</h1>
           <p className="mt-1.5 text-sm text-slate-500">{t("wishlist.desc")}</p>
+          {wishlist.primary&&items&&!wishlist.writable&&<p role="status" className="mt-2 text-sm text-slate-600">{lang==="th"?"ดูรายการที่บันทึกไว้ได้ แต่ยังไม่เปิดแก้ไข":"Saved items are available to view; editing is not enabled."}</p>}
         </div>
 
         {items === null && !error ? (
@@ -127,7 +128,7 @@ export default function ShopWishlist() {
                 <div key={row.id} className="flex flex-col justify-between rounded-xl border border-slate-200 bg-white p-3">
                   <span className="flex aspect-square items-center justify-center bg-slate-50"><ImageOff className="size-7 text-slate-300"/></span>
                   <p className="mt-2 text-sm font-medium">{lang==="th"?"สินค้าไม่พร้อมใช้งาน":"Product unavailable"}</p>
-                  <Button variant="ghost" size="icon" className="mt-2 size-7 text-slate-500" disabled={!!busyId} aria-label={lang==="th"?"ลบสินค้าที่ไม่พร้อมใช้งาน":"Remove unavailable item"} onClick={()=>void handleRemove(row)}><Trash2 className="size-4"/></Button>
+                  <Button variant="ghost" size="icon" className="mt-2 size-7 text-slate-500" disabled={!!busyId||!wishlist.writable} aria-label={lang==="th"?"ลบสินค้าที่ไม่พร้อมใช้งาน":"Remove unavailable item"} onClick={()=>void handleRemove(row)}><Trash2 className="size-4"/></Button>
                 </div>
               );
               const imageUrl = row.productImageUrl && !failedImages.has(row.productImageUrl)
@@ -203,7 +204,7 @@ export default function ShopWishlist() {
                           size="icon"
                           className="size-7 rounded-sm text-slate-400 hover:bg-rose-50 hover:text-rose-500"
                           onClick={() => void handleRemove(row)}
-                          disabled={!!busyId}
+                          disabled={!!busyId||!wishlist.writable}
                           aria-label={t("wishlist.ariaRemove", { name: row.productName })}
                         >
                           {busyId === row.productId ? (

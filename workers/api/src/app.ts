@@ -20,6 +20,7 @@ import { primaryBuyerProfileRoutes } from "./routes/primary-buyer-profile.js";
 import { primaryWishlistRoutes } from "./routes/primary-wishlist.js";
 import { primaryChatRoutes } from "./routes/primary-chat.js";
 import { primaryOrderReadRoutes } from "./routes/primary-order-reads.js";
+import { primaryTestPurchaseRoutes } from "./routes/primary-test-purchase.js";
 import { primaryCheckoutRoutes } from "./routes/primary-checkout.js";
 import { primaryDeliveryPreviewRoutes } from "./routes/primary-delivery-preview.js";
 import { primaryBuyerCartAddressRoutes } from "./routes/primary-buyer-cart-address.js";
@@ -81,7 +82,10 @@ export function createApplication() {
       const primaryCheckout=c.env?.PRIMARY_CHECKOUT_RECONCILE_ENABLED==="1"&&
         (/^\/api\/primary-checkout\/(?:stripe\/webhook|(?:web|mobile)\/order)$/.test(path)||
          c.env?.AUTH_PRIMARY_MARKETPLACE_ENABLED==="1"&&c.env?.PRIMARY_CHECKOUT_ENABLED==="1"&&/^\/api\/primary-checkout\/(?:web|mobile)\/(?:status|quote|start)$/.test(path));
-      if(!health&&!auth&&!primaryProductMedia&&!primaryWishlist&&!primaryChat&&!primaryOrderReads&&!primaryCheckout&&!primaryDelivery&&!primarySellerFulfillment&&!primarySeller&&!primaryProfile&&!primaryBuyer&&!provisionalSeller&&!provisionalSandbox&&!provisional&&!buyerMobile&&!buyerProfile&&!buyerCheckout&&!buyerDelivery&&!buyerCartAddress)return c.json({success:false,error:{code:"UNAVAILABLE",message:"This route is not enabled."}},503);
+      const testPurchase=c.env?.PRIMARY_TEST_PURCHASE_RECONCILE_ENABLED==="1"&&
+        (/^\/api\/primary-test-purchase\/(?:stripe\/webhook|(?:web|mobile)\/receipt)$/.test(path)||
+         c.env?.AUTH_PRIMARY_MARKETPLACE_ENABLED==="1"&&c.env?.PRIMARY_TEST_PURCHASE_ENABLED==="1"&&/^\/api\/primary-test-purchase\/(?:web|mobile)\/(?:status|issue|start)$/.test(path));
+      if(!testPurchase&&!health&&!auth&&!primaryProductMedia&&!primaryWishlist&&!primaryChat&&!primaryOrderReads&&!primaryCheckout&&!primaryDelivery&&!primarySellerFulfillment&&!primarySeller&&!primaryProfile&&!primaryBuyer&&!provisionalSeller&&!provisionalSandbox&&!provisional&&!buyerMobile&&!buyerProfile&&!buyerCheckout&&!buyerDelivery&&!buyerCartAddress)return c.json({success:false,error:{code:"UNAVAILABLE",message:"This route is not enabled."}},503);
       if(auth&&!["GET","OPTIONS"].includes(c.req.method)&&!origin)
         return c.json({success:false,error:{code:"FORBIDDEN",message:"Trusted origin is required."}},403);
       if(auth&&c.req.method!=="OPTIONS")c.header("Cache-Control","no-store");
@@ -158,6 +162,7 @@ export function createApplication() {
   app.route("/api/primary-chat",primaryChatRoutes);
   app.route("/api/primary-wishlist",primaryWishlistRoutes);
   app.route("/api/primary-checkout",primaryCheckoutRoutes);
+  app.route("/api/primary-test-purchase",primaryTestPurchaseRoutes);
   app.route("/api/primary-buyer",primaryBuyerCartAddressRoutes);
   app.route("/api/primary-buyer",primaryBuyerProfileRoutes);
   app.route("/api/provisional-sandbox",provisionalSandboxRoutes);

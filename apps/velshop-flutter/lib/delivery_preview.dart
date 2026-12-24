@@ -132,6 +132,31 @@ int confirmedCheckoutSatang(Object? value) {
   return amount;
 }
 
+bool testPurchaseReady(Map<String, dynamic> v) =>
+    v['enabled'] == true &&
+    v['testOnly'] == true &&
+    v['currency'] == 'THB' &&
+    v['shippingEnvironment'] == 'simulation' &&
+    v['paymentEnvironment'] == 'stripe_sandbox' &&
+    v['fulfillable'] == false &&
+    v['ownerId'] is String &&
+    RegExp(r'^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$')
+        .hasMatch(v['ownerId']);
+
+Map<String, dynamic> verifyTestPurchase(
+    Map<String, dynamic> value, String owner, int amount,
+    {String? batch}) {
+  if (value['shippingEnvironment'] != 'simulation' ||
+      value['fulfillable'] != false ||
+      value['ownerId'] != owner ||
+      value['checkoutUrl'] != null ||
+      DateTime.tryParse(value['expiresAt'].toString()) == null) {
+    throw const FormatException('Invalid simulated test purchase');
+  }
+  return verifyPrimaryCheckoutOrder(value,
+      expectedId: batch, expectedAmountSatang: amount);
+}
+
 class CheckoutReviewLine {
   const CheckoutReviewLine(
       {required this.name,
@@ -191,7 +216,167 @@ class _DeliveryPreviewState extends State<DeliveryPreviewScreen> {
   bool busy = false, ready = false, consent = false, testDelivery = false;
   String? confirmedQuote, pending;
   Map<String, dynamic>? order;
-  bool get locked => pending != null || order != null;
+  String? testOwner;
+  bool testConsent = false;
+  Map<String, dynamic>? testBatch;
+  String? repeatTestBatchId;
+  bool get locked =>
+      pending != null ||
+      order != null ||
+      testBatch != null ||
+      repeatTestBatchId != null;
+  Future<void> repeatTest() async {
+    final owner = testOwner, prior = testBatch;
+    if (busy ||
+        owner == null ||
+        prior == null ||
+        !['paid', 'expired', 'failed'].contains(prior['status'])) return;
+    setState(() {
+      busy = true;
+      error = null;
+    });
+    try {
+      final verified = verifyTestPurchase(
+          await widget.api.call('testPurchaseReceipt', {
+            'ownerId': owner,
+            'batchId': prior['id'],
+            'expectedAmountSatang': prior['amountSatang']
+          }),
+          owner,
+          prior['amountSatang'] as int,
+          batch: prior['id'] as String);
+      if (!['paid', 'expired', 'failed'].contains(verified['status']))
+        throw StateError('Unresolved test');
+      if (mounted)
+        setState(() {
+          repeatTestBatchId = verified['id'] as String;
+          testBatch = null;
+          testConsent = false;
+        });
+    } catch (_) {
+      if (mounted)
+        setState(
+            () => error = 'ยังยืนยันรายการเดิมไม่ได้ กรุณาลองตรวจสอบอีกครั้ง');
+    } finally {
+      if (mounted) setState(() => busy = false);
+    }
+  }
+
+  Future<void> testReadiness() async {
+    if (!mounted || busy || !testDelivery) return;
+    setState(() {
+      busy = true;
+      testOwner = null;
+      testConsent = false;
+    });
+    try {
+      final v = await widget.api.call('testPurchaseStatus');
+      if (mounted && testDelivery && testPurchaseReady(v))
+        setState(() => testOwner = v['ownerId']);
+    } catch (_) {
+    } finally {
+      if (mounted) setState(() => busy = false);
+    }
+  }
+
+  Future<void> testPay() async {
+    final owner = testOwner, prior = testBatch;
+    if (busy ||
+        !testDelivery ||
+        owner == null ||
+        (!testConsent && prior == null)) return;
+    setState(() {
+      busy = true;
+      error = null;
+    });
+    try {
+      if (prior != null) {
+        final next = verifyTestPurchase(
+            await widget.api.call('testPurchaseReceipt', {
+              'ownerId': owner,
+              'batchId': prior['id'],
+              'expectedAmountSatang': prior['amountSatang']
+            }),
+            owner,
+            prior['amountSatang'] as int,
+            batch: prior['id'] as String);
+        if (mounted) setState(() => testBatch = next);
+        return;
+      }
+      final amount = confirmedCheckoutSatang(quote?['total']);
+      final issued = verifyTestPurchase(
+          await widget.api.call('testPurchaseIssue', {
+            'ownerId': owner,
+            'addressId': address,
+            if (widget.cartIds != null) 'cartItemIds': widget.cartIds,
+            if (widget.buyNow != null) 'buyNow': widget.buyNow,
+            'selections': [
+              for (final e in choices.entries)
+                {'shopId': e.key, 'offerId': e.value}
+            ],
+            'confirmSimulation': true,
+            'confirmedAmountSatang': amount,
+            if (repeatTestBatchId != null) 'repeatOf': repeatTestBatchId
+          }),
+          owner,
+          amount);
+      if (!mounted) return;
+      final next = ['reserved', 'open'].contains(issued['status'])
+          ? verifyTestPurchase(
+              await widget.api.call('testPurchaseStart', {
+                'ownerId': owner,
+                'batchId': issued['id'],
+                'expectedAmountSatang': amount,
+                'confirmSimulation': true
+              }),
+              owner,
+              amount,
+              batch: issued['id'] as String)
+          : issued;
+      if (mounted)
+        setState(() {
+          testBatch = next;
+          repeatTestBatchId = null;
+        });
+    } catch (_) {
+      if (mounted)
+        setState(() => error =
+            'ยังไม่สามารถตรวจสอบรายการทดสอบได้ กรุณาลองรายการเดิมอีกครั้ง');
+    } finally {
+      if (mounted) setState(() => busy = false);
+    }
+  }
+
+  Future<void> reopenTest() async {
+    final owner = testOwner, prior = testBatch;
+    if (busy ||
+        owner == null ||
+        prior == null ||
+        prior['status'] != 'open' ||
+        !testDelivery) return;
+    setState(() {
+      busy = true;
+      error = null;
+    });
+    try {
+      final next = verifyTestPurchase(
+          await widget.api.call('testPurchaseStart', {
+            'ownerId': owner,
+            'batchId': prior['id'],
+            'expectedAmountSatang': prior['amountSatang'],
+            'confirmSimulation': true
+          }),
+          owner,
+          prior['amountSatang'] as int,
+          batch: prior['id'] as String);
+      if (mounted) setState(() => testBatch = next);
+    } catch (_) {
+      if (mounted)
+        setState(() => error = 'ยังเปิดรายการทดสอบเดิมไม่ได้ กรุณาลองใหม่');
+    } finally {
+      if (mounted) setState(() => busy = false);
+    }
+  }
 
   Future<void> readiness() async {
     if (!mounted || busy) return;
@@ -303,6 +488,7 @@ class _DeliveryPreviewState extends State<DeliveryPreviewScreen> {
       error = null;
       quote = null;
       confirmedQuote = null;
+      testConsent = false;
     });
     try {
       final data = await widget.api.call('addresses');
@@ -335,6 +521,7 @@ class _DeliveryPreviewState extends State<DeliveryPreviewScreen> {
       error = null;
       quote = null;
       confirmedQuote = null;
+      testConsent = false;
     });
     try {
       final input = <String, dynamic>{
@@ -451,12 +638,16 @@ class _DeliveryPreviewState extends State<DeliveryPreviewScreen> {
                       quote = null;
                       confirmedQuote = null;
                       consent = false;
+                      testConsent = false;
+                      testOwner = null;
                     });
-                    preview();
+                    preview().then((_) => testReadiness());
                   },
             title: const Text('ใช้ค่าขนส่งจำลองเพื่อทดสอบเท่านั้น')),
         if (testDelivery)
-          const Text('ไม่มีการส่งสินค้าจริง และยังไม่เปิดชำระเงินด้วยเรตจำลอง'),
+          Text(testOwner != null
+              ? 'ไม่มีการส่งสินค้าจริง ชำระเงินทดสอบเท่านั้น'
+              : 'ไม่มีการส่งสินค้าจริง และยังไม่เปิดชำระเงินด้วยเรตจำลอง'),
         if (error != null) ...[
           Text(error!, style: const TextStyle(color: Colors.red)),
           OutlinedButton(
@@ -528,7 +719,47 @@ class _DeliveryPreviewState extends State<DeliveryPreviewScreen> {
                         const Text('เลือกขนส่งให้ครบทุกร้าน'),
                       ]
                     ]))),
-        if (ready && !testDelivery) ...[
+        if (testDelivery && testOwner != null) ...[
+          const Text(
+              'ขนส่งจำลอง · Stripe Sandbox ไม่ตัดเงินจริง ไม่จัดส่งสินค้า'),
+          if (testBatch == null)
+            CheckboxListTile(
+                value: testConsent,
+                onChanged: busy || quote?['total'] == null
+                    ? null
+                    : (value) => setState(() => testConsent = value == true),
+                title: const Text('ยืนยันยอดชำระเงินทดสอบ')),
+          if (testBatch != null)
+            Text('รายการทดสอบ: ' +
+                ({
+                      'paid': 'ชำระเงินทดสอบสำเร็จ',
+                      'open': 'รอชำระเงิน',
+                      'processing': 'กำลังตรวจสอบ',
+                      'expired': 'หมดอายุ',
+                      'failed': 'ไม่สำเร็จ',
+                      'reserved': 'สร้างรายการแล้ว'
+                    }[testBatch!['status']] ??
+                    'ยังตรวจสอบไม่ได้') +
+                ' · ฿' +
+                ((testBatch!['amountSatang'] as int) ~/ 100).toString()),
+          if (['paid', 'expired', 'failed'].contains(testBatch?['status']))
+            OutlinedButton(
+                onPressed: busy ? null : repeatTest,
+                child: const Text('เริ่มรายการทดสอบใหม่')),
+          if (testBatch?['status'] == 'open')
+            OutlinedButton(
+                onPressed: busy ? null : reopenTest,
+                child: const Text('เปิดหน้าชำระเงินทดสอบเดิม')),
+          FilledButton(
+              onPressed: busy ||
+                      (testBatch == null &&
+                          (!testConsent || quote?['total'] == null))
+                  ? null
+                  : testPay,
+              child: Text(testBatch != null
+                  ? 'ตรวจสอบสถานะรายการทดสอบ'
+                  : 'ชำระเงินทดสอบ (ไม่จัดส่งจริง)'))
+        ] else if (ready && !testDelivery) ...[
           CheckboxListTile(
               value: consent,
               onChanged: busy

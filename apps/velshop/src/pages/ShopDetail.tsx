@@ -88,7 +88,7 @@ export default function ShopDetail() {
       return;
     }
     if(!wishlist.rows){void wishlist.retry();toast.error(t("productDetail.wishlistFailed"));return;}
-    if(wishlist.busyId)return;
+    if(wishlist.busyId||!wishlist.writable)return;
     try {
       const saved=await wishlist.change(product.id,!wishlistIds.has(product.id));
       toast.success(saved ? t("productDetail.wishlistAdded") : t("productDetail.wishlistRemoved"));
@@ -364,7 +364,7 @@ export default function ShopDetail() {
                   onAdd={handleAdd}
                   wishlisted={wishlistIds.has(product.id)}
                   onWishlist={handleWishlist}
-                  wishToggling={wishTogglingId === product.id} wishlistDisabled={wishlist.loading||!!wishlist.busyId} wishlistUnknown={isAuthenticated&&!wishlist.rows}
+                  wishToggling={wishTogglingId === product.id} wishlistDisabled={wishlist.loading||!!wishlist.busyId||(isAuthenticated&&wishlist.rows!==null&&!wishlist.writable)} wishlistUnknown={isAuthenticated&&!wishlist.rows}
                   showShop={false}
                 />
               ))}

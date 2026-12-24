@@ -8,12 +8,15 @@ class PrimaryCommerce {
       [Map<String, dynamic> args = const {}]) async {
     final r = await MobileAuth.channel.invokeMapMethod<String, dynamic>(
         'commerce', {...args, 'operation': operation});
-    final payment = ['checkoutStatus', 'checkoutStart', 'checkoutOrder']
-        .contains(operation);
+    final testPurchase = operation.startsWith('testPurchase');
+    final payment = testPurchase ||
+        ['checkoutStatus', 'checkoutStart', 'checkoutOrder']
+            .contains(operation);
     if (r == null ||
         r['testOnly'] != (payment || operation == 'testDeliveryReview') ||
-        (operation == 'testDeliveryReview' &&
+        ((testPurchase || operation == 'testDeliveryReview') &&
             r['shippingEnvironment'] != 'simulation') ||
+        (testPurchase && r['fulfillable'] != false) ||
         (payment && r['paymentEnvironment'] != 'stripe_sandbox'))
       throw const FormatException('Primary commerce unavailable');
     return r;

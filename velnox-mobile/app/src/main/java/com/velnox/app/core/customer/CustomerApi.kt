@@ -78,6 +78,10 @@ interface CustomerApi {
     suspend fun deliveryPreview(token:String, request: DeliveryPreviewRequest): CustomerResult<DeliveryPreview> =
         CustomerResult.Failed(CustomerError.Server)
 
+    suspend fun testPurchaseAvailable(token:String,owner:String):CustomerResult<Boolean> = CustomerResult.Failed(CustomerError.Server)
+    suspend fun testPurchaseIssue(token:String,owner:String,request:DeliveryPreviewRequest,requestId:String,amount:Long):CustomerResult<PrimaryTestPurchase> = CustomerResult.Failed(CustomerError.Server)
+    suspend fun testPurchaseStart(token:String,owner:String,batch:String,amount:Long):CustomerResult<PrimaryTestPurchase> = CustomerResult.Failed(CustomerError.Server)
+    suspend fun testPurchaseReceipt(token:String,owner:String,batch:String,amount:Long):CustomerResult<PrimaryTestPurchase> = CustomerResult.Failed(CustomerError.Server)
     suspend fun primaryCheckoutAvailable(token:String):CustomerResult<Boolean> = CustomerResult.Failed(CustomerError.Server)
     suspend fun primaryCheckoutQuote(token:String,request:DeliveryPreviewRequest):CustomerResult<PrimaryCheckoutQuote> = CustomerResult.Failed(CustomerError.Server)
     suspend fun primaryCheckoutStart(token:String,quoteId:String):CustomerResult<PrimaryCheckoutOrder> = CustomerResult.Failed(CustomerError.Server)

@@ -6,8 +6,8 @@ export type OriginInput={postcode:string;province:string;district:string;subdist
 export type ParcelInput={variantId:string|null;weightGrams:number;lengthMm:number;widthMm:number;heightMm:number};
 type Origin=OriginInput&{updatedAt:string};
 type Parcel=Omit<ParcelInput,"variantId">&{updatedAt:string};
-export type OriginProfile={shopId:string;origin:Origin|null};
-export type ParcelProfile={shopId:string;productId:string;parcel:Parcel|null;variants:{id:string;name:string;parcel:Parcel|null}[]};
+export type OriginProfile={shopId:string;origin:Origin|null;writable:boolean};
+export type ParcelProfile={shopId:string;productId:string;parcel:Parcel|null;writable:boolean;variants:{id:string;name:string;parcel:Parcel|null}[]};
 export function originInput(fields:OriginInput):OriginInput|null{
  const o={postcode:fields.postcode.trim(),province:fields.province.trim(),district:fields.district.trim(),subdistrict:fields.subdistrict.trim()};
  return /^[1-9][0-9]{4}$/.test(o.postcode)&&label(o.province)&&label(o.district)&&label(o.subdistrict)?o:null;
@@ -19,7 +19,7 @@ export function parcelInput(variantId:string|null,fields:{weightGrams:string;len
  return integer(out.weightGrams,1,300000)&&[out.lengthMm,out.widthMm,out.heightMm].every(n=>integer(n,1,5000))?out:null;
 }
 function decodeOrigin(raw:unknown):Origin|null{
- const d=object(raw);if(!d||typeof d.postcode!=="string"||!label(d.province)||!label(d.district)||!label(d.subdistrict)||!date(d.updatedAt))return null;
+ const d=object(raw);if(!d||typeof d.postcode!=="string"||! /^[1-9][0-9]{4}$/.test(d.postcode)||!label(d.province)||!label(d.district)||!label(d.subdistrict)||!date(d.updatedAt))return null;
  const o=originInput({postcode:d.postcode,province:d.province,district:d.district,subdistrict:d.subdistrict});
  return o?{...o,updatedAt:d.updatedAt}:null;
 }
@@ -30,7 +30,7 @@ function decodeParcel(raw:unknown):Parcel|null{
 export function originProfile(payload:unknown,shop:string):OriginProfile|null{
  const d=object(dataOf(payload));if(!d||d.shopId!==shop||!("origin" in d))return null;
  const origin=d.origin===null?null:decodeOrigin(d.origin);
- return d.origin===null||origin?{shopId:shop,origin}:null;
+ return d.origin===null||origin?{shopId:shop,origin,writable:d.writable===true}:null;
 }
 export function parcelProfile(payload:unknown,shop:string,product:string):ParcelProfile|null{
  const d=object(dataOf(payload));if(!d||d.shopId!==shop||d.productId!==product||!("parcel" in d)||!Array.isArray(d.variants)||d.variants.length>100)return null;
@@ -41,16 +41,20 @@ export function parcelProfile(payload:unknown,shop:string,product:string):Parcel
   const p=row.parcel===null?null:decodeParcel(row.parcel);if(row.parcel!==null&&!p)return null;
   seen.add(row.id);variants.push({id:row.id,name:row.name,parcel:p});
  }
- return {shopId:shop,productId:product,parcel,variants};
+ return {shopId:shop,productId:product,parcel,variants,writable:d.writable===true};
+}
+export async function checkFulfillmentOwner(shop:string,signal:AbortSignal){
+ if(!id(shop))throw Error("Invalid shop");
+ const me=await primarySellerRequest("me","GET",undefined,signal),session=me.ok?primarySession(me.payload):null;
+ if(session?.shop.id!==shop||session.shop.verificationStatus!=="verified"||signal.aborted)throw Error("Account changed");
 }
 export async function fulfillmentRequest(shop:string,product:string|null,body:OriginInput|ParcelInput|undefined,signal:AbortSignal){
  if(!id(shop)||product!==null&&!id(product))throw Error("Invalid shop");
- const check=async()=>{const me=await primarySellerRequest("me","GET",undefined,signal),session=me.ok?primarySession(me.payload):null;if(session?.shop.id!==shop||session.shop.verificationStatus!=="verified"||signal.aborted)throw Error("Account changed");};
- await check();
+ await checkFulfillmentOwner(shop,signal);
  const path="fulfillment/shops/"+shop+"/"+(product?"products/"+product+"/parcel":"origin");
  const result=await primarySellerRequest(path,body?"PUT":"GET",body,signal);
  if(!result.ok)throw Error("Unavailable");
- await check();
+ await checkFulfillmentOwner(shop,signal);
  const parsed=product?parcelProfile(result.payload,shop,product):originProfile(result.payload,shop);
  if(!parsed)throw Error("Invalid profile");
  return parsed;

@@ -3,7 +3,7 @@ const {Pool}=require(process.env.VELNOX_QA_PG_MODULE);
 const {createPrimarySellerFulfillmentRoutes}=require(process.env.VELNOX_QA_FULFILLMENT_BUNDLE);
 assert.equal(process.env.VELNOX_QA_DISPOSABLE_CLUSTER,"1");
 const opts={host:"127.0.0.1",port:Number(process.env.VELNOX_QA_LOCAL_PG_PORT),database:"postgres"};
-const owner=new Pool({...opts,user:"velnox_qa"});let scoped;
+const owner=new Pool({...opts,user:"velnox_qa"});let scoped,reader;
 const digest=raw=>createHash("sha256").update(raw).digest("hex");
 const hash='$velnox-bcrypt12-hmac-v1$$2a$12$'+'a'.repeat(53);
 (async()=>{try{
@@ -13,6 +13,8 @@ const hash='$velnox-bcrypt12-hmac-v1$$2a$12$'+'a'.repeat(53);
  GRANT USAGE ON SCHEMA velnox_marketplace_auth TO velnox_primary_seller_fulfillment_runtime;
  GRANT EXECUTE ON FUNCTION velnox_marketplace_auth.seller_fulfillment_origin(text,uuid),velnox_marketplace_auth.seller_fulfillment_origin_set(text,uuid,text,text,text,text),velnox_marketplace_auth.seller_fulfillment_parcel(text,uuid,uuid),velnox_marketplace_auth.seller_fulfillment_parcel_set(text,uuid,uuid,uuid,int,int,int,int) TO velnox_primary_seller_fulfillment_runtime;`);
  scoped=new Pool({...opts,user:"velnox_primary_seller_fulfillment_runtime"});
+ await owner.query("CREATE ROLE velnox_primary_seller_fulfillment_reader LOGIN NOINHERIT; GRANT USAGE ON SCHEMA velnox_marketplace_auth TO velnox_primary_seller_fulfillment_reader; GRANT EXECUTE ON FUNCTION velnox_marketplace_auth.seller_fulfillment_origin(text,uuid),velnox_marketplace_auth.seller_fulfillment_parcel(text,uuid,uuid) TO velnox_primary_seller_fulfillment_reader");
+ reader=new Pool({...opts,user:"velnox_primary_seller_fulfillment_reader"});
  const q=async(db,sql,args=[]) => (await db.query(sql,args)).rows[0]?.value;
  const category=await q(owner,"INSERT INTO categories(name,slug,level,is_active) VALUES('Fixture','fulfillment-fixture',1,true) RETURNING id value");
  async function seller(label,web,raw){
@@ -27,8 +29,8 @@ const hash='$velnox-bcrypt12-hmac-v1$$2a$12$'+'a'.repeat(53);
   return {id,shop,product,variant,raw,web};
  }
  const a=await seller("a","a".repeat(64),"b".repeat(64)),b=await seller("b","c".repeat(64),"d".repeat(64));
- const db={query:async(sql,args=[])=>{const r=await scoped.query(sql,args);return {rows:r.rows,rowCount:r.rowCount}},transaction:async()=>{throw Error("unexpected")}};
- const app=createPrimarySellerFulfillmentRoutes({database:()=>db}),environment={ENVIRONMENT:"test",AUTH_PRIMARY_MARKETPLACE_ENABLED:"1",PRIMARY_SELLER_FULFILLMENT_ENABLED:"1",PRIMARY_SELLER_FULFILLMENT_DATABASE_URL:"fixture"};
+ const db=pool=>({query:async(sql,args=[])=>{const r=await pool.query(sql,args);return {rows:r.rows,rowCount:r.rowCount}},transaction:async()=>{throw Error("unexpected")}});
+ const app=createPrimarySellerFulfillmentRoutes({database:e=>db(e.PRIMARY_SELLER_FULFILLMENT_ENABLED==="1"?scoped:reader)}),environment={ENVIRONMENT:"test",AUTH_PRIMARY_MARKETPLACE_ENABLED:"1",PRIMARY_SELLER_FULFILLMENT_ENABLED:"1",PRIMARY_SELLER_FULFILLMENT_DATABASE_URL:"fixture"};
  const root=(await import("../../../functions/api/auth/[[route]].js")).onRequest;
  const service={fetch:async req=>{const u=new URL(req.url);assert.equal(u.origin,"https://velnox-identity.internal");assert(u.pathname.startsWith("/api/primary-seller-fulfillment/"));u.pathname=u.pathname.slice("/api/primary-seller-fulfillment".length);return app.request(new Request(u,req),undefined,environment)}};
  const call=(account,shop,path,body,extra={},override={})=>{
@@ -61,10 +63,35 @@ const hash='$velnox-bcrypt12-hmac-v1$$2a$12$'+'a'.repeat(53);
  assert.equal(await q(owner,"SELECT reserved_quantity value FROM products WHERE id=$1",[a.product]),0);
  await assert.rejects(scoped.query("SELECT * FROM velnox_marketplace_auth.seller_fulfillment_origins"),{code:"42501"});
  await assert.rejects(scoped.query("SELECT velnox_marketplace_auth.seller_fulfillment_actor($1,$2)",[digest(a.raw),a.shop]),{code:"42501"});
+ // Broader permissions must fail closed even if the required RPCs remain granted.
+ const role="velnox_primary_seller_fulfillment_runtime";
+ await owner.query("CREATE SEQUENCE public.fulfillment_scope_fixture; CREATE FUNCTION public.fulfillment_scope_fixture() RETURNS int LANGUAGE sql SECURITY DEFINER SET search_path=pg_catalog AS 'SELECT 1'; REVOKE ALL ON FUNCTION public.fulfillment_scope_fixture() FROM PUBLIC");
+ for(const [grant,revoke] of [
+  ["GRANT USAGE ON SEQUENCE public.fulfillment_scope_fixture TO "+role,"REVOKE USAGE ON SEQUENCE public.fulfillment_scope_fixture FROM "+role],
+  ["GRANT EXECUTE ON FUNCTION public.fulfillment_scope_fixture() TO "+role,"REVOKE EXECUTE ON FUNCTION public.fulfillment_scope_fixture() FROM "+role],
+  ["GRANT CREATE ON SCHEMA public TO "+role,"REVOKE CREATE ON SCHEMA public FROM "+role],
+  ["GRANT SELECT ON public.products TO "+role,"REVOKE SELECT ON public.products FROM "+role]
+ ]){
+  await owner.query(grant);
+  assert.equal((await data(await call(a,a.shop,"origin"),503)).code,"MARKETPLACE_NOT_READY");
+  await owner.query(revoke);
+  assert.equal((await data(await call(a,a.shop,"origin"))).origin.postcode,"10100");
+ }
+ environment.PRIMARY_SELLER_FULFILLMENT_ENABLED="0";environment.PRIMARY_SELLER_FULFILLMENT_READ_ONLY_ENABLED="1";environment.PRIMARY_SELLER_FULFILLMENT_READ_ONLY_DATABASE_URL="fixture-reader";
+ const ro={PRIMARY_SELLER_FULFILLMENT_ENABLED:"0",PRIMARY_SELLER_FULFILLMENT_READ_ONLY_ENABLED:"1"};
+ const view=await data(await call(a,a.shop,"origin",undefined,{},ro));assert.equal(view.writable,false);assert.equal(view.origin.postcode,"10100");
+ assert.equal((await data(await call(a,a.shop,"products/"+a.product+"/parcel",undefined,{},ro))).writable,false);
+ assert.equal((await data(await call(b,a.shop,"origin",undefined,{},ro),403)).code,"FORBIDDEN");
+ assert.equal((await data(await call(a,a.shop,"origin",origin,{},ro),503)).code,"MARKETPLACE_NOT_READY");
+ await assert.rejects(reader.query("SELECT velnox_marketplace_auth.seller_fulfillment_origin_set($1,$2,$3,$4,$5,$6)",[digest(a.raw),a.shop,"10100","A","B","C"]),{code:"42501"});
+ await owner.query("GRANT EXECUTE ON FUNCTION velnox_marketplace_auth.seller_fulfillment_origin_set(text,uuid,text,text,text,text) TO velnox_primary_seller_fulfillment_reader");
+ assert.equal((await data(await call(a,a.shop,"origin",undefined,{},ro),503)).code,"MARKETPLACE_NOT_READY");
+ await owner.query("REVOKE EXECUTE ON FUNCTION velnox_marketplace_auth.seller_fulfillment_origin_set(text,uuid,text,text,text,text) FROM velnox_primary_seller_fulfillment_reader");
+ environment.PRIMARY_SELLER_FULFILLMENT_ENABLED="1";
  await owner.query("UPDATE sellers SET verification_status='unverified' WHERE user_id=$1",[a.id]);
  assert.equal((await data(await call(a,a.shop,"origin"),403)).code,"FORBIDDEN");
  await owner.query("UPDATE sellers SET verification_status='verified' WHERE user_id=$1",[a.id]);
  await owner.query("DELETE FROM velnox_marketplace_auth.sessions WHERE token_hash=$1",[digest(a.raw)]);
  assert.equal((await data(await call(a,a.shop,"origin",origin),403)).code,"FORBIDDEN");
  console.log("PASS "+dir+": seller root gateway + Hono + local PG; owned origin/variant logistics profiles, idempotency, cross-shop and invalid-session deny, strict fields, scoped role, no quote/order/rate writes");
-}finally{await scoped?.end();await owner.end()}})().catch(e=>{console.error(e);process.exitCode=1});
+}finally{await scoped?.end();await reader?.end();await owner.end()}})().catch(e=>{console.error(e);process.exitCode=1});

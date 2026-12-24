@@ -25,13 +25,15 @@ class PrimaryCustomerApi(client: OkHttpClient, private val ownerId: () -> String
     private fun unavailable() = CustomerResult.Failed(CustomerError.Server)
     private fun rejected() = CustomerResult.Failed(CustomerError.Rejected)
 
-    private suspend fun <T> request(token: String, method: String, path: String, body: JSONObject? = null,
+    private suspend fun <T> request(token: String, method: String, path: String, body: JSONObject? = null, expectedTestOwner:String? = null,
         parse: (JSONObject) -> T): CustomerResult<T> = withContext(Dispatchers.IO) {
+        if(path.startsWith("test-purchase/")&&(expectedTestOwner==null||!uuid.matches(expectedTestOwner)||ownerId()!=expectedTestOwner))return@withContext rejected()
         if (!token.matches(tokenFormat)) return@withContext CustomerResult.Failed(CustomerError.Unauthorized)
         try {
             val request = Request.Builder().url("https://velshop.pages.dev/api/mobile-auth/provisional/commerce/$path")
                 .header("Authorization", "Bearer $token").header("Accept", "application/json")
                 .header("Cache-Control","no-store")
+                .apply{if(expectedTestOwner!=null)header("X-Velnox-Test-Purchase-Owner",expectedTestOwner)}
                 .method(method, body?.toString()?.toRequestBody("application/json".toMediaType())).build()
             client.newCall(request).execute().use { res ->
                 if (!res.isSuccessful) {
@@ -48,8 +50,10 @@ class PrimaryCustomerApi(client: OkHttpClient, private val ownerId: () -> String
                 val json = JSONObject(res.body?.string() ?: return@withContext unavailable())
                 require(json.opt("success") == true)
                 val data = json.getJSONObject("data")
-                if(!path.startsWith("checkout/")) require(data.opt("testOnly") == (path=="shipping/test-review"))
-                CustomerResult.Ok(parse(data))
+                if(!path.startsWith("checkout/")&&!path.startsWith("test-purchase/")) require(data.opt("testOnly") == (path=="shipping/test-review"))
+                val parsed=parse(data)
+                if(expectedTestOwner!=null&&ownerId()!=expectedTestOwner)return@withContext rejected()
+                CustomerResult.Ok(parsed)
             }
         } catch (_: IOException) { CustomerResult.Failed(CustomerError.Network) }
         catch (_: Exception) { unavailable() }
@@ -101,10 +105,10 @@ class PrimaryCustomerApi(client: OkHttpClient, private val ownerId: () -> String
     override suspend fun cart(token: String)=request(token,"GET","cart",parse=::cart)
     override suspend fun addToCart(token: String,productId: String,variantId: String?,quantity:Int): CustomerResult<RemoteCart> =
         if(!uuid.matches(productId)||(variantId!=null&&!uuid.matches(variantId))||quantity !in 1..99) rejected()
-        else request(token,"POST","cart/add",JSONObject().put("productId",productId).put("variantId",variantId ?: JSONObject.NULL).put("quantity",quantity),::cart)
+        else request(token,"POST","cart/add",JSONObject().put("productId",productId).put("variantId",variantId ?: JSONObject.NULL).put("quantity",quantity),parse=::cart)
     override suspend fun updateCartItem(token:String,itemId:String,quantity:Int): CustomerResult<RemoteCart> =
         if(!uuid.matches(itemId)||quantity !in 1..99) rejected()
-        else request(token,"PUT","cart/item/$itemId",JSONObject().put("quantity",quantity),::cart)
+        else request(token,"PUT","cart/item/$itemId",JSONObject().put("quantity",quantity),parse=::cart)
     override suspend fun removeCartItem(token:String,itemId:String): CustomerResult<RemoteCart> =
         if(!uuid.matches(itemId)) rejected() else request(token,"DELETE","cart/item/$itemId",parse=::cart)
 
@@ -189,6 +193,21 @@ class PrimaryCustomerApi(client: OkHttpClient, private val ownerId: () -> String
         catch(_:Exception){unavailable()}
     }
 
+    override suspend fun testPurchaseAvailable(token:String,owner:String)=request(token,"GET","test-purchase/status",expectedTestOwner=owner,parse=PrimaryTestPurchaseCodec::available)
+    override suspend fun testPurchaseIssue(token:String,owner:String,request:DeliveryPreviewRequest,requestId:String,amount:Long):CustomerResult<PrimaryTestPurchase>{
+        val body=runCatching{PrimaryTestPurchaseCodec.issueBody(request,requestId,amount)}.getOrElse{return rejected()}
+        return this.request(token,"POST","test-purchase/issue",body,owner){PrimaryTestPurchaseCodec.batch(it,null,amount)}
+    }
+    override suspend fun testPurchaseStart(token:String,owner:String,batch:String,amount:Long):CustomerResult<PrimaryTestPurchase>{
+        if(amount !in 100..99999900||amount%100!=0L)return rejected()
+        val id=runCatching{PrimaryCheckoutCodec.id(batch)}.getOrElse{return rejected()}
+        return request(token,"POST","test-purchase/start",JSONObject().put("batchId",id).put("confirmSimulation",true),owner){PrimaryTestPurchaseCodec.batch(it,id,amount,true)}
+    }
+    override suspend fun testPurchaseReceipt(token:String,owner:String,batch:String,amount:Long):CustomerResult<PrimaryTestPurchase>{
+        if(amount !in 100..99999900||amount%100!=0L)return rejected()
+        val id=runCatching{PrimaryCheckoutCodec.id(batch)}.getOrElse{return rejected()}
+        return request(token,"POST","test-purchase/receipt",JSONObject().put("batchId",id),owner){PrimaryTestPurchaseCodec.batch(it,id,amount)}
+    }
     override suspend fun primaryCheckoutAvailable(token:String)=request(token,"GET","checkout/status",parse=PrimaryCheckoutCodec::available)
     override suspend fun primaryCheckoutQuote(token:String,request:DeliveryPreviewRequest):CustomerResult<PrimaryCheckoutQuote>{
         if(request.testOnly)return rejected()
@@ -197,11 +216,11 @@ class PrimaryCustomerApi(client: OkHttpClient, private val ownerId: () -> String
     }
     override suspend fun primaryCheckoutStart(token:String,quoteId:String):CustomerResult<PrimaryCheckoutOrder>{
         val id=runCatching{PrimaryCheckoutCodec.id(quoteId)}.getOrElse{return rejected()}
-        return request(token,"POST","checkout/start",JSONObject().put("quoteId",id).put("acceptPaymentTestOnly",true),PrimaryCheckoutCodec::order)
+        return request(token,"POST","checkout/start",JSONObject().put("quoteId",id).put("acceptPaymentTestOnly",true),parse=PrimaryCheckoutCodec::order)
     }
     override suspend fun primaryCheckoutOrder(token:String,batchId:String):CustomerResult<PrimaryCheckoutOrder>{
         val id=runCatching{PrimaryCheckoutCodec.id(batchId)}.getOrElse{return rejected()}
-        return request(token,"POST","checkout/order",JSONObject().put("batchId",id),PrimaryCheckoutCodec::order)
+        return request(token,"POST","checkout/order",JSONObject().put("batchId",id),parse=PrimaryCheckoutCodec::order)
     }
     override suspend fun deliveryPreview(token:String, request:DeliveryPreviewRequest):CustomerResult<DeliveryPreview> {
         val body = runCatching { DeliveryPreviewCodec.encode(request) }.getOrElse { return rejected() }

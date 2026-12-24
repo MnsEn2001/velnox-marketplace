@@ -3,7 +3,7 @@ const {Pool}=require(process.env.VELNOX_QA_PG_MODULE);
 const {createPrimaryWishlistRoutes}=require(process.env.VELNOX_QA_WISHLIST_BUNDLE);
 assert.equal(process.env.VELNOX_QA_DISPOSABLE_CLUSTER,'1');
 const opts={host:'127.0.0.1',port:Number(process.env.VELNOX_QA_LOCAL_PG_PORT),database:'postgres'};
-const owner=new Pool({...opts,user:'velnox_qa'});let scoped;
+const owner=new Pool({...opts,user:'velnox_qa'});let scoped,reader;
 const hash='$velnox-bcrypt12-hmac-v1$$2a$12$'+'a'.repeat(53),digest=raw=>createHash('sha256').update(raw).digest('hex');
 (async()=>{try{
  const dir=process.env.MIGRATION_DIR||'database/clean-migrations';
@@ -13,6 +13,8 @@ const hash='$velnox-bcrypt12-hmac-v1$$2a$12$'+'a'.repeat(53),digest=raw=>createH
  GRANT USAGE ON SCHEMA velnox_marketplace_auth TO velnox_primary_buyer_wishlist_runtime;
  GRANT EXECUTE ON FUNCTION velnox_marketplace_auth.primary_wishlist_list(text,text,uuid,uuid),velnox_marketplace_auth.primary_wishlist_status(text,text,uuid,uuid),velnox_marketplace_auth.primary_wishlist_set(text,text,uuid,uuid,boolean) TO velnox_primary_buyer_wishlist_runtime;`);
  scoped=new Pool({...opts,user:'velnox_primary_buyer_wishlist_runtime'});
+ await owner.query("CREATE ROLE velnox_primary_buyer_wishlist_reader LOGIN NOINHERIT; GRANT USAGE ON SCHEMA velnox_marketplace_auth TO velnox_primary_buyer_wishlist_reader; GRANT EXECUTE ON FUNCTION velnox_marketplace_auth.primary_wishlist_list(text,text,uuid,uuid),velnox_marketplace_auth.primary_wishlist_status(text,text,uuid,uuid) TO velnox_primary_buyer_wishlist_reader");
+ reader=new Pool({...opts,user:'velnox_primary_buyer_wishlist_reader'});
  const q=async(db,sql,args=[]) => (await db.query(sql,args)).rows[0]?.value;
  async function person(label,raw){
   const id=await q(owner,"SELECT velnox_marketplace_auth.register_buyer($1,$2,$3) value",['wishlist-'+label+'@velnox-local.example-fixture.net','Local '+label,hash]);
@@ -37,7 +39,7 @@ const hash='$velnox-bcrypt12-hmac-v1$$2a$12$'+'a'.repeat(53),digest=raw=>createH
  assert(await q(owner,"SELECT velnox_marketplace_auth.issue_session($1,$2,$3,'seller-web') value",[sellerId,hash,digest(otherSeller)]));
  const db=pool=>({query:async(sql,args=[])=>{const r=await pool.query(sql,args);return {rows:r.rows,rowCount:r.rowCount}},transaction:async()=>{throw Error('unexpected transaction')}});
  const env={ENVIRONMENT:'test',AUTH_PRIMARY_MARKETPLACE_ENABLED:'1',PRIMARY_WISHLIST_ENABLED:'1',PRIMARY_WISHLIST_DATABASE_URL:'fixture-wishlist'};
- const app=createPrimaryWishlistRoutes({database:()=>db(scoped)});
+ const app=createPrimaryWishlistRoutes({database:e=>db(e.PRIMARY_WISHLIST_ENABLED==="1"?scoped:reader)});
  const rootWeb=(await import('../../../functions/api/auth/[[route]].js')).onRequest,rootMobile=(await import('../../../functions/api/mobile-auth/[[route]].js')).onRequest;
  const service={fetch:async req=>{const u=new URL(req.url);assert.equal(u.origin,'https://velnox-identity.internal');assert(u.pathname.startsWith('/api/primary-wishlist/'));u.pathname=u.pathname.slice('/api/primary-wishlist'.length);return app.request(new Request(u,req),undefined,env)}};
  const call=(surface,path,raw,method='GET',body,override={},extra={})=>{
@@ -107,6 +109,16 @@ const hash='$velnox-bcrypt12-hmac-v1$$2a$12$'+'a'.repeat(53),digest=raw=>createH
  await owner.query("REVOKE EXECUTE ON FUNCTION velnox_marketplace_auth.primary_wishlist_product(uuid) FROM velnox_primary_buyer_wishlist_runtime");
  env.PRIMARY_WISHLIST_ENABLED='0';
  assert.equal((await data(await call('web','items',b),503)).code,'MARKETPLACE_NOT_READY');
+ env.PRIMARY_WISHLIST_READ_ONLY_ENABLED='1';env.PRIMARY_WISHLIST_READ_ONLY_DATABASE_URL='fixture-reader';
+ const ro={PRIMARY_WISHLIST_ENABLED:'0',PRIMARY_WISHLIST_READ_ONLY_ENABLED:'1'};
+ const viewed=await data(await call('web','items',b,'GET',undefined,ro));assert.equal(viewed.writable,false);assert.equal(viewed.items.length,1);
+ assert.equal((await data(await call('mobile','items',mobile,'GET',undefined,ro))).writable,false);
+ assert.equal((await data(await call('web','items/state',b,'POST',{productId:first,saved:false},ro),503)).code,'MARKETPLACE_NOT_READY');
+ assert.equal((await data(await call('web','items',b,'GET',undefined,ro,{'X-Velnox-Wishlist-Owner':aId}),403)).code,'FORBIDDEN');
+ await assert.rejects(reader.query("SELECT velnox_marketplace_auth.primary_wishlist_set($1,'web',$2,$3,false)",[digest(b),bId,first]),{code:'42501'});
+ await owner.query("GRANT EXECUTE ON FUNCTION velnox_marketplace_auth.primary_wishlist_set(text,text,uuid,uuid,boolean) TO velnox_primary_buyer_wishlist_reader");
+ assert.equal((await data(await call('web','items',b,'GET',undefined,ro),503)).code,'MARKETPLACE_NOT_READY');
+ await owner.query("REVOKE EXECUTE ON FUNCTION velnox_marketplace_auth.primary_wishlist_set(text,text,uuid,uuid,boolean) FROM velnox_primary_buyer_wishlist_reader");
  env.PRIMARY_WISHLIST_ENABLED='1';
  const direct=await app.request('https://velnox-identity.internal/web/items',{headers:{Cookie:'velnox_provisional='+a,Origin:'https://velshop.pages.dev'}},env);assert.equal(direct.status,403);
  const wrongDb=createPrimaryWishlistRoutes({database:()=>db(owner)});
@@ -115,4 +127,4 @@ const hash='$velnox-bcrypt12-hmac-v1$$2a$12$'+'a'.repeat(53),digest=raw=>createH
  assert.equal((await data(await call('web','items',a),401)).code,'UNAUTHORIZED');
  assert.equal((await data(await call('mobile','items',mobile))).items.length,30);
  console.log('PASS '+dir+': real root Pages + Hono + Postgres; desired-state concurrency/replay, atomic asserted-owner mismatch/no-header and web-mobile isolation, private delisted tombstone, keyset pagination, rate/role gates and revoke');
-}finally{await scoped?.end();await owner.end()}})().catch(e=>{console.error(e);process.exitCode=1});
+}finally{await scoped?.end();await reader?.end();await owner.end()}})().catch(e=>{console.error(e);process.exitCode=1});

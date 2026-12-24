@@ -13,7 +13,7 @@ export async function primaryWishlistGateway({request,env}){
  if(!list&&!read&&!write||method==="GET"&&request.body)return reject(405,"METHOD_NOT_ALLOWED");
  const params=[...url.searchParams.entries()];
  if(params.length>1||params.length===1&&(!list||params[0][0]!=="cursor"||!idRe.test(params[0][1])))return reject(400,"VALIDATION_ERROR");
- if(env.PRIMARY_WISHLIST_ENABLED!=="1"||!env.VELNOX_API)return reject(503,"MARKETPLACE_NOT_READY");
+ if((env.PRIMARY_WISHLIST_ENABLED!=="1"&&(write||env.PRIMARY_WISHLIST_READ_ONLY_ENABLED!=="1"))||!env.VELNOX_API)return reject(503,"MARKETPLACE_NOT_READY");
  const h=new Headers({"X-Velnox-Primary-Wishlist-Gateway":"1"});
  if(surface==="mobile"){
   if(request.headers.has("Cookie")||request.headers.has("Origin")||request.headers.has("Sec-Fetch-Site"))return reject(403,"FORBIDDEN");
