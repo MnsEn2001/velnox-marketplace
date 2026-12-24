@@ -71,6 +71,7 @@ fun ShopScreen(
     onBack: () -> Unit,
     onOpenProduct: (String) -> Unit,
     modifier: Modifier = Modifier,
+    onContactSeller: ((String)->Unit)? = null,
 ) {
     val catalog = (LocalContext.current.applicationContext as VelnoxApplication).catalog
 
@@ -101,6 +102,11 @@ fun ShopScreen(
         TopBar(
             title = title.ifBlank { stringResource(R.string.product_seller_title) },
             onBack = onBack,
+            actions = { val shop=(state as? ShopState.Content)?.detail?.shop
+                if(shop!=null&&onContactSeller!=null&&shop.id.matches(Regex("^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$"))) {
+                    com.velnox.app.ui.components.IconActionButton(VelnoxIcons.MessageCircle,stringResource(R.string.product_chat_seller),{onContactSeller(shop.id)})
+                }
+            },
         )
 
         when (val current = state) {

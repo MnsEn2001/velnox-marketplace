@@ -12,6 +12,11 @@ import java.io.IOException
 class PrimaryCustomerApi(client: OkHttpClient, private val ownerId: () -> String? = { null }) : CustomerApi {
     private val client = client.newBuilder().cookieJar(CookieJar.NO_COOKIES)
         .followRedirects(false).followSslRedirects(false).retryOnConnectionFailure(false).build()
+    private val chat = PrimaryChatRemote(this.client,ownerId)
+    override suspend fun primaryChatThreads(token:String,cursor:String?)=chat.threads(token,cursor)
+    override suspend fun primaryChatMessages(token:String,thread:String,cursor:String?)=chat.thread(token,thread,cursor)
+    override suspend fun primaryChatStart(token:String,shop:String)=chat.start(token,shop)
+    override suspend fun primaryChatSend(token:String,thread:String,clientId:String,body:String)=chat.send(token,thread,clientId,body)
     private val uuid = Regex("^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$")
     private val tokenFormat = Regex("^[0-9a-f]{64}$")
     private fun unavailable() = CustomerResult.Failed(CustomerError.Server)

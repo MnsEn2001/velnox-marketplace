@@ -10,6 +10,7 @@ import { Button } from "@velnox/shared/components/ui/button";
 import { Skeleton } from "@velnox/shared/components/ui/skeleton";
 import { Sheet, SheetContent, SheetDescription, SheetTitle } from "@velnox/shared/components/ui/sheet";
 import { api } from "@velnox/shared/lib/api-routes";
+import {startPrimaryChat} from "@velnox/shared/lib/primary-chat";
 import { useAuth } from "@velnox/shared/hooks/use-auth";
 import { useCart } from "@/lib/cart";
 import { useLanguage } from "@/lib/i18n";
@@ -214,7 +215,7 @@ function RatingDistribution({ summary, t }: { summary: ReviewSummary; t: (k: str
 export default function ShopProductDetail() {
   const { productId } = useParams<{ productId: string }>();
   const navigate = useNavigate();
-  const { isAuthenticated } = useAuth();
+  const { isAuthenticated,user } = useAuth();
   const { t, lang } = useLanguage();
   const getProduct = useAction(api.commerce.getProductDetail);
   const productReviews = useAction(api.customer.productReviews);
@@ -231,6 +232,9 @@ export default function ShopProductDetail() {
 
   /* ── Core state ─────────────────────────────────────────────────── */
   const [product, setProduct] = useState<StoreProduct | null>(null);
+  const chatStartRef=useRef<AbortController|null>(null);
+  const [chatStarting,setChatStarting]=useState(false);
+  useEffect(()=>{setChatStarting(false);return()=>{chatStartRef.current?.abort();chatStartRef.current=null}},[productId,user?.id]);
   const [loading, setLoading] = useState(true);
   const [activeIndex, setActiveIndex] = useState(0);
   const [failedImageUrls, setFailedImageUrls] = useState<Set<string>>(() => new Set());
@@ -339,7 +343,7 @@ export default function ShopProductDetail() {
       }
       const [, wl] = await Promise.all([
         loadReviews(),
-        isAuthenticated ? myWishlist() : Promise.resolve([]),
+        isAuthenticated&&user?.accountType!=="marketplace" ? myWishlist().catch(()=>[]) : Promise.resolve([]),
       ]);
       setWishlisted((wl ?? []).some((i: { productId: string }) => i.productId === productId));
 
@@ -365,7 +369,7 @@ export default function ShopProductDetail() {
     } finally {
       setLoading(false);
     }
-  }, [productId, getProduct, loadReviews, isAuthenticated, myWishlist, catalogProducts]);
+  }, [productId, getProduct, loadReviews, isAuthenticated, user?.accountType, myWishlist, catalogProducts]);
 
   useEffect(() => { void load(); }, [load]);
 
@@ -1043,6 +1047,7 @@ export default function ShopProductDetail() {
   const handleWishlist = async () => {
     if (!product) return;
     if (!isAuthenticated) { navigate("/auth?returnTo=" + encodeURIComponent(`/products/${product.id}`)); return; }
+    if(user?.accountType==="marketplace"){toast.error(lang==="th"?"รายการโปรดยังไม่พร้อมใช้งาน":"Wishlist is not available yet.");return;}
     setWishToggling(true);
     try {
       const res = await toggleWishlist({ productId: product.id });
@@ -1503,15 +1508,18 @@ export default function ShopProductDetail() {
             variant="outline"
             className="w-full gap-1.5 border-slate-200 text-slate-700"
             onClick={() => void (async () => {
-              if (!product.shopId) return;
+              if (!product.shopId||chatStartRef.current) return;
+              if(!isAuthenticated){navigate("/auth?returnTo="+encodeURIComponent(window.location.pathname));return;}
+              const c=new AbortController();chatStartRef.current=c;setChatStarting(true);
               try {
-                const conv = await createConversation({ shopId: product.shopId, productId: product.id });
+                const conv = user?.accountType==="marketplace"?await startPrimaryChat(user.id,product.shopId,AbortSignal.any([c.signal,AbortSignal.timeout(20000)])):await createConversation({ shopId: product.shopId, productId: product.id });
+                if(c.signal.aborted)return;
                 navigate(`/chat${conv?.id ? `?conv=${encodeURIComponent(conv.id)}` : ""}`);
               } catch (err) {
-                console.error("Open chat error:", err);
-                toast.error(t("chat.sendError"));
-              }
+                if(!c.signal.aborted)toast.error(t("chat.sendError"));
+              }finally{if(chatStartRef.current===c){chatStartRef.current=null;setChatStarting(false)}}
             })()}
+            disabled={chatStarting}
           >
             <MessageCircle className="size-4" />
             {t("chat.chatWithShop")}

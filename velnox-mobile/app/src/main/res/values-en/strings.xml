@@ -746,4 +746,5 @@
     <string name="delivery_total">Preview total</string>
     <string name="delivery_select_each_shop">Select a carrier for each shop</string>
     <string name="delivery_payment_unavailable">Payment unavailable</string>
+    <string name="primary_chat_older">Load older messages</string>
 </resources>

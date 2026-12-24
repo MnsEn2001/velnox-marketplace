@@ -113,6 +113,11 @@ interface CustomerApi {
     /** `PUT /api/customer/notifications/read-all` */
     suspend fun markAllNotificationsRead(token: String): CustomerResult<Unit>
 
+    suspend fun primaryChatThreads(token:String,cursor:String?=null):CustomerResult<PrimaryChatThreads> = CustomerResult.Failed(CustomerError.Server)
+    suspend fun primaryChatMessages(token:String,thread:String,cursor:String?=null):CustomerResult<PrimaryChatMessages> = CustomerResult.Failed(CustomerError.Server)
+    suspend fun primaryChatStart(token:String,shop:String):CustomerResult<PrimaryChatThread> = CustomerResult.Failed(CustomerError.Server)
+    suspend fun primaryChatSend(token:String,thread:String,clientId:String,body:String):CustomerResult<PrimaryChatText> = CustomerResult.Failed(CustomerError.Server)
+
     // ---- conversations
     /** `GET /api/customer/conversations` */
     suspend fun conversations(token: String): CustomerResult<List<CustomerConversation>>

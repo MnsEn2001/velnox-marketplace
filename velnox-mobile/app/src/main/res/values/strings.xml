@@ -746,4 +746,5 @@
     <string name="delivery_total">ยอดรวมโดยประมาณ</string>
     <string name="delivery_select_each_shop">เลือกขนส่งให้ครบทุกร้าน</string>
     <string name="delivery_payment_unavailable">ยังไม่เปิดชำระเงิน</string>
+    <string name="primary_chat_older">โหลดข้อความก่อนหน้า</string>
 </resources>

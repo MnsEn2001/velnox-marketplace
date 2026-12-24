@@ -155,7 +155,7 @@ export function useChatUnread(viewer: ChatUnreadViewer): ChatUnreadState & { ref
   const [, setTick] = useState(0);
   useEffect(() => subscribe(() => setTick((tick) => tick + 1)), []);
 
-  const active = isAuthenticated && !!userId;
+  const active = isAuthenticated && !!userId && user?.accountType!=="marketplace";
 
   useEffect(() => {
     if (!active || !userId) return;

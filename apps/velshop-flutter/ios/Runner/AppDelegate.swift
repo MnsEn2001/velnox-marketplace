@@ -47,6 +47,9 @@ private final class QAMobileAuth: NSObject, UIImagePickerControllerDelegate, UIN
   private var challenge: ChallengeController?
   private var tokens: Tokens?
   private var busy = false
+  private var chatTask: URLSessionDataTask?
+  private var chatRequestId: String?
+  private var chatCancelled = false
   private var photoCompletion: ((UIImage?) -> Void)?
   private let delegate = NoRedirectDelegate()
   private lazy var http: URLSession = {
@@ -71,6 +74,14 @@ private final class QAMobileAuth: NSObject, UIImagePickerControllerDelegate, UIN
     case "profile":
       guard let args = call.arguments as? [String:Any] else { unavailable(result); return }
       profile(args, result: result)
+    case "primaryChat":
+      guard let args=call.arguments as? [String:Any] else { unavailable(result);return }
+      primaryChat(args,result:result)
+    case "cancelPrimaryChat":
+      if let args=call.arguments as? [String:Any],let id=args["requestId"] as? String,chatRequestId==id {
+        chatCancelled=true;chatTask?.cancel()
+      }
+      result(nil)
     case "commerce":
       guard let args = call.arguments as? [String: Any] else { unavailable(result); return }
       commerce(args, result: result)
@@ -257,6 +268,71 @@ private final class QAMobileAuth: NSObject, UIImagePickerControllerDelegate, UIN
     let callback=photoCompletion;photoCompletion=nil
     let image=info[.originalImage] as? UIImage
     picker.dismiss(animated:true){callback?(image)}
+  }
+
+  // Dedicated native primary chat: no provider credentials leave Swift.
+  private func primaryChat(_ args:[String:Any],result:@escaping FlutterResult) {
+    func id(_ value:Any?)->String? {
+      guard let raw=value as? String,raw.range(of:"^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$",options:.regularExpression) != nil else{return nil};return raw
+    }
+    func text(_ value:Any?)->String? { guard let v=value as? String,!v.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty,v.utf16.count<=4000,v.utf8.count<=16000,!v.utf8.contains(0) else{return nil};return v }
+    guard !busy,let token=tokens,token.provisional,token.expiresAt>Date(),let requestId=id(args["requestId"]),let owner=id(args["ownerId"]),let op=args["operation"] as? String else{unavailable(result);return}
+    var path="threads",body:[String:Any]?
+    var threadId:String?,shopId:String?,clientId:String?,draft:String?
+    if op=="thread" || op=="send" {
+      guard let thread=id(args["threadId"]) else{unavailable(result);return}
+      threadId=thread;path="threads/"+thread+"/messages"
+    }
+    if op=="start" {
+      guard let shop=id(args["shopId"]) else{unavailable(result);return}
+      shopId=shop;path="threads/start";body=["shopId":shop]
+    } else if op=="send" {
+      guard let client=id(args["clientId"]),let content=text(args["body"]),content==content.trimmingCharacters(in:.whitespacesAndNewlines) else{unavailable(result);return}
+      clientId=client;draft=content;body=["clientId":client,"body":content]
+    } else if op=="list" || op=="thread" {
+      if let value=args["cursor"] {guard let cursor=id(value) else{unavailable(result);return};path+="?cursor="+cursor}
+    } else {unavailable(result);return}
+    func cleanThread(_ raw:Any?)->[String:Any]?{
+      guard let r=raw as? [String:Any],let i=id(r["id"]),let s=id(r["shopId"]),let name=text(r["shopName"]),let other=text(r["counterpartyName"]),let date=r["lastMessageAt"] as? String,date.count<=45 else{return nil}
+      return ["id":i,"shopId":s,"shopName":name,"counterpartyName":other,"lastMessageAt":date]
+    }
+    func cleanMessage(_ raw:Any?)->[String:Any]?{
+      guard let r=raw as? [String:Any],let i=id(r["id"]),let thread=id(r["threadId"]),thread==threadId,let content=text(r["body"]),let date=r["createdAt"] as? String,date.count<=45,
+        self.exactBool(r["own"],true)||self.exactBool(r["own"],false) else{return nil}
+      let own=self.exactBool(r["own"],true)
+      guard r["senderRole"] as? String == (own ? "buyer":"seller"), (own ? id(r["clientId"]) != nil : r["clientId"] is NSNull) else{return nil}
+      return ["id":i,"threadId":thread,"clientId":r["clientId"] ?? NSNull(),"own":own,"senderRole":own ? "buyer":"seller","body":content,"createdAt":date]
+    }
+    busy=true;chatRequestId=requestId;chatCancelled=false
+    func finish(_ value:[String:Any]?){
+      let cancelled=self.chatCancelled
+      self.chatTask=nil;self.chatRequestId=nil;self.chatCancelled=false;self.busy=false
+      guard !cancelled,let value=value,self.tokens?.access==token.access else{self.unavailable(result);return}
+      var output=value;output["ownerId"]=owner;result(output)
+    }
+    chatTask=request("provisional/me",body:nil,bearer:token.access){status,data in
+      guard !self.chatCancelled,status==200,self.tokens?.access==token.access,self.parseProvisionalUser(data?["user"] as? [String:Any])?["id"]==owner else{finish(nil);return}
+      self.chatTask=self.request("provisional/commerce/chat/"+path,body:body,bearer:token.access){status,data in
+        guard !self.chatCancelled,(status==200||status==201),let data=data,self.tokens?.access==token.access else{finish(nil);return}
+        if op=="start" {
+          guard let r=cleanThread(data["thread"]),r["shopId"] as? String==shopId else{finish(nil);return}
+          finish(["thread":r]);return
+        }
+        if op=="send" {
+          guard let r=cleanMessage(data["message"]),r["clientId"] as? String==clientId,r["body"] as? String==draft,self.exactBool(r["own"],true) else{finish(nil);return}
+          finish(["message":r]);return
+        }
+        let max=op=="list" ? 30:50
+        guard let raw=data["items"] as? [[String:Any]],raw.count<=max else{finish(nil);return}
+        let clean=op=="list" ? raw.compactMap{cleanThread($0)} : raw.compactMap{cleanMessage($0)}
+        let ids=clean.compactMap{$0["id"] as? String}
+        guard clean.count==raw.count,Set(ids).count==ids.count,
+          data["nextCursor"] is NSNull || (id(data["nextCursor"]) != nil && raw.count==max && id(data["nextCursor"])==ids.last) else{finish(nil);return}
+        var value:[String:Any]=["items":clean,"nextCursor":data["nextCursor"] ?? NSNull()]
+        if op=="thread"{guard let r=cleanThread(data["thread"]),r["id"] as? String==threadId else{finish(nil);return};value["thread"]=r}
+        finish(value)
+      }
+    }
   }
 
   private func commerce(_ args: [String: Any], result: @escaping FlutterResult) {
@@ -473,7 +549,7 @@ private final class QAMobileAuth: NSObject, UIImagePickerControllerDelegate, UIN
     return Tokens(access: access, refresh: refresh, provisional: false, expiresAt: Date().addingTimeInterval(Double(expires)))
   }
 
-  private func request(_ route: String, body: [String: Any]?, bearer: String?, method: String? = nil, completion: @escaping (Int, [String: Any]?) -> Void) {
+  @discardableResult private func request(_ route: String, body: [String: Any]?, bearer: String?, method: String? = nil, completion: @escaping (Int, [String: Any]?) -> Void) -> URLSessionDataTask? {
     var request = URLRequest(url: URL(string: "https://velshop.pages.dev/api/mobile-auth/" + route)!)
     request.setValue("application/json", forHTTPHeaderField: "Accept")
     request.setValue("no-store", forHTTPHeaderField: "Cache-Control")
@@ -481,21 +557,22 @@ private final class QAMobileAuth: NSObject, UIImagePickerControllerDelegate, UIN
     request.httpMethod = method ?? (route == "provisional/logout" ? "POST" : body == nil ? "GET" : "POST")
     if let body = body {
       request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-      guard let encoded = try? JSONSerialization.data(withJSONObject: body) else { completion(400, nil); return }
+      guard let encoded = try? JSONSerialization.data(withJSONObject: body) else { completion(400, nil); return nil }
       request.httpBody = encoded
     }
-    http.dataTask(with: request) { bytes, response, error in
+    let task=http.dataTask(with: request) { bytes, response, error in
       let status = (response as? HTTPURLResponse)?.statusCode ?? 0
       if status >= 400, let bytes=bytes, bytes.count <= 4096,
         let json=(try? JSONSerialization.jsonObject(with:bytes)) as? [String:Any],
         let failure=json["error"] as? [String:Any], let code=failure["code"] as? String {
         completion(status,["errorCode":code]); return
       }
-      guard error == nil, (status == 200 || status == 201 || status == 202), let bytes = bytes, bytes.count <= (route.hasPrefix("provisional/commerce/orders") ? 4 * 1024 * 1024 : 64 * 1024),
+      guard error == nil, (status == 200 || status == 201 || status == 202), let bytes = bytes, bytes.count <= (route.hasPrefix("provisional/commerce/orders") ? 4 * 1024 * 1024 : route.hasPrefix("provisional/commerce/chat/") ? 1024 * 1024 : 64 * 1024),
         let json = (try? JSONSerialization.jsonObject(with: bytes)) as? [String: Any],
         json["success"] as? Bool == true else { completion(status, nil); return }
       completion(status, json["data"] as? [String: Any] ?? [:])
-    }.resume()
+    }
+    task.resume();return task
   }
 
   private func account(_ t: Tokens, result: @escaping FlutterResult, retry: Bool) {

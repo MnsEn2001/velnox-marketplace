@@ -47,11 +47,14 @@ async function sign(raw:string){const e=new TextEncoder(),k=await crypto.subtle.
 function event(overrides:Record<string,unknown>={},sessionOverrides:Record<string,unknown>={}){
  return JSON.stringify({object:"event",id:"evt_Fixture",livemode:false,type:"checkout.session.completed",account,data:{object:{...session,status:"complete",payment_status:"paid",payment_intent:"pi_Fixture",...sessionOverrides}},...overrides});
 }
-test("signed primary events only, reject wrong account, legacy, live, forged and malformed event state",async()=>{
+test("signed primary events only, ignore unrelated after signature and reject wrong account, live, forged or malformed primary events",async()=>{
  const raw=event();
+ const unrelated=event({},{metadata:{},client_reference_id:null});
+ expect(await verifyPrimaryStripeWebhook(unrelated,await sign(unrelated),secret,account,stamp*1000)).toBeNull();
+ await expect(verifyPrimaryStripeWebhook(unrelated,"t="+stamp+",v1="+"0".repeat(64),secret,account,stamp*1000)).rejects.toMatchObject({code:"WEBHOOK_REJECTED"});
  expect((await verifyPrimaryStripeWebhook(raw,await sign(raw),secret,account,stamp*1000))?.batchId).toBe(id);
  await expect(verifyPrimaryStripeWebhook(raw,"t="+stamp+",v1="+"0".repeat(64),secret,account,stamp*1000)).rejects.toMatchObject({code:"WEBHOOK_REJECTED"});
- for(const body of [event({account:"acct_Other"}),event({livemode:true}),event({},{metadata:{checkout_batch_id:id}}),event({type:"checkout.session.async_payment_failed"},{status:"open",payment_status:"unpaid",payment_intent:null})]){
+ for(const body of [event({account:"acct_Other"}),event({livemode:true}),event({},{metadata:{checkout_contract:"primary_checkout_v1",checkout_batch_id:id,stripe_account_id:"acct_Other"}}),event({type:"checkout.session.async_payment_failed"},{status:"open",payment_status:"unpaid",payment_intent:null})]){
   await expect(verifyPrimaryStripeWebhook(body,await sign(body),secret,account,stamp*1000)).rejects.toMatchObject({code:"WEBHOOK_REJECTED"});
  }
 });

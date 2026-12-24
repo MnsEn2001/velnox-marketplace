@@ -13,8 +13,9 @@ import { useTracking } from "@velnox/shared/lib/track";
 import { setSeo } from "@/lib/seo";
 import { useAction } from "@velnox/shared/lib/api-routes";
 import { ArrowLeft, ChevronDown, ChevronUp, MessageCircle, Package, ShieldCheck, Star, Store } from "lucide-react";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router";
+import {startPrimaryChat} from "@velnox/shared/lib/primary-chat";
 import { useAuth } from "@velnox/shared/hooks/use-auth";
 import { toast } from "@velnox/shared/lib/flash-toast";
 
@@ -38,13 +39,13 @@ interface ShopRow {
 }
 
 export default function ShopDetail() {
-  const { t } = useLanguage();
+  const { t,lang } = useLanguage();
   const { shopId } = useParams<{ shopId: string }>();
   const shopDetail = useAction(api.customer.shopDetail);
   const { add } = useCart();
   const { track } = useTracking();
   const navigate = useNavigate();
-  const { isAuthenticated } = useAuth();
+  const { isAuthenticated,user } = useAuth();
   const toggleWishlist = useAction(api.customer.toggleWishlistAction);
   const myWishlist = useAction(api.customer.myWishlist);
   const createConversation = useAction(api.customer.createConversationAction);
@@ -59,41 +60,44 @@ export default function ShopDetail() {
   const [sortBy, setSortBy] = useState<string>("newest");
   const [selectedProduct, setSelectedProduct] = useState<StoreProduct | null>(null);
   const [chatStarting, setChatStarting] = useState(false);
+  const chatStartRef=useRef<AbortController|null>(null);
+  useEffect(()=>{setChatStarting(false);return()=>{chatStartRef.current?.abort();chatStartRef.current=null}},[user?.id,shopId]);
 
   // Load wishlist if authenticated
   useEffect(() => {
-    if (!isAuthenticated) return;
+    if (!isAuthenticated||user?.accountType==="marketplace"){setWishlistIds(new Set());return;}
     let alive = true;
     myWishlist()
       .then((wl: any[]) => { if (alive) setWishlistIds(new Set((wl ?? []).map((i: any) => i.productId))); })
       .catch(() => {});
     return () => { alive = false; };
-  }, [isAuthenticated, myWishlist]);
+  }, [isAuthenticated,user?.id,user?.accountType,myWishlist]);
 
   /** Storefront → shop thread. The product context is optional; the shop is not. */
   const startShopChat = useCallback(async () => {
-    if (!shop) return;
+    if (!shop||chatStartRef.current) return;
     if (!isAuthenticated) {
       navigate("/auth?returnTo=" + encodeURIComponent(`/shops/${shopId}`));
       return;
     }
-    setChatStarting(true);
+    const c=new AbortController();chatStartRef.current=c;setChatStarting(true);
     try {
-      const conv = await createConversation({ shopId: shop.id });
+      const conv = user?.accountType==="marketplace"?await startPrimaryChat(user.id,shop.id,AbortSignal.any([c.signal,AbortSignal.timeout(20000)])):await createConversation({ shopId: shop.id });
+      if(c.signal.aborted)return;
       navigate(`/chat?conv=${encodeURIComponent(conv.id)}`);
     } catch (err) {
-      console.error("Start shop chat error:", err);
-      toast.error(t("chat.startError"));
+      if(!c.signal.aborted)toast.error(t("chat.startError"));
     } finally {
-      setChatStarting(false);
+      if(chatStartRef.current===c){chatStartRef.current=null;setChatStarting(false)}
     }
-  }, [shop, isAuthenticated, navigate, shopId, createConversation, t]);
+  }, [shop, isAuthenticated, user, navigate, shopId, createConversation, t]);
 
   const handleWishlist = async (product: StoreProduct) => {
     if (!isAuthenticated) {
       navigate("/auth?returnTo=" + encodeURIComponent(`/shops/${shopId}`));
       return;
     }
+    if(user?.accountType==="marketplace"){toast.error(lang==="th"?"รายการโปรดยังไม่พร้อมใช้งาน":"Wishlist is not available yet.");return;}
     setWishTogglingId(product.id);
     try {
       const res = await toggleWishlist({ productId: product.id });

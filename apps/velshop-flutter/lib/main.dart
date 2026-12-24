@@ -7,6 +7,7 @@ import 'primary_commerce.dart';
 import 'delivery_preview.dart';
 import 'primary_profile.dart';
 import 'primary_orders.dart';
+import 'primary_chat.dart';
 
 typedef SearchProducts = Future<List<Product>> Function(String);
 
@@ -133,6 +134,13 @@ class _MarketState extends State<Market> {
                           trailing:
                               Row(mainAxisSize: MainAxisSize.min, children: [
                             Text(products[i].price),
+                            if(Platform.isIOS&&primaryChatId(products[i].shopId))
+                              IconButton(tooltip:'คุยกับร้านค้า',icon:const Icon(Icons.chat_bubble_outline),onPressed:()async{
+                                try{final account=await const MobileAuth().account();if(!context.mounted)return;
+                                  if(account?['accountType']!='marketplace'||!primaryChatId(account?['id'])){ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content:Text('กรุณาเข้าสู่ระบบก่อน')));return;}
+                                  Navigator.of(context).push(MaterialPageRoute(builder:(_)=>PrimaryChatScreen(ownerId:account!['id']!,shopId:products[i].shopId)));
+                                }catch(_){if(context.mounted)ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content:Text('เปิดข้อความไม่ได้ กรุณาลองใหม่')));}
+                              }),
                             if (Platform.isIOS && products[i].available == true)
                               IconButton(
                                   tooltip: 'เพิ่มลงรถเข็น',
@@ -207,6 +215,7 @@ class _MobileAccountButtonState extends State<MobileAccountButton> {
               '${signedUser['name'] ?? ''}\n${signedUser['email']}\n${signedUser["emailVerified"] == "false" ? "ยังไม่ได้ยืนยันอีเมล\n" : ""}\nชำระเงินเมื่อระบบพร้อม (Stripe Sandbox เท่านั้น)'),
           actions: [
             if (signedUser['accountType'] == 'marketplace') ...[
+              TextButton(onPressed:(){Navigator.pop(dialog,false);Navigator.of(context).push(MaterialPageRoute(builder:(_)=>PrimaryChatScreen(ownerId:signedUser['id']!)));},child:const Text('ข้อความ')),
               TextButton(
                   onPressed: () {
                     Navigator.pop(dialog, false);
