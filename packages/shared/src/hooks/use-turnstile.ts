@@ -25,7 +25,7 @@
  *   token  — the challenge response, or null. Cleared on every failure, and
  *            cleared by `consume()` so one token is never submitted twice.
  *
- *   reset()   — calls `turnstile.reset(widgetId)` for real, then re-arms.
+ *   reset()   — discards the prior widget and renders a fresh action-specific challenge.
  *   consume() — call after a failed sign-in: invalidates the token and resets,
  *               forcing a fresh challenge before the next submit.
  *
@@ -129,29 +129,31 @@ function loadScript(): Promise<void> {
 
   scriptPromise = new Promise<void>((resolve, reject) => {
     let settled = false;
+    let timer: number | undefined;
+    const existing = document.querySelector<HTMLScriptElement>(`script[${SCRIPT_ATTR}]`);
+    const script = existing ?? document.createElement("script");
     const finish = (error?: Error) => {
       if (settled) return;
       settled = true;
-      window.clearTimeout(timer);
+      if (timer !== undefined) window.clearTimeout(timer);
       if (error) {
         // Allow a later mount to retry — a transient network failure must not
         // poison the loader for the rest of the page's life.
         scriptPromise = null;
+        // Remove a failed or timed-out script. Reusing its dead element leaves
+        // subsequent retries waiting for a load event that already happened.
+        if (!window.turnstile) script.remove();
         reject(error);
       } else {
         resolve();
       }
     };
 
-    const existing = document.querySelector<HTMLScriptElement>(`script[${SCRIPT_ATTR}]`);
-    const script = existing ?? document.createElement("script");
-
     if (!existing) {
       script.src = SCRIPT_SRC;
       script.async = true;
       script.defer = true;
       script.setAttribute(SCRIPT_ATTR, "1");
-      document.head.appendChild(script);
     }
 
     // The script may already have executed before this effect ran.
@@ -163,10 +165,11 @@ function loadScript(): Promise<void> {
     script.addEventListener("load", () => finish(), { once: true });
     script.addEventListener("error", () => finish(new Error("script_failed")), { once: true });
 
-    const timer = window.setTimeout(
+    timer = window.setTimeout(
       () => finish(new Error("script_timeout")),
       SCRIPT_TIMEOUT_MS,
     );
+    if (!existing) document.head.appendChild(script);
   });
 
   return scriptPromise;
@@ -288,6 +291,7 @@ export function useTurnstile(options: UseTurnstileOptions = {}): UseTurnstileRes
       return;
     }
 
+    setState("loading");
     mountedRef.current = true;
     scriptRefCount += 1;
     let released = false;
@@ -346,12 +350,10 @@ export function useTurnstile(options: UseTurnstileOptions = {}): UseTurnstileRes
         });
       return;
     }
-    setState("verifying");
-    try {
-      window.turnstile.reset(widgetIdRef.current);
-    } catch {
-      setState("error");
-    }
+    // A fresh widget invalidates stale callbacks and getResponse state from
+    // the prior attempt, preserving the action-bound one-time token contract.
+    removeWidget();
+    renderWidget();
   }, [key, removeWidget, renderWidget]);
 
   /**
@@ -376,14 +378,14 @@ export function useTurnstile(options: UseTurnstileOptions = {}): UseTurnstileRes
    */
   const peek = useCallback((): string | null => {
     const id = widgetIdRef.current;
-    if (!key || widgetActionRef.current !== action || !id || !window.turnstile?.getResponse) return null;
+    if (!key || (state !== "verified" && state !== "verifying") || widgetActionRef.current !== action || !id || !window.turnstile?.getResponse) return null;
     try {
       const live = window.turnstile.getResponse(id);
       return typeof live === "string" && live.length > 0 ? live : null;
     } catch {
       return null;
     }
-  }, [action, key]);
+  }, [action, key, state]);
 
   const currentToken = key && widgetActionRef.current === action ? token : null;
   return {

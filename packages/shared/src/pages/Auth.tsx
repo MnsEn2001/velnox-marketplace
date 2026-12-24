@@ -48,6 +48,7 @@ import { Suspense, useCallback, useEffect, useRef, useState } from "react";
 import { useNavigate, useSearchParams } from "react-router";
 import { provisionalPrefix, provisionalAvailable, provisionalUser, registrationAccepted, type ProvisionalUser } from "@velnox/shared/lib/provisional-auth";
 import { useTurnstile } from "@velnox/shared/hooks/use-turnstile";
+import {TurnstileStatus} from "@velnox/shared/components/TurnstileStatus";
 
 /** Which of the 3 SEPARATE apps this auth page is running inside. */
 function currentSite(): "velshop" | "velseller" | "velcenter" {
@@ -653,32 +654,7 @@ function Auth() {
         data-testid="turnstile-widget"
         data-state={turnstile.state}
       />
-      {(turnstile.state === "expired" ||
-        turnstile.state === "error" ||
-        turnstile.state === "unavailable") && (
-        <div
-          className="mt-0.5 flex items-center justify-center gap-1.5 text-2xs"
-          role="status"
-          aria-live="polite"
-        >
-          {turnstile.state === "expired" ? (
-            <>
-              <AlertCircle className="size-3.5 shrink-0 text-amber-500" aria-hidden />
-              <span className="font-medium text-amber-600">{t("auth.turnstile.expired")}</span>
-            </>
-          ) : turnstile.state === "error" ? (
-            <>
-              <AlertCircle className="size-3.5 shrink-0 text-red-500" aria-hidden />
-              <span className="font-medium text-red-600">{t("auth.turnstile.error")}</span>
-            </>
-          ) : (
-            <>
-              <AlertTriangle className="size-3.5 shrink-0 text-red-500" aria-hidden />
-              <span className="font-medium text-red-600">{t("auth.turnstile.unavailable")}</span>
-            </>
-          )}
-        </div>
-      )}
+      <TurnstileStatus verification={turnstile} busy={busy}/>
     </div>
   );
 
