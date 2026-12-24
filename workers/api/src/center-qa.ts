@@ -8,7 +8,7 @@ import { centerQaProductQueue, centerQaReviewDecision } from "./modules/staff-au
 import { centerProductMedia,centerProductMediaReady } from "./modules/staff-auth/product-media-review.js";
 import type { ProductMediaBucket } from "./routes/primary-product-media.js";
 import { carrierTariffList, carrierTariffCreate, carrierTariffDisable, carrierTariffRuntimeReady } from "./modules/staff-auth/carrier-tariffs.js";
-import { loadCenterQaOverview } from "./modules/staff-auth/overview.js";
+import { loadCenterQaOverview,loadPrimaryOverview,primaryOverviewReady } from "./modules/staff-auth/overview.js";
 import { PrimaryStaffAuthService,readPrimaryAllowlist } from "./modules/staff-auth/primary-service.js";
 import { CENTER_ORIGIN, CENTER_SESSION_COOKIE, StaffAuthService, type StaffPrincipal, clearStaffCookie } from "./modules/staff-auth/service.js";
 
@@ -25,6 +25,7 @@ export interface CenterQaEnv {
   CENTER_QA_PASSWORD_KEY?: string;
   CENTER_QA_MODERATION_ENABLED?: string;
   CENTER_PRIMARY_MODERATION_ENABLED?: string;
+  CENTER_PRIMARY_OVERVIEW_ENABLED?: string;
   CENTER_PRIMARY_PRODUCT_MEDIA_ENABLED?: string;
   CENTER_PRIMARY_PRODUCT_MEDIA_BUCKET?: Pick<ProductMediaBucket,"get">;
   CENTER_PRIMARY_CARRIER_TARIFFS_ENABLED?: string;
@@ -108,6 +109,7 @@ export function createCenterQaWorker(dbFactory:(databaseUrl:string,environment:s
       // Primary mode is exclusive: misconfigured primary mode must never fall
       // back to QA. Separate database credential, marker, secret keys and RPCs.
       const primaryMode=env.CENTER_PRIMARY_ENABLED==="1";
+      const overviewMode=primaryMode&&env.CENTER_PRIMARY_OVERVIEW_ENABLED==="1";
       const carrierMode=primaryMode&&env.CENTER_PRIMARY_CARRIER_TARIFFS_ENABLED==="1";
       const modeInvalid=env.CENTER_PRIMARY_ENABLED!==undefined&&!(["0","1"].includes(env.CENTER_PRIMARY_ENABLED));
       const allow=primaryMode?readPrimaryAllowlist(env.CENTER_PRIMARY_ALLOWED_EMAILS):readAllowlist(env.CENTER_QA_ALLOWED_EMAILS);
@@ -142,7 +144,7 @@ export function createCenterQaWorker(dbFactory:(databaseUrl:string,environment:s
         }
         const carrierTariffs=ready&&carrierMode&&await carrierTariffRuntimeReady(db);
         const productMediaReview=ready&&productReview&&mediaMode&&!!env.CENTER_PRIMARY_PRODUCT_MEDIA_BUCKET&&await centerProductMediaReady(db);
-        return Response.json({success:true,data:{serviceConfigured:ready,staffLogin:ready,...(carrierMode?{carrierTariffs}:{}),...(mediaMode?{productMediaReview}:{}),...(primaryMode?{identityScope:"primary_marketplace"}:{}),...((primaryReview||qaReview)?{productReview,...(primaryReview?{productReviewScope:"primary_marketplace"}:{})}:{})}},{headers:HEADERS});
+        return Response.json({success:true,data:{serviceConfigured:ready,staffLogin:ready,...(overviewMode?{primaryOverview:ready&&await primaryOverviewReady(db)}:{}),...(carrierMode?{carrierTariffs}:{}),...(mediaMode?{productMediaReview}:{}),...(primaryMode?{identityScope:"primary_marketplace"}:{}),...((primaryReview||qaReview)?{productReview,...(primaryReview?{productReviewScope:"primary_marketplace"}:{})}:{})}},{headers:HEADERS});
       }
       let body:unknown;
       if(method==="POST"){
@@ -193,10 +195,10 @@ export function createCenterQaWorker(dbFactory:(databaseUrl:string,environment:s
         return Response.json({success:true,data},{headers:HEADERS});
       }
       if(route==="overview"){
-        if(primaryMode)return unavailable(); // synthetic overview must not be exposed to real operators
+        if(primaryMode&&!overviewMode)return unavailable(); // never fall back to synthetic data
         if(!token)return denied();
         const principal=await authenticateExpected();
-        return Response.json({success:true,data:await loadCenterQaOverview(db,env.CENTER_QA_DATABASE_MARKER,token,principal)},{headers:HEADERS});
+        return Response.json({success:true,data:primaryMode?await loadPrimaryOverview(db,marker,token,principal):await loadCenterQaOverview(db,env.CENTER_QA_DATABASE_MARKER,token,principal)},{headers:HEADERS});
       }
       if(route==="me"){
         if(!token)return denied();

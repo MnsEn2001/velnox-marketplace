@@ -53,6 +53,7 @@ export default function PortalQaAuth({ portal }: { portal: RolePortal }) {
   const [primaryReview,setPrimaryReview]=useState(false);
   const [productMediaReview,setProductMediaReview]=useState(false);
   const [primaryIdentity,setPrimaryIdentity]=useState(false);
+  const [primaryOverview,setPrimaryOverview]=useState(false);
   const [carrierTariffs,setCarrierTariffs]=useState(false);
   const [centerOverviewRevision,setCenterOverviewRevision]=useState(0);
   const [loading, setLoading] = useState(true);
@@ -90,6 +91,7 @@ export default function PortalQaAuth({ portal }: { portal: RolePortal }) {
         setPrimaryReview(!seller&&d?.productReviewScope==="primary_marketplace");
         setProductMediaReview(!seller&&available&&d?.productMediaReview===true);
         setPrimaryIdentity(!seller&&d?.identityScope==="primary_marketplace");
+        setPrimaryOverview(!seller&&available&&d?.identityScope==="primary_marketplace"&&d?.primaryOverview===true);
         setCarrierTariffs(!seller&&available&&d?.carrierTariffs===true);
         if (!available) return;
         const me = await request(portal, "me");
@@ -165,7 +167,7 @@ export default function PortalQaAuth({ portal }: { portal: RolePortal }) {
             {seller&&(dataError?<p role="alert" className="text-xs text-red-700">{txt("ข้อมูลร้านค้ายังไม่พร้อม","Shop data unavailable")}</p>:sellerDataOwner===session.id&&shops&&products?<div className="rounded-squircle-sm border p-3 text-sm"><p className="font-medium">{txt("ร้านค้าของบัญชีนี้","Your shops")}</p>{(shops.shops??[]).map(x=><p key={x.id}>{x.name}</p>)}<p className="mt-2">{txt("จำนวนสินค้าที่อ่านได้","Products returned")}: {products.length}</p><ul className="mt-1 max-h-40 overflow-y-auto text-xs">{products.map(p=><li key={p.id} className="border-b py-1 last:border-b-0">{p.name} · {p.status}{p.status==="draft"&&<SellerQaSubmitReview productId={p.id} thai={th} onExpired={()=>{setSession(null);setSellerDataOwner(null);setShops(null);setProducts(null)}} onSubmitted={()=>setSellerRevision(n=>n+1)}/>}</li>)}</ul></div>:<Loader2 className="size-4 animate-spin"/>)}
             {seller&&sellerDataOwner===session.id&&shops?.shops?.length&&products?<SellerQaDraftForm key={session.id} shops={shops.shops} th={th} onExpired={()=>{setSession(null);setSellerDataOwner(null);setShops(null);setProducts(null)}} onSaved={()=>setSellerRevision(n=>n+1)}/>:null}
             {seller&&sellerDataOwner===session.id&&shops?.shops?.length?<SellerQaOrders key={session.id} sessionId={session.id} shops={shops.shops} thai={th} onExpired={()=>{setSession(null);setSellerDataOwner(null);setShops(null);setProducts(null)}}/>:null}
-            {!seller&&!primaryIdentity&&<CenterQaOverviewPanel key={session.id+":"+centerOverviewRevision} role={session.role} sessionId={session.id} thai={th} onExpired={setSession}/>}
+            {!seller&&(!primaryIdentity||primaryOverview)&&<CenterQaOverviewPanel primary={primaryIdentity} key={session.id+":"+centerOverviewRevision} role={session.role} sessionId={session.id} thai={th} onExpired={setSession}/>}
             {!seller&&primaryIdentity&&carrierTariffs&&<CenterPrimaryCarrierTariffs key={session.id} role={session.role} sessionId={session.id} thai={th} onExpired={setSession}/>}
             {!seller&&centerProductReview&&<CenterQaProductReview key={session.id} primary={primaryReview} mediaReview={productMediaReview} role={session.role} sessionId={session.id} thai={th} onExpired={setSession} onChanged={()=>setCenterOverviewRevision(n=>n+1)}/>}
             {!seller&&<p className="text-xs text-slate-500">{primaryIdentity?txt("แสดงเฉพาะฟังก์ชันที่เปิดใช้งานและได้รับสิทธิ์ การจัดการระบบส่วนอื่นยังไม่เปิด","Only provisioned capabilities are available. Other management functions are not yet enabled."):txt("ยืนยันสิทธิ์และ MFA แล้ว ส่วนเมนูจัดการจะเปิดเมื่อผ่านการทดสอบ API แต่ละส่วน","Session and MFA verified. Management features await dedicated API validation.")}</p>}
