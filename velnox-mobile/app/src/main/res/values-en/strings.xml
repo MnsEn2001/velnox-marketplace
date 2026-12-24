@@ -747,4 +747,7 @@
     <string name="delivery_select_each_shop">Select a carrier for each shop</string>
     <string name="delivery_payment_unavailable">Payment unavailable</string>
     <string name="primary_chat_older">Load older messages</string>
+    <string name="checkout_choose_carrier">Choose delivery provider</string>
+    <string name="checkout_estimated_items">Displayed item prices only. Shipping and final payable amount are not confirmed.</string>
+    <string name="checkout_test_payment">Stripe Sandbox only. No real charge.</string>
 </resources>

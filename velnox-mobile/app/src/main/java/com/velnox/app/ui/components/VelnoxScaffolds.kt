@@ -415,13 +415,14 @@ fun PrimaryPill(
     label: String,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
+    enabled:Boolean=true,
 ) {
     Row(
         modifier = modifier
             .height(48.dp)
             .clip(Squircle)
-            .background(MaterialTheme.colorScheme.primary)
-            .velnoxClickable(role = Role.Button, onClick = onClick)
+            .background(if(enabled)MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceVariant)
+            .velnoxClickable(role = Role.Button, enabled=enabled, onClick = onClick)
             .padding(horizontal = 18.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.Center,
@@ -429,7 +430,7 @@ fun PrimaryPill(
         Text(
             text = label,
             style = TextXs.copy(fontWeight = FontWeight.SemiBold),
-            color = MaterialTheme.colorScheme.onPrimary,
+            color = if(enabled)MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant,
         )
     }
 }

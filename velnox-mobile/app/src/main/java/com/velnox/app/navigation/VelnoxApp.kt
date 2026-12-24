@@ -198,6 +198,7 @@ private fun VelnoxNavHost(
     var overlayStack by rememberSaveable { mutableStateOf<List<String>>(emptyList()) }
     val overlayKey: String? = overlayStack.lastOrNull()
     var previewBuyNow by remember { mutableStateOf<CheckoutLine?>(null) }
+    var previewBuyNowDisplay by remember { mutableStateOf<com.velnox.app.feature.cart.CartItem?>(null) }
     var loginReasonKey by rememberSaveable { mutableStateOf<String?>(null) }
     var pendingDestinationKey by rememberSaveable { mutableStateOf<String?>(null) }
 
@@ -816,11 +817,11 @@ private fun VelnoxNavHost(
                         )
 
                         "delivery-buy-now" -> if (BuildConfig.PRIMARY_MARKETPLACE_MODE && sessionState.user?.accountType=="marketplace") {
-                            PrimaryDeliveryPreviewScreen(null,previewBuyNow,::popOverlay,{requestOverlay(SettingsPage.Addresses.key)})
+                            PrimaryDeliveryPreviewScreen(null,previewBuyNow,::popOverlay,{requestOverlay(SettingsPage.Addresses.key)},listOfNotNull(previewBuyNowDisplay))
                         }
                         "checkout" -> if (BuildConfig.PRIMARY_MARKETPLACE_MODE && sessionState.user?.accountType=="marketplace") {
                             val ids=cart.items.filter{it.selected}.mapNotNull{it.remoteItemId}
-                            PrimaryDeliveryPreviewScreen(ids,null,::popOverlay,{requestOverlay(SettingsPage.Addresses.key)})
+                            PrimaryDeliveryPreviewScreen(ids,null,::popOverlay,{requestOverlay(SettingsPage.Addresses.key)},cart.items.filter{it.selected})
                         } else CheckoutScreen(
                             cartState = cart,
                             onBack = ::popOverlay,
@@ -935,7 +936,11 @@ private fun VelnoxNavHost(
                                         if (BuildConfig.PRIMARY_MARKETPLACE_MODE) {
                                             if(!sessionState.isAuthenticated) askForSignIn(LoginReason.Checkout,tabDestination(AppTab.Cart))
                                             else if(sessionState.user?.accountType!="marketplace") privateUnavailable()
-                                            else {previewBuyNow=CheckoutLine(product.id,variant?.id,qty);requestOverlay("delivery-buy-now")}
+                                            else {
+                                                previewBuyNow=CheckoutLine(product.id,variant?.id,qty)
+                                                previewBuyNowDisplay=com.velnox.app.feature.cart.CartItem(id="buy-now-"+product.id,productId=product.id,quantity=qty,selected=true,name=product.name,storeName=product.shopName,imageUrl=imageUrl?:product.images.firstOrNull()?.url,variantId=variant?.id,variantName=variant?.title?:variant?.name,price=variant?.price?:product.displayPrice,currency=product.currency)
+                                                requestOverlay("delivery-buy-now")
+                                            }
                                         }
                                         else if (sessionState.isAuthenticated) {
                                             scope.launch {

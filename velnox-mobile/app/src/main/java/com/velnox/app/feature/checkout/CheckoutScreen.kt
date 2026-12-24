@@ -92,7 +92,7 @@ enum class PaymentMethod(
     CashOnDelivery(R.string.checkout_payment_cod, VelnoxIcons.Truck, "COD"),
 }
 
-private data class ShopOrderGroup(
+internal data class ShopOrderGroup(
     val shopName: String,
     val items: List<CartItem>,
 )
@@ -555,7 +555,7 @@ fun CheckoutScreen(
 }
 
 @Composable
-private fun MissingAddressCard(onAddAddress: () -> Unit) {
+internal fun MissingAddressCard(onAddAddress: () -> Unit) {
     Column(
         modifier = Modifier
             .fillMaxWidth()
@@ -595,7 +595,7 @@ private fun MissingAddressCard(onAddAddress: () -> Unit) {
 }
 
 @Composable
-private fun AddressCard(
+internal fun AddressCard(
     address: UserAddress,
     onChange: () -> Unit,
 ) {
@@ -663,7 +663,7 @@ private fun AddressCard(
 }
 
 @Composable
-private fun ShopItemsSection(
+internal fun ShopItemsSection(
     group: ShopOrderGroup,
     shopShippingFee: Double?,
     currency: String,
@@ -870,17 +870,18 @@ private fun PaymentMethodSection(
 }
 
 @Composable
-private fun OrderSummarySection(
+internal fun OrderSummarySection(
     itemCount: Int,
-    itemsSubtotal: Double,
+    itemsSubtotal: Double?,
     shippingTotal: Double?,
     shippingLoading: Boolean,
     discount: Double,
-    grandTotal: Double,
+    grandTotal: Double?,
     currency: String,
     quoteError: String?,
     onRetryQuote: () -> Unit,
     locale: java.util.Locale,
+    estimatedSubtotal:Boolean=false,
 ) {
     Column(
         modifier = Modifier
@@ -901,8 +902,10 @@ private fun OrderSummarySection(
 
         SummaryRow(
             label = stringResource(R.string.checkout_subtotal_items, itemCount),
-            value = PriceFormat.format(itemsSubtotal, currency, locale) ?: "฿$itemsSubtotal",
+            value = itemsSubtotal?.let{PriceFormat.format(it,currency,locale) ?: "฿$it"} ?: stringResource(R.string.common_value_placeholder),
         )
+
+        if(estimatedSubtotal) Text(stringResource(R.string.checkout_estimated_items),style=Text2xs,color=MaterialTheme.colorScheme.onSurfaceVariant)
 
         val shippingLabel = when {
             shippingLoading -> stringResource(R.string.customer_loading)
@@ -958,7 +961,7 @@ private fun OrderSummarySection(
                 color = MaterialTheme.colorScheme.onSurface,
             )
             Text(
-                text = PriceFormat.format(grandTotal, currency, locale) ?: "฿$grandTotal",
+                text = grandTotal?.let{PriceFormat.format(it,currency,locale) ?: "฿$it"} ?: stringResource(R.string.common_value_placeholder),
                 style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
                 color = VelnoxBrand,
             )

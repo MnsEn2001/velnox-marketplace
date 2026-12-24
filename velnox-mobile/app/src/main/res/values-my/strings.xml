@@ -747,4 +747,7 @@
     <string name="delivery_select_each_shop">Select a carrier for each shop</string>
     <string name="delivery_payment_unavailable">Payment unavailable</string>
     <string name="primary_chat_older">စာဟောင်းများ ထပ်ဖွင့်ရန်</string>
+    <string name="checkout_choose_carrier">ပို့ဆောင်ရေးကုမ္ပဏီ ရွေးချယ်ပါ</string>
+    <string name="checkout_estimated_items">ပြထားသော ကုန်ပစ္စည်းဈေးနှုန်းသာ ဖြစ်သည်။ ပို့ဆောင်ခနှင့် နောက်ဆုံးပေးချေရမည့်ငွေကို အတည်မပြုရသေးပါ။</string>
+    <string name="checkout_test_payment">Stripe Sandbox သာဖြစ်ပြီး အမှန်တကယ် ငွေဖြတ်မည်မဟုတ်ပါ။</string>
 </resources>

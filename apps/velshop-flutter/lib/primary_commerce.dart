@@ -181,6 +181,10 @@ class _PrimaryCommerceState extends State<PrimaryCommerceScreen> {
                       ? null
                       : () => Navigator.of(context).push(MaterialPageRoute(
                           builder: (_) => DeliveryPreviewScreen(
+                              displayLines: rows
+                                  .map(CheckoutReviewLine.fromCart)
+                                  .whereType<CheckoutReviewLine>()
+                                  .toList(),
                               cartIds: rows
                                   .map((r) => r['id'] as String)
                                   .toList()))),

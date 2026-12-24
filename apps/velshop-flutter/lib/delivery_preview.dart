@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'primary_commerce.dart';
+import 'catalog.dart';
+import 'public_catalog_image.dart';
 
 Map<String, dynamic> verifyDeliveryPreview(
     Map<String, dynamic> raw, Map<String, String> choices) {
@@ -124,14 +126,52 @@ int confirmedCheckoutSatang(Object? value) {
   return amount;
 }
 
+class CheckoutReviewLine {
+  const CheckoutReviewLine(
+      {required this.name,
+      required this.quantity,
+      required this.priceSatang,
+      this.shopName = '',
+      this.imageUrl});
+  final String name, shopName;
+  final int quantity, priceSatang;
+  final String? imageUrl;
+  static CheckoutReviewLine? fromCart(Map<String, dynamic> row) {
+    final price = num.tryParse(row['priceSnapshot'].toString());
+    final qty = row['quantity'];
+    final name = row['productName'];
+    if (price == null ||
+        !price.isFinite ||
+        price < 0 ||
+        price > 100000000 ||
+        qty is! int ||
+        qty < 1 ||
+        qty > 99 ||
+        name is! String ||
+        name.trim().isEmpty) return null;
+    return CheckoutReviewLine(
+        name: name,
+        quantity: qty,
+        priceSatang: (price * 100).round(),
+        shopName: row['shopName'] is String ? row['shopName'] as String : '',
+        imageUrl: canonicalCatalogImage(row['imageUrl']));
+  }
+}
+
+String reviewMoney(int cents) => cents % 100 == 0
+    ? '฿${cents ~/ 100}'
+    : '฿${cents ~/ 100}.${(cents % 100).toString().padLeft(2, '0')}';
+
 class DeliveryPreviewScreen extends StatefulWidget {
   const DeliveryPreviewScreen(
       {super.key,
       this.cartIds,
       this.buyNow,
+      this.displayLines = const [],
       this.api = const PrimaryCommerce()});
   final List<String>? cartIds;
   final Map<String, dynamic>? buyNow;
+  final List<CheckoutReviewLine> displayLines;
   final PrimaryCommerce api;
   @override
   State<DeliveryPreviewScreen> createState() => _DeliveryPreviewState();
@@ -325,9 +365,10 @@ class _DeliveryPreviewState extends State<DeliveryPreviewScreen> {
 
   @override
   Widget build(BuildContext context) => Scaffold(
-      appBar: AppBar(title: const Text('ตรวจสอบค่าจัดส่ง')),
+      appBar: AppBar(title: const Text('ทำการสั่งซื้อ')),
       body: ListView(padding: const EdgeInsets.all(16), children: [
-        const Text('เลือกขนส่งด้วยตัวเอง ยอดจากเซิร์ฟเวอร์ยังไม่ใช่คำสั่งซื้อ'),
+        const Text('ที่อยู่จัดส่ง',
+            style: TextStyle(fontWeight: FontWeight.w600)),
         if (busy) const LinearProgressIndicator(),
         if (addresses.isEmpty) const Text('กรุณาเพิ่มที่อยู่จัดส่ง'),
         for (final a in addresses)
@@ -357,6 +398,30 @@ class _DeliveryPreviewState extends State<DeliveryPreviewScreen> {
                     if (mounted) load();
                   },
             child: const Text('จัดการที่อยู่')),
+        const SizedBox(height: 12),
+        if (widget.displayLines.isNotEmpty)
+          Card(
+              child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                const Padding(
+                    padding: EdgeInsets.all(12),
+                    child: Text('สินค้าที่สั่งซื้อ',
+                        style: TextStyle(fontWeight: FontWeight.w600))),
+                for (final row in widget.displayLines)
+                  ListTile(
+                      leading: row.imageUrl == null
+                          ? const Icon(Icons.shopping_bag_outlined)
+                          : PublicCatalogImage(url: row.imageUrl!),
+                      title: Text(row.name),
+                      subtitle: Text(row.shopName.isEmpty
+                          ? '× ${row.quantity}'
+                          : '${row.shopName} · × ${row.quantity}'),
+                      trailing: Text(reviewMoney(row.priceSatang)))
+              ])),
+        const SizedBox(height: 12),
+        const Text('เลือกขนส่งด้วยตัวเอง',
+            style: TextStyle(fontWeight: FontWeight.w600)),
         if (error != null) ...[
           Text(error!, style: const TextStyle(color: Colors.red)),
           OutlinedButton(
@@ -391,18 +456,41 @@ class _DeliveryPreviewState extends State<DeliveryPreviewScreen> {
                     ' วัน · ฿' +
                     offer['fee'].toString()))
         ],
-        if (quote != null && !busy) ...[
-          Text('ค่าสินค้า (ไม่รวมส่ง) ฿' + quote!['subtotal'].toString()),
-          if (quote!['total'] != null) ...[
-            Text('ค่าส่ง ฿' + quote!['shippingTotal'].toString()),
-            Text('ส่วนลดปัดเศษ ฿' + quote!['discount'].toString()),
-            Text((confirmedQuote != null
-                    ? 'ยอดรวมยืนยันแล้ว ฿'
-                    : 'ยอดรวมโดยประมาณ ฿') +
-                quote!['total'].toString())
-          ] else
-            const Text('เลือกขนส่งให้ครบทุกร้าน')
-        ],
+        Card(
+            child: Padding(
+                padding: const EdgeInsets.all(12),
+                child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      const Text('สรุปคำสั่งซื้อ',
+                          style: TextStyle(fontWeight: FontWeight.w600)),
+                      if (quote != null && !busy) ...[
+                        Text('ค่าสินค้า (ไม่รวมส่ง) ฿' +
+                            quote!['subtotal'].toString()),
+                      ] else if (widget.displayLines.isNotEmpty) ...[
+                        Text('ราคาสินค้าเบื้องต้น ' +
+                            reviewMoney(widget.displayLines.fold<int>(
+                                0,
+                                (sum, row) =>
+                                    sum + row.priceSatang * row.quantity))),
+                        const Text(
+                            'ยังไม่รวมค่าจัดส่ง และยังไม่ใช่ยอดชำระจริง'),
+                      ],
+                      if (quote != null &&
+                          !busy &&
+                          quote!['total'] != null) ...[
+                        Text('ค่าส่ง ฿' + quote!['shippingTotal'].toString()),
+                        Text('ส่วนลดปัดเศษ ฿' + quote!['discount'].toString()),
+                        Text((confirmedQuote != null
+                                ? 'ยอดรวมยืนยันแล้ว ฿'
+                                : 'ยอดรวมโดยประมาณ ฿') +
+                            quote!['total'].toString()),
+                      ] else ...[
+                        const Text('ค่าส่ง —'),
+                        const Text('ยอดชำระเงินทั้งหมด —'),
+                        const Text('เลือกขนส่งให้ครบทุกร้าน'),
+                      ]
+                    ]))),
         if (ready) ...[
           CheckboxListTile(
               value: consent,
