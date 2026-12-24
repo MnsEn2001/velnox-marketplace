@@ -1,3 +1,4 @@
+import {isPrimarySellerNotificationRequest,primarySellerNotificationGateway} from "../../../packages/shared/cloudflare/primary-seller-notifications-gateway.mjs";
 import {primaryTestPurchaseGateway} from "../../../packages/shared/cloudflare/primary-test-purchase-gateway.mjs";
 import {isPrimarySellerFulfillmentRequest,primarySellerFulfillmentGateway} from "../../../packages/shared/cloudflare/primary-seller-fulfillment-gateway.mjs";
 import {isPrimaryWishlistRequest,primaryWishlistGateway} from "../../../packages/shared/cloudflare/primary-wishlist-gateway.mjs";
@@ -11,7 +12,8 @@ import {provisionalSandboxGateway} from "../../../packages/shared/cloudflare/pro
 import {provisionalAuthGateway} from "../../../packages/shared/cloudflare/provisional-auth-gateway.mjs";
 // The Git-connected Pages build uses a repository-root functions directory.
 import {identityGateway} from "../../../packages/shared/cloudflare/identity-gateway.mjs";
-export const onRequest = context => isPrimarySellerFulfillmentRequest(context.request)
+export const onRequest = context => isPrimarySellerNotificationRequest(context.request)
+  ? primarySellerNotificationGateway(context) : isPrimarySellerFulfillmentRequest(context.request)
   ? primarySellerFulfillmentGateway(context) : isPrimaryWishlistRequest(context.request)
   ? primaryWishlistGateway(context) : isPrimaryChatRequest(context.request)
   ? primaryChatGateway(context) : isPrimaryProductMediaSellerRequest(context.request)
