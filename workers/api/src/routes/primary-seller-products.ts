@@ -18,7 +18,8 @@ const draft=z.object({categoryId:U,name:z.string().trim().min(1).max(160),descri
 const stock=z.object({totalQuantity:qty}).strict();
 const edit=z.object({revision:z.string().regex(/^[a-f0-9]{64}$/),categoryId:U,name:z.string().trim().min(1).max(160),description:z.string().max(4000),priceBaht:money,originalPriceBaht:money.nullable()}).strict().refine(x=>x.originalPriceBaht===null||x.originalPriceBaht>=x.priceBaht);
 const variants=z.object({revision:z.string().regex(/^[a-f0-9]{64}$/),variants:z.array(z.object({id:U.nullable(),name:z.string().trim().min(1).max(160),sku:z.string().trim().min(1).max(80).nullable(),priceBaht:money,stock:qty}).strict()).min(1).max(50)}).strict();
-const conflict=new Set(["DRAFT_LIMIT","PRODUCT_NOT_EDITABLE","STOCK_RESERVED","VARIANTS_REQUIRED","PRODUCT_NOT_READY","PRODUCT_CHANGED"]);
+const shopEdit=z.object({revision:z.string().regex(/^[a-f0-9]{64}$/),name:z.string().trim().min(1).max(160).refine(v=>!/[\u0000-\u001f\u007f]/.test(v)),description:z.string().max(4000)}).strict();
+const conflict=new Set(["SHOP_CHANGED","DRAFT_LIMIT","PRODUCT_NOT_EDITABLE","STOCK_RESERVED","VARIANTS_REQUIRED","PRODUCT_NOT_READY","PRODUCT_CHANGED"]);
 type Scope={Bindings:Bindings;Variables:Variables&{productDigest:string;productShop:string}};
 export function createPrimarySellerProductRoutes({database=(env:Bindings)=>createNeonClient(env.AUTH_PROVISIONAL_DATABASE_URL!,env.ENVIRONMENT)}:{database?:(env:Bindings)=>IDatabaseClient}={}){
  const routes=new Hono<Scope>();
@@ -49,6 +50,19 @@ export function createPrimarySellerProductRoutes({database=(env:Bindings)=>creat
   }catch{return err(503,"MARKETPLACE_UNAVAILABLE");}
  }
  function media(c:any){return /^application\/json(?:\s*;|$)/i.test(c.req.header("Content-Type")??"");}
+ routes.get("/shops/:id/profile",c=>{
+  const id=U.safeParse(c.req.param("id"));
+  if(!id.success)return err(400,"VALIDATION_ERROR");
+  if(id.data!==c.get("productShop"))return err(404,"NOT_FOUND");
+  return rpc(c,"SELECT velnox_marketplace_auth.seller_shop_profile_owned($1,$2,'read',NULL,NULL,NULL) AS data",[id.data]);
+ });
+ routes.patch("/shops/:id/profile",async c=>{
+  if(!media(c))return err(415,"VALIDATION_ERROR");
+  const id=U.safeParse(c.req.param("id")),body=shopEdit.safeParse(await c.req.json().catch(()=>null));
+  if(!id.success||!body.success)return err(400,"VALIDATION_ERROR");
+  if(id.data!==c.get("productShop"))return err(404,"NOT_FOUND");
+  return rpc(c,"SELECT velnox_marketplace_auth.seller_shop_profile_owned($1,$2,'edit',$3,$4,$5) AS data",[id.data,body.data.revision,body.data.name,body.data.description]);
+ });
  routes.get("/categories",c=>rpc(c,"SELECT velnox_marketplace_auth.seller_product_categories_owned($1,$2) AS data",[c.get("productShop")]));
  routes.get("/products",c=>rpc(c,"SELECT velnox_marketplace_auth.seller_products_owned($1,$2) AS data",[c.get("productShop")]));
  routes.post("/shops/:id/drafts",async c=>{

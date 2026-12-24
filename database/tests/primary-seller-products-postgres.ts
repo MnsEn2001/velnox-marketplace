@@ -14,12 +14,15 @@ assert(Number.isSafeInteger(port)&&port>1024&&port<65536);
 const pg=require(process.env.VELNOX_PROVISIONAL_PG_MODULE||"pg");
 const pgClient=new pg.Client({host:"127.0.0.1",port,user:"velnox_qa",database:"postgres",ssl:false});
 await pgClient.connect();
+let profileClient:any;
 try{
  const lineage=process.env.MIGRATION_DIR??"database/clean-migrations";
  assert(["database/clean-migrations","workers/api/migrations"].includes(lineage));
  for(const sql of readdirSync(lineage).filter(f=>f.endsWith(".sql")).sort())await pgClient.query(readFileSync(lineage+"/"+sql,"utf8"));
+ await pgClient.query("CREATE ROLE velnox_profile_fixture LOGIN NOINHERIT; GRANT USAGE ON SCHEMA velnox_marketplace_auth TO velnox_profile_fixture; GRANT EXECUTE ON FUNCTION velnox_marketplace_auth.seller_shop_profile_owned(text,uuid,text,text,text,text) TO velnox_profile_fixture");
+ profileClient=new pg.Pool({host:"127.0.0.1",port,user:"velnox_profile_fixture",database:"postgres",ssl:false});
  const db:IDatabaseClient={async query<T>(sql:string,params?:unknown[]){
-  const r=await pgClient.query(sql,params);return {rows:r.rows as T[],rowCount:r.rowCount??0};
+  const r=await (sql.includes("seller_shop_profile_owned")?profileClient:pgClient).query(sql,params);return {rows:r.rows as T[],rowCount:r.rowCount??0};
  },async transaction(){throw new Error("Expected database RPC only");}};
  const api=new Hono();api.route("/api/primary-seller",createPrimarySellerProductRoutes({database:()=>db}));
  const environment={AUTH_PRIMARY_MARKETPLACE_ENABLED:"1",AUTH_PROVISIONAL_SELLER_WEB:"1",
@@ -54,6 +57,34 @@ try{
  assert.equal((await call("products",a.seller,"GET",undefined,origin,"velnox_provisional_seller",null)).status,400);
  assert.equal((await call("products",b.seller,"GET",undefined,origin,"velnox_provisional_seller",a.shop)).status,404);
  assert.equal((await call("categories",b.seller,"GET",undefined,origin,"velnox_provisional_seller",a.shop)).status,404);
+ const c=await seller("profile-fixture@store.velnox.live"),d=await seller("other-profile-fixture@store.velnox.live");
+ const profilePath="shops/"+c.shop+"/profile";
+ assert.equal((await call(profilePath)).status,401);
+ assert.equal((await call(profilePath,c.web)).status,401);
+ assert.equal((await call(profilePath,d.seller,"GET",undefined,origin,"velnox_provisional_seller",c.shop)).status,404);
+ assert.equal((await call(profilePath,c.seller,"GET",undefined,"https://velshop.pages.dev")).status,404);
+ const detailR=await call(profilePath,c.seller);assert.equal(detailR.status,200);
+ const initialProfile=(await detailR.json()).data;assert.equal(initialProfile.id,c.shop);assert.equal(initialProfile.name,"Primary Shop");
+ assert.equal(initialProfile.verificationStatus,"unverified");assert.match(initialProfile.revision,/^[a-f0-9]{64}$/);
+ assert.deepEqual(Object.keys(initialProfile).sort(),["id","name","description","slug","status","verificationStatus","revision"].sort());
+ const shopEdit={revision:initialProfile.revision,name:"ร้านค้าจริง",description:"คำอธิบายของร้าน"};
+ assert.equal((await call(profilePath,d.seller,"PATCH",shopEdit,origin,"velnox_provisional_seller",c.shop)).status,404);
+ assert.equal((await call(profilePath,c.seller,"PATCH",{...shopEdit,status:"suspended"})).status,400);
+ assert.equal((await call(profilePath,c.seller,"PATCH",{...shopEdit,description:"x".repeat(4001)})).status,400);
+ const saveProfile=await call(profilePath,c.seller,"PATCH",shopEdit);assert.equal(saveProfile.status,200);
+ const savedProfile=(await saveProfile.json()).data;
+ assert.equal(savedProfile.name,shopEdit.name);assert.equal(savedProfile.description,shopEdit.description);assert.equal(savedProfile.slug,initialProfile.slug);assert.equal(savedProfile.status,"active");assert.equal(savedProfile.verificationStatus,"unverified");
+ assert.notEqual(savedProfile.revision,initialProfile.revision);
+ assert.equal((await call(profilePath,c.seller,"PATCH",shopEdit)).status,409);
+ const concurrent=await Promise.all([call(profilePath,c.seller,"PATCH",{...shopEdit,revision:savedProfile.revision,name:"ร้าน A"}),call(profilePath,c.seller,"PATCH",{...shopEdit,revision:savedProfile.revision,name:"ร้าน B"})]);assert.deepEqual(concurrent.map(r=>r.status).sort(),[200,409]);
+ const cSecond=(await pgClient.query("INSERT INTO public.shops(seller_id,name,slug,status) SELECT seller_id,'Other profile shop','profile-fixture-second-shop','active' FROM public.shops WHERE id=$1 RETURNING id",[c.shop])).rows[0].id;
+ assert.equal((await call("shops/"+cSecond+"/profile",c.seller,"GET",undefined,origin,"velnox_provisional_seller",cSecond)).status,404);
+ const stored=(await pgClient.query("SELECT slug,status,logo_url,cover_url FROM public.shops WHERE id=$1",[c.shop])).rows[0];assert.deepEqual(stored,{slug:initialProfile.slug,status:"active",logo_url:null,cover_url:null});
+ await assert.rejects(profileClient.query("SELECT * FROM public.shops"),/permission denied/);
+ await assert.rejects(profileClient.query("SELECT * FROM velnox_marketplace_auth.sessions"),/permission denied/);
+ await pgClient.query("SELECT velnox_marketplace_auth.revoke_session($1,'seller-web')",[await hashToken(c.seller)]);
+ assert.equal((await call(profilePath,c.seller)).status,401);
+ console.log("PASS scoped primary shop profile read/edit, stale revision, wrong current shop, revoked session, no raw table access");
  const categories=(await (await call("categories",a.seller)).json()).data;
  assert(Array.isArray(categories)&&categories.length>0);
  const draft=(shop:string)=>"shops/"+shop+"/drafts";
@@ -159,4 +190,4 @@ try{
  await pgClient.query("SELECT velnox_marketplace_auth.revoke_session($1,'seller-web')",[await hashToken(a.seller)]);
  assert.equal((await call("products",a.seller)).status,401);
  console.log("PASS "+lineage+": VelSeller Pages -> Hono -> disposable PostgreSQL: primary draft, owner boundaries, reserved and variant stock protection, review only, EXECUTE-only access and revocation");
-}finally{await pgClient.end();}
+}finally{if(profileClient)await profileClient.end();await pgClient.end();}
