@@ -18,9 +18,9 @@ export function parseCenterMediaList(value:unknown,productId:string):Item[]|null
  }
  return primary===(items.length?1:0)?items:null;
 }
-async function post(route:"list"|"read",body:Record<string,string>,signal:AbortSignal){
+async function post(route:"list"|"read",body:Record<string,string>,signal:AbortSignal,actor:string){
  return fetch("/api/center-qa/product-review/media/"+route,{method:"POST",credentials:"same-origin",cache:"no-store",redirect:"error",
- headers:{"Content-Type":"application/json"},body:JSON.stringify(body),signal});
+ headers:{"Content-Type":"application/json","X-Velnox-Center-Actor":actor},body:JSON.stringify(body),signal});
 }
 export default function CenterProductMediaReview({productId,sessionId,thai,onExpired,onReviewed}:{productId:string;sessionId:string;thai:boolean;onExpired:(value:null)=>void;onReviewed:(value:string[]|null)=>void}){
  const [photos,setPhotos]=useState<Photo[]|null>(null);
@@ -35,14 +35,14 @@ export default function CenterProductMediaReview({productId,sessionId,thai,onExp
   setPhotos(null);setLoaded([]);setError(false);setChecked(false);onReviewed(null);
   (async()=>{
    try{
-    const result=await post("list",{productId},ctl.signal);
+    const result=await post("list",{productId},ctl.signal,sessionId);
     if(result.status===401){if(active)onExpired(null);return;}
     const payload=await result.json().catch(()=>null);
     const items=result.ok&&payload?.success===true?parseCenterMediaList(payload.data,productId):null;
     if(!items)throw Error();
     const next:Photo[]=[];
     for(const item of items){
-     const res=await post("read",{productId,assetId:item.id},ctl.signal);
+     const res=await post("read",{productId,assetId:item.id},ctl.signal,sessionId);
      if(res.status===401){if(active)onExpired(null);return;}
      if(!res.ok||res.headers.get("Content-Type")!==item.contentType||Number(res.headers.get("Content-Length"))!==item.sizeBytes)throw Error();
      const blob=await res.blob();

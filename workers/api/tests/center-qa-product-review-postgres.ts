@@ -54,11 +54,16 @@ try{
  runtimePool=new Pool({host:"127.0.0.1",port,user:"velnox_center_http_runtime",database:"postgres",ssl:false});
  const worker=createCenterQaWorker(()=>adapter(runtimePool));
  const bridge={VELNOX_CENTER_QA:{fetch:(request:Request)=>worker.fetch(request,env)}};
+ const cookieActors=new Map<string,string>();
  const makeRequest=(route:string,method="GET",body?:unknown,headers:Record<string,string>={},base=origin)=>{
-  const h={Origin:origin,"Sec-Fetch-Site":"same-origin","CF-Connecting-IP":"192.0.2.20",...(method==="POST"?{"Content-Type":"application/json"}:{}),...headers};
+  const h={Origin:origin,"Sec-Fetch-Site":"same-origin","CF-Connecting-IP":"192.0.2.20",...(method==="POST"?{"Content-Type":"application/json"}:{}),...(cookieActors.has(headers.Cookie??"")?{"X-Velnox-Center-Actor":cookieActors.get(headers.Cookie!)!}:{}),...headers};
   return new Request(base+path+route,{method,headers:h,...(body!==undefined?{body:JSON.stringify(body)}:{})});
  };
- const req=(route:string,method="GET",body?:unknown,headers:Record<string,string>={},base=origin):Promise<Response>=>centerQaGateway({request:makeRequest(route,method,body,headers,base),env:bridge});
+ const req=async(route:string,method="GET",body?:unknown,headers:Record<string,string>={},base=origin):Promise<Response>=>{
+  const r=await centerQaGateway({request:makeRequest(route,method,body,headers,base),env:bridge});
+  if(route==="login"&&r.ok){const cookie=r.headers.get("Set-Cookie")?.split(";")[0];const actor=(await r.clone().json() as any).data?.user?.id;if(cookie&&actor)cookieActors.set(cookie,actor);}
+  return r;
+ };
  const hitWorker=(route:string,method="GET",body?:unknown,headers:Record<string,string>={},over:CenterQaEnv={})=>worker.fetch(makeRequest(route,method,body,headers,internal),{...env,...over});
  const json=async(res:Response)=>await res.json() as any;
  let r=await req("status");assert.equal(r.status,200);assert.deepEqual((await json(r)).data,{serviceConfigured:false,staffLogin:false,productReview:false});
@@ -169,6 +174,10 @@ try{
  }
  // Actual same-origin authenticated review workflow on disposable PostgreSQL.
  assert.equal((await req("product-review")).status,401);
+ assert.equal((await req("product-review","GET",undefined,{Cookie:pair,"X-Velnox-Center-Actor":crypto.randomUUID()})).status,403);
+ assert.equal((await req("product-review/decision","POST",{productId:firstPending,status:"published"},{Cookie:pair,"X-Velnox-Center-Actor":crypto.randomUUID()})).status,403);
+ assert.equal((await ownerPool.query("SELECT status FROM products WHERE id=$1",[firstPending])).rows[0].status,"pending_review");
+
  assert.equal((await req("product-review","GET",undefined,{Cookie:pair,Origin:"https://velseller.pages.dev"})).status,403);
  assert.equal((await req("product-review?scope=all","GET",undefined,{Cookie:pair})).status,404);
  assert.equal((await req("product-review/decision","GET",undefined,{Cookie:pair})).status,405);

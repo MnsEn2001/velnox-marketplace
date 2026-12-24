@@ -132,7 +132,16 @@ export async function centerQaGateway({request,env}){
   const ip=request.headers.get("CF-Connecting-IP");
   if(route==="login"&&(!ip||ip.length>64||!/^[a-f0-9.:]+$/i.test(ip)))return unavailable();
   if(route==="login")headers.set("CF-Connecting-IP",ip);
-  if(route==="me"||route==="overview"||route==="product-review"||route==="product-review/decision"||route.startsWith("product-review/media/")||route.startsWith("carrier-tariffs/")||route==="logout"){const own=ownCookie(request.headers.get("Cookie"));if(own)headers.set("Cookie",own);}
+  if(route==="me"||route==="overview"||route==="product-review"||route==="product-review/decision"||route.startsWith("product-review/media/")||route.startsWith("carrier-tariffs/")||route==="logout"){
+   const own=ownCookie(request.headers.get("Cookie"));
+   if(own){
+    headers.set("Cookie",own);
+    if(route!=="me"&&route!=="logout"){
+     const expected=request.headers.get("X-Velnox-Center-Actor");
+     if(expected!==null){if(!/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(expected))return fail(400,"VALIDATION_ERROR","Invalid staff owner.");headers.set("X-Velnox-Center-Actor",expected);}
+    }
+   }
+  }
   const res=await env.VELNOX_CENTER_QA.fetch(new Request(INTERNAL+url.pathname,{method,headers,body,redirect:"manual"}));
   if(res.status>=300&&res.status<400)return unavailable();
   if(route==="product-review/media/read"&&res.ok){

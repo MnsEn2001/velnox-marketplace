@@ -43,7 +43,8 @@ try{
  const primaryPool=new Pool({host:"127.0.0.1",port,user:"velnox_center_primary_runtime",database:"postgres",ssl:false});pools.push(primaryPool);
  const qaPool=new Pool({host:"127.0.0.1",port,user:"center_qa_fixture_runtime",database:"postgres",ssl:false});pools.push(qaPool);
  const worker=createCenterQaWorker(url=>{assert(["fixture:primary","fixture:qa"].includes(url));return adapter(url==="fixture:primary"?primaryPool:qaPool);});
- const req=(route:string,method="GET",body?:unknown,headers:Record<string,string>={},over:CenterQaEnv={}):Promise<Response>=>centerQaGateway({request:new Request(origin+path+route,{method,headers:{Origin:origin,"Sec-Fetch-Site":"same-origin","CF-Connecting-IP":"192.0.2.31",...(method==="POST"?{"Content-Type":"application/json"}:{}),...headers},...(body===undefined?{}:{body:JSON.stringify(body)})}),env:{VELNOX_CENTER_QA:{fetch:(request:Request)=>worker.fetch(request,{...env,...over})}}});
+ const cookieActors=new Map<string,string>();
+ const req=async(route:string,method="GET",body?:unknown,headers:Record<string,string>={},over:CenterQaEnv={}):Promise<Response>=>{const r=await centerQaGateway({request:new Request(origin+path+route,{method,headers:{Origin:origin,"Sec-Fetch-Site":"same-origin","CF-Connecting-IP":"192.0.2.31",...(method==="POST"?{"Content-Type":"application/json"}:{}),...(cookieActors.has(headers.Cookie??"")?{"X-Velnox-Center-Actor":cookieActors.get(headers.Cookie!)!}:{}),...headers},...(body===undefined?{}:{body:JSON.stringify(body)})}),env:{VELNOX_CENTER_QA:{fetch:(request:Request)=>worker.fetch(request,{...env,...over})}}});if(route==="login"&&r.ok){const cookie=r.headers.get("Set-Cookie")?.split(";")[0];const actor=(await r.clone().json() as any).data?.user?.id;if(cookie&&actor)cookieActors.set(cookie,actor);}return r;};
  const json=async(r:Response)=>await r.json() as any;
  assert.equal((await json(await req("status"))).data.staffLogin,false);
  await owner.query("INSERT INTO public.center_primary_environment VALUES($1)",[marker]);
@@ -130,6 +131,8 @@ try{
  assert.equal(q.products.find((x:any)=>x.id===yes.id).publishEligible,true);
  assert.equal(q.products.find((x:any)=>x.id===no.id).blockedReason,"SELLER_NOT_VERIFIED");
  const decide=(productId:string,status:string,reason?:string)=>req("product-review/decision","POST",{productId,status,...(reason===undefined?{}:{reason})},{Cookie:cookie});
+ assert.equal((await req("product-review/decision","POST",{productId:yes.id,status:"published"},{Cookie:cookie,"X-Velnox-Center-Actor":lead})).status,403);
+ assert.equal((await owner.query("SELECT status FROM products WHERE id=$1",[yes.id])).rows[0].status,"pending_review");
  assert.equal((await decide(no.id,"published")).status,409);
  assert.equal((await decide(no.id,"delisted","Not verified")).status,200);
  assert.deepEqual((await Promise.all([decide(yes.id,"published"),decide(yes.id,"published")])).map(x=>x.status).sort(),[200,409]);

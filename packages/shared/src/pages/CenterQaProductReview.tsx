@@ -27,9 +27,9 @@ export function decisionPayload(id:string,status:"published"|"delisted",reason:s
   if(!ID.test(id)||!["published","delisted"].includes(status)||reason.length>1000||(status==="delisted"&&!reason.trim()))return null;
   return {productId:id,status,...(reason.trim()?{reason:reason.trim()}:{})};
 }
-const request=async(route:"product-review"|"product-review/decision",body:Record<string,string|string[]>|undefined,signal:AbortSignal)=>{
+const request=async(route:"product-review"|"product-review/decision",body:Record<string,string|string[]>|undefined,signal:AbortSignal,actor:string)=>{
   const r=await fetch("/api/center-qa/"+route,{method:body?"POST":"GET",credentials:"same-origin",cache:"no-store",redirect:"error",
-    headers:body?{"Content-Type":"application/json",Accept:"application/json"}:{Accept:"application/json"},body:body?JSON.stringify(body):undefined,signal});
+    headers:{"X-Velnox-Center-Actor":actor,Accept:"application/json",...(body?{"Content-Type":"application/json"}:{})},body:body?JSON.stringify(body):undefined,signal});
   return {status:r.status,ok:r.ok,payload:await r.json().catch(()=>null)};
 };
 type Choice={product:ReviewProduct;status:"published"|"delisted"};
@@ -51,7 +51,7 @@ export default function CenterQaProductReview({role,sessionId,thai,onExpired,onC
     setQueue({user:sessionId});setChoice(null);setReason("");setReviewedAssets(null);
     (async()=>{
       try{
-        const r=await request("product-review",undefined,ctl.signal);
+        const r=await request("product-review",undefined,ctl.signal,sessionId);
         if(!active)return;
         if(r.status===401){onExpired(null);return;}
         const products=r.ok&&r.payload?.success===true?parseQaReviewQueue(r.payload.data,primary?"primary_marketplace":"synthetic_prelaunch"):null;
@@ -69,7 +69,7 @@ export default function CenterQaProductReview({role,sessionId,thai,onExpired,onC
     const payload={...body,...(primary&&mediaReview&&choice.status==="published"?{reviewedAssets:reviewedAssets!}:{})};
     inFlight.current=true;setBusy(true);setStatus(null);
     try{
-      const r=await request("product-review/decision",payload,AbortSignal.timeout(15000));
+      const r=await request("product-review/decision",payload,AbortSignal.timeout(15000),sessionId);
       if(!mounted.current)return;
       if(r.status===401){onExpired(null);return;}
       if(r.status===409){setStatus("conflict");setRevision(n=>n+1);return;}

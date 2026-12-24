@@ -40,7 +40,7 @@ export default function CenterQaOverviewPanel({role,sessionId,thai,onExpired}:{r
       try{
         const res=await fetch("/api/center-qa/overview",{
           method:"GET",credentials:"same-origin",redirect:"error",cache:"no-store",
-          headers:{Accept:"application/json"},signal:controller.signal,
+          headers:{Accept:"application/json","X-Velnox-Center-Actor":sessionId},signal:controller.signal,
         });
         if(!active)return;
         if(res.status===401){onExpired(null);return;}
