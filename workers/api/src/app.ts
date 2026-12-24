@@ -70,7 +70,7 @@ export function createApplication() {
       const buyerDelivery=c.env?.BUYER_QA_DELIVERY_ENABLED==="1"&&path==="/api/buyer-qa/shipping/quote"&&c.req.method==="POST";
       const buyerCartAddress=c.env?.BUYER_QA_CART_ADDRESS_ENABLED==="1"&&/^\/api\/buyer-qa\/(?:cart|cart\/(?:add|remove|item\/[a-f0-9-]{36})|addresses(?:\/(?:create|[a-f0-9-]{36}))?)$/.test(path);
       const buyerMobile=c.env?.BUYER_QA_MOBILE_AUTH_ENABLED==="1"&&/^\/api\/mobile-auth\/(?:status|login|register|authorize|exchange|me|refresh|logout)$/.test(path);
-      const provisional=c.env?.AUTH_PROVISIONAL_SIGNUP_ENABLED==="1"&&/^\/api\/provisional-auth\/(?:web|mobile)\/(?:status|register|login|me|logout|seller|seller-enroll|change-password)$/.test(path);
+      const provisional=c.env?.AUTH_PROVISIONAL_SIGNUP_ENABLED==="1"&&/^\/api\/provisional-auth\/(?:web|mobile)\/(?:status|register|login|me|logout|seller|seller-enroll|change-password|session-summary|revoke-other-sessions)$/.test(path);
       const provisionalSeller=c.env?.AUTH_PROVISIONAL_SELLER_WEB==="1"&&/^\/api\/provisional-seller\/(?:status|login|me|logout)$/.test(path);
       const provisionalSandbox=c.env?.PROVISIONAL_SANDBOX_CHECKOUT_ENABLED==="1"&&/^\/api\/provisional-sandbox\/(?:stripe\/webhook|(?:web|mobile)\/(?:status|cart|delivery|quote|start|order))$/.test(path);
       const primaryProfile=c.env?.AUTH_PRIMARY_MARKETPLACE_ENABLED==="1"&&c.env?.PRIMARY_BUYER_PROFILE_ENABLED==="1"&&/^\/api\/primary-buyer\/(?:web|mobile)\/(?:profile|upload\/(?:avatar|cover)|media\/[a-f0-9-]{36})$/.test(path);

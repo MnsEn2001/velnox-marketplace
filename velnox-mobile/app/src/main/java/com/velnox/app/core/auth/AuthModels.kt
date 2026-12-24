@@ -38,6 +38,9 @@ data class AuthSession(
     }
 }
 
+/** Counts from the authenticated account only; identifiers and device fingerprints are never exposed. */
+data class MarketplaceSessionSummary(val owner:String,val currentExpiresAt:String,val webCount:Int,val mobileCount:Int,val sellerCount:Int,val otherCount:Int,val revokedCount:Int?=null)
+
 /** Rotated tokens returned by POST /api/v1/auth/refresh. */
 data class AuthTokens(
     val accessToken: String,

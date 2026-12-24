@@ -46,6 +46,32 @@ class MobileBrowserAuthApiTest {
         wrongPassword=true
         assertEquals(ApiResult.Error(AuthError.InvalidCredentials),api.changeMarketplacePassword(token,owner,"OldTest123","NewTest123"))
     }
+    @Test fun sessionManagementUsesCurrentOwnerAndRejectsForeignOrInvalidSummary() = runBlocking {
+        val owner="11111111-1111-4111-8111-111111111111";val token="a".repeat(64)
+        var wrong=false;var revoked=false
+        val client=OkHttpClient.Builder().addInterceptor { chain ->
+            val r=chain.request();assertEquals("velshop.pages.dev",r.url.host)
+            assertNull(r.header("Cookie"));assertNull(r.header("Origin"))
+            val body=when(r.url.encodedPath){
+                "/api/mobile-auth/provisional/status" -> """{"enabled":true,"accountType":"marketplace","sessionManagement":true}"""
+                "/api/mobile-auth/provisional/session-summary","/api/mobile-auth/provisional/revoke-other-sessions" -> {
+                    assertEquals("Bearer $token",r.header("Authorization"));assertEquals(owner,r.header("X-Velnox-Session-Owner"))
+                    val common="""{"owner":"${if(wrong)"22222222-2222-4222-8222-222222222222" else owner}","currentSurface":"mobile","currentExpiresAt":"2026-12-25T08:00:00Z","webCount":${if(revoked)0 else 1},"mobileCount":1,"sellerCount":${if(revoked)0 else 1},"otherCount":${if(revoked)0 else 2}"""
+                    if(r.method=="POST"){assertEquals("Fixture123",JSONObject(Buffer().also{r.body?.writeTo(it)}.readUtf8()).getString("currentPassword"));common+""","revokedCount":2}"""}else common+"}"
+                }
+                else -> error("Unexpected route")
+            }
+            Response.Builder().request(r).protocol(Protocol.HTTP_1_1).code(200).message("fixture").body("""{"success":true,"data":$body}""".toResponseBody("application/json".toMediaType())).build()
+        }.build()
+        val api=MobileBrowserAuthApi(client)
+        assertTrue(api.sessionManagementAvailable())
+        assertEquals(2,(api.manageMarketplaceSessions(token,owner) as ApiResult.Ok).value.otherCount)
+        wrong=true;assertEquals(ApiResult.Error(AuthError.Server),api.manageMarketplaceSessions(token,owner))
+        wrong=false;revoked=true
+        val after=(api.manageMarketplaceSessions(token,owner,"Fixture123") as ApiResult.Ok).value
+        assertEquals(0,after.otherCount);assertEquals(2,after.revokedCount);assertEquals(1,after.mobileCount)
+    }
+
     private val account = """{"id":"buyer","email":"test@example.invalid","name":"Test","role":"customer"}"""
     private val tokens = """{"accessToken":"access","refreshToken":"refresh","expiresIn":900,"tokenType":"Bearer"}"""
     @Test fun exactOriginNoCookiesAndNativeCredentialTokenShapes() = runBlocking {

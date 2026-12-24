@@ -189,6 +189,13 @@ class SessionController(
         return result
     }
 
+    suspend fun sessionManagementAvailable():Boolean=repository.sessionManagementAvailable()
+    suspend fun manageMarketplaceSessions(owner:String,currentPassword:String?=null):ApiResult<com.velnox.app.core.auth.MarketplaceSessionSummary> = restoreAndLoginMutex.withLock{
+        if(state.user?.id!=owner||state.user?.accountType!="marketplace")return@withLock ApiResult.Error(com.velnox.app.core.auth.AuthError.AccountDisabled)
+        val(result,cleared)=repository.manageMarketplaceSessions(owner,currentPassword)
+        if(cleared){state=SessionState.ExpiredSession;notice=null}
+        result
+    }
     suspend fun passwordChangeAvailable(): Boolean = repository.passwordChangeAvailable()
     suspend fun changeMarketplacePassword(owner: String, current: String, next: String): ApiResult<Unit> = restoreAndLoginMutex.withLock {
         if (state.user?.id != owner || state.user?.accountType != "marketplace") return@withLock ApiResult.Error(com.velnox.app.core.auth.AuthError.Unauthorized)
