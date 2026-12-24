@@ -125,7 +125,7 @@ try{
  // Canonical order reads use independent reader roles; never expose shipping address,
  // buyer contacts, provider IDs, fixture legacy orders or another shop's ledger.
  const br="velnox_primary_buyer_order_reader",sr="velnox_primary_seller_order_reader";
- await query("CREATE ROLE "+br+"; CREATE ROLE "+sr+"; GRANT USAGE ON SCHEMA velnox_marketplace_auth TO "+br+","+sr+"; GRANT EXECUTE ON FUNCTION velnox_marketplace_auth.primary_buyer_orders(text,text,uuid,uuid) TO "+br+"; GRANT EXECUTE ON FUNCTION velnox_marketplace_auth.primary_seller_orders(text,uuid,uuid),velnox_marketplace_auth.primary_order_credits(text,uuid) TO "+sr);
+ await query("CREATE ROLE "+br+"; CREATE ROLE "+sr+"; GRANT USAGE ON SCHEMA velnox_marketplace_auth TO "+br+","+sr+"; GRANT EXECUTE ON FUNCTION velnox_marketplace_auth.primary_buyer_orders(text,text,uuid,uuid),velnox_marketplace_auth.primary_buyer_orders_owned(text,uuid,uuid,uuid) TO "+br+"; GRANT EXECUTE ON FUNCTION velnox_marketplace_auth.primary_seller_orders_owned(text,uuid,uuid,uuid),velnox_marketplace_auth.primary_order_credits_owned(text,uuid,uuid) TO "+sr);
  const sellerToken="f".repeat(64),sellerDigest=createHash("sha256").update(sellerToken).digest("hex");
  await query("INSERT INTO velnox_marketplace_auth.credentials(user_id,password_hash) VALUES($1,$2)",[supplier,hash]);
  assert((await query("SELECT velnox_marketplace_auth.issue_session($1,$2,$3,'seller-web') ok",[supplier,hash,sellerDigest])).rows[0].ok);
@@ -133,11 +133,15 @@ try{
  assert((await query("SELECT velnox_marketplace_auth.issue_session($1,$2,$3,'web') ok",[other,hash,otherDigest])).rows[0].ok);
  const readEnv={...env,PRIMARY_ORDER_READ_ENABLED:"1",AUTH_PROVISIONAL_SELLER_WEB:"1",PRIMARY_BUYER_ORDER_DATABASE_URL:"fixture-order-buyer",PRIMARY_SELLER_ORDER_DATABASE_URL:"fixture-order-seller"} as Bindings;
  const reads=createPrimaryOrderReadRoutes({database:(_,seller)=>roleDb(seller?sr:br)});
- const read=(surface:string,path:string,token:string,override:Partial<Bindings>={})=>reads.request("https://velnox-identity.internal/"+surface+"/"+path,{headers:{"X-Velnox-Primary-Order-Gateway":"1",...(surface==="mobile"?{Authorization:"Bearer "+token}:surface==="seller-web"?{Origin:"https://velseller.pages.dev",Cookie:"velnox_provisional_seller="+token}:{Origin:"https://velshop.pages.dev",Cookie:"velnox_provisional="+token})}},{...readEnv,...override});
+ const expectedByToken=new Map([[rawToken,buyer],[otherRaw,other],[sellerToken,shop]]);
+ const read=(surface:string,path:string,token:string,override:Partial<Bindings>={},expected:string|undefined=expectedByToken.get(token)??buyer)=>reads.request("https://velnox-identity.internal/"+surface+"/"+path,{headers:{"X-Velnox-Primary-Order-Gateway":"1",...(surface!=="mobile"&&expected?{"X-Velnox-Order-Owner":expected}:{}),...(surface==="mobile"?{Authorization:"Bearer "+token}:surface==="seller-web"?{Origin:"https://velseller.pages.dev",Cookie:"velnox_provisional_seller="+token}:{Origin:"https://velshop.pages.dev",Cookie:"velnox_provisional="+token})}},{...readEnv,...override});
  assert.equal((await read("web","orders",rawToken,{PRIMARY_ORDER_READ_ENABLED:"0"})).status,503);
  assert.equal((await read("web","orders",sellerToken)).status,401);
  const list=await read("web","orders",rawToken);assert.equal(list.status,200,await list.clone().text());
- const items=(await list.json()).data.items;
+ const listData=(await list.json()).data;assert.equal(listData.owner,buyer);const items=listData.items;
+ assert.equal((await read("web","orders",otherRaw,{},buyer)).status,403);
+ assert.equal((await read("web","orders",rawToken,{},other)).status,403);
+ assert.equal((await read("web","orders",rawToken,{},"malformed")).status,400);
  assert.equal(items.length,3);const paidOrder=items.find((x:any)=>x.status==="paid");assert(paidOrder);assert.equal(paidOrder.totalSatang,13000);assert.equal(paidOrder.carrierName,"Fixture");assert.equal(paidOrder.items[0].productName,"Test product");
  assert(!("shippingAddress" in paidOrder));assert(!("userId" in paidOrder));assert(!("stripeSessionId" in paidOrder));
  const nativeOrders=await read("mobile","orders",mobileToken);assert.equal(nativeOrders.status,200);assert.equal((await nativeOrders.json()).data.items.length,3);
@@ -150,6 +154,10 @@ try{
  await query("INSERT INTO sellers(id,user_id,business_name,business_type,verification_status) VALUES($1,$2,'Fixture other','individual','verified')",[strangerSeller,other]);
  await query("INSERT INTO shops(id,seller_id,name,slug) VALUES($1,$2,'Fixture other shop',$1::uuid::text)",[strangerShop,strangerSeller]);
  assert((await query("SELECT velnox_marketplace_auth.issue_session($1,$2,$3,'seller-web') ok",[other,hash,strangerDigest])).rows[0].ok);
+ expectedByToken.set(strangerToken,strangerShop);
+ assert.equal((await read("seller-web","orders",strangerToken,{},shop)).status,403);
+ assert.equal((await read("seller-web","order-credits",strangerToken,{},shop)).status,403);
+ assert.equal((await read("seller-web","orders",sellerToken,{},strangerShop)).status,403);
  const stranger=await read("seller-web","orders",strangerToken);assert.equal(stranger.status,200);assert.deepEqual((await stranger.json()).data.items,[]);
  assert.equal((await read("seller-web","orders/"+paidOrder.id,strangerToken)).status,404);
  assert.equal((await read("seller-web","order-credits?cursor="+paidOrder.id,strangerToken)).status,404);
@@ -157,7 +165,7 @@ try{
  const sellerList=await read("seller-web","orders",sellerToken);assert.equal(sellerList.status,200,await sellerList.clone().text());assert.equal((await sellerList.json()).data.items.length,3);
  assert.equal((await read("seller-web","order-credits",rawToken)).status,401);
  const credits=await read("seller-web","order-credits",sellerToken);assert.equal(credits.status,200,await credits.clone().text());
- const balance=(await credits.json()).data;assert.equal(balance.testOnly,true);assert.equal(balance.withdrawable,false);assert.equal(balance.items.length,2);assert.equal(balance.totalSatang,"20000");
+ const balance=(await credits.json()).data;assert.equal(balance.owner,shop);assert.equal(balance.testOnly,true);assert.equal(balance.withdrawable,false);assert.equal(balance.items.length,2);assert.equal(balance.totalSatang,"20000");
  assert.equal((await read("web","order-credits",rawToken)).status,404);
  await assert.rejects(roleDb(br).query("SELECT * FROM public.orders"),{code:"42501"});
  await assert.rejects(roleDb(br).query("SELECT velnox_marketplace_auth.primary_order_credits($1,NULL)",[sellerDigest]),{code:"42501"});

@@ -102,6 +102,26 @@ try{
  assert.equal((await req("me","GET",undefined,{Cookie:cookie})).status,200);
  assert.equal((await req("me","GET",undefined,{Cookie:cookie},{CENTER_PRIMARY_ENABLED:"0",CENTER_PRIMARY_MODERATION_ENABLED:"0"})).status,401);
  assert.equal((await req("overview","GET",undefined,{Cookie:cookie})).status,503);
+ const overviewEnv:CenterQaEnv={CENTER_PRIMARY_OVERVIEW_ENABLED:"1"};
+ assert.equal((await json(await req("status","GET",undefined,{},overviewEnv))).data.primaryOverview,false);
+ assert.equal((await req("overview","GET",undefined,{Cookie:cookie},overviewEnv)).status,503);
+ await owner.query("GRANT EXECUTE ON FUNCTION public.center_primary_company_overview(text,text,uuid) TO velnox_center_primary_runtime");
+ assert.equal((await json(await req("status","GET",undefined,{},overviewEnv))).data.primaryOverview,true);
+ assert.equal((await req("overview","GET",undefined,{},overviewEnv)).status,401);
+ assert.equal((await req("overview","GET",undefined,{Cookie:qaCookie},overviewEnv)).status,401);
+ assert.equal((await req("overview","GET",undefined,{Cookie:cookie,"X-Velnox-Center-Actor":lead},overviewEnv)).status,403);
+ await assert.rejects(qaPool.query("SELECT * FROM public.center_primary_company_overview($1,$2,$3)",[marker,await hashToken(cookie.split("=")[1]!),admin]),{code:"42501"});
+ assert.equal((await primaryPool.query("SELECT * FROM public.center_primary_company_overview($1,$2,$3)",[marker,await hashToken(cookie.split("=")[1]!),lead])).rowCount,0);
+ const initialOverview=await json(await req("overview","GET",undefined,{Cookie:cookie},overviewEnv));
+ assert.equal(initialOverview.data.scope,"primary_marketplace");
+ assert.equal(initialOverview.data.buyerCount,0);
+ assert.equal(initialOverview.data.orderCount,0);
+ assert.equal(initialOverview.data.testPaidPurchaseCount,0);
+ await owner.query("GRANT SELECT ON velnox_marketplace_auth.test_purchase_batches TO velnox_center_primary_runtime");
+ assert.equal((await json(await req("status","GET",undefined,{},overviewEnv))).data.primaryOverview,false);
+ assert.equal((await req("overview","GET",undefined,{Cookie:cookie},overviewEnv)).status,503);
+ await owner.query("REVOKE SELECT ON velnox_marketplace_auth.test_purchase_batches FROM velnox_center_primary_runtime");
+
  assert.equal((await req("product-review","GET",undefined,{Cookie:cookie})).status,403);
  await owner.query("INSERT INTO public.center_primary_product_reviewer_grants(user_id,enabled) VALUES($1,true)",[admin]);
  async function draft(email:string,verified:boolean,photos=false){
@@ -123,9 +143,32 @@ try{
   }
   await owner.query("SELECT velnox_marketplace_auth.seller_product_change($1,$2,'submit',NULL)",[await hashToken(seller),p.id]);
   if(verified)await owner.query("UPDATE public.sellers SET verification_status='verified' WHERE user_id=$1",[id]);
-  return {id:p.id,user:id,assets};
+  return {id:p.id,user:id,shop:shop.id,assets};
  }
  const yes=await draft("fixture-primary-seller@example.test",true),no=await draft("fixture-unverified-seller@example.test",false);
+ const realShop=await draft("local-fixture-seller@store.velnox.live",true);
+ await owner.query("UPDATE products SET name='[ทดสอบ] reserved product' WHERE id=$1",[realShop.id]);
+ const scoped=(await json(await req("overview","GET",undefined,{Cookie:cookie},overviewEnv))).data;
+ assert.equal(scoped.excludedProductCount,3);
+ assert.equal(scoped.productCount,0);
+ assert.equal(scoped.sellerCount,1);
+ assert.equal(scoped.shopCount,1);
+ await owner.query("UPDATE products SET name='Fixture ordinary product',status='archived' WHERE id=$1",[realShop.id]);
+ const ordinary=(await json(await req("overview","GET",undefined,{Cookie:cookie},overviewEnv))).data;
+ assert.equal(ordinary.productCount,1);
+ assert.equal(ordinary.excludedProductCount,2);
+ const buyer=(await owner.query("INSERT INTO users(email,name,role) VALUES('local-buyer@store.velnox.live','Fixture buyer','customer') RETURNING id")).rows[0].id;
+ await owner.query(`INSERT INTO orders(order_number,user_id,shop_id,total_amount,shipping_address,payment_method,payment_environment,payment_status)
+ VALUES('overview-fixture-live',$1,$2,10000,'{}','card','live','paid'),
+ ('overview-fixture-sandbox',$1,$2,20000,'{}','card','stripe_sandbox','paid'),
+ ('overview-fixture-unclassified',$1,$2,30000,'{}','card','unclassified','paid')`,[buyer,realShop.shop]);
+ await owner.query(`INSERT INTO velnox_marketplace_auth.test_purchase_batches(buyer_id,request_id,request_fingerprint,amount_satang,snapshot,state,session_id,payment_intent_id)
+ VALUES($1,gen_random_uuid(),repeat('a',64),600,'{"testOnly":true,"shippingEnvironment":"simulation"}','paid','cs_test_overview_fixture','pi_overview_fixture')`,[buyer]);
+ const payments=(await json(await req("overview","GET",undefined,{Cookie:cookie},overviewEnv))).data;
+ assert.deepEqual([payments.orderCount,payments.paidOrderCount,payments.sandboxOrderCount,payments.sandboxPaidOrderCount,payments.unclassifiedOrderCount,payments.testPurchaseCount,payments.testPaidPurchaseCount],[1,1,1,1,1,1,1]);
+ assert.equal(Object.keys(payments).length,19);
+ assert(!JSON.stringify(payments).includes("fixture"));
+
  const q=(await json(await req("product-review","GET",undefined,{Cookie:cookie}))).data;
  assert.equal(q.scope,"primary_marketplace");assert.equal(q.products.length,2);
  assert.equal(q.products.find((x:any)=>x.id===yes.id).publishEligible,true);
@@ -198,6 +241,7 @@ try{
  await owner.query("UPDATE public.center_primary_operator_grants SET enabled=false WHERE user_id=$1",[admin]);
  await owner.query("UPDATE public.center_primary_operator_grants SET enabled=true WHERE user_id=$1",[admin]);
  assert.equal((await req("me","GET",undefined,{Cookie:cookie})).status,401);
+ assert.equal((await req("overview","GET",undefined,{Cookie:cookie},overviewEnv)).status,401);
  const leadLogin=await req("login","POST",login(real2));
  assert.equal(leadLogin.status,200);const leadCookie=leadLogin.headers.get("Set-Cookie")!.split(";")[0]!;
  await owner.query("UPDATE users SET status='suspended' WHERE id=$1",[lead]);await owner.query("UPDATE users SET status='active' WHERE id=$1",[lead]);

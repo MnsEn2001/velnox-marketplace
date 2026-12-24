@@ -7,13 +7,16 @@ const U=/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/;
 const safe={"Cache-Control":"private, no-store","Referrer-Policy":"no-referrer","X-Content-Type-Options":"nosniff"};
 const fail=(status:number,code:string)=>Response.json({success:false,error:{code,message:"Order information unavailable."}},{status,headers:safe});
 const buyerFn="velnox_marketplace_auth.primary_buyer_orders(text,text,uuid,uuid)";
+const buyerOwnedFn="velnox_marketplace_auth.primary_buyer_orders_owned(text,uuid,uuid,uuid)";
+const sellerOwnedFn="velnox_marketplace_auth.primary_seller_orders_owned(text,uuid,uuid,uuid)";
+const creditsOwnedFn="velnox_marketplace_auth.primary_order_credits_owned(text,uuid,uuid)";
 const sellerFn="velnox_marketplace_auth.primary_seller_orders(text,uuid,uuid)";
 const creditsFn="velnox_marketplace_auth.primary_order_credits(text,uuid)";
-const privateFns=["primary_orders","primary_order_rows","primary_order_view"];
+const privateFns=["primary_orders","primary_order_rows","primary_order_view","primary_seller_order_expected_shop"];
 // No privileges on application tables or opposite-surface functions. OID lookup
 // avoids requiring schema access merely to check the forbidden functions.
 async function scoped(db:IDatabaseClient,seller:boolean){
- const required=seller?[sellerFn,creditsFn]:[buyerFn],forbidden=seller?[buyerFn]:[sellerFn,creditsFn];
+ const required=seller?[sellerOwnedFn,creditsOwnedFn]:[buyerFn,buyerOwnedFn],forbidden=seller?[buyerFn,buyerOwnedFn]:[sellerFn,creditsFn,sellerOwnedFn,creditsOwnedFn];
  const role=seller?"velnox_primary_seller_order_reader":"velnox_primary_buyer_order_reader";
  try{
  const r=(await db.query<{ok:boolean}>(`WITH fns AS (
@@ -58,15 +61,20 @@ export function createPrimaryOrderReadRoutes(deps:{database?:(e:Bindings,seller:
    token=new RegExp("^"+(seller?"velnox_provisional_seller":"velnox_provisional")+"=([a-f0-9]{64})$").exec(c.req.header("Cookie")??"")?.[1];
   }
   if(!token)return fail(401,"UNAUTHORIZED");
+  const owner=c.req.header("X-Velnox-Order-Owner");
+  if(surface!=="mobile"&&!U.test(owner??""))return fail(400,"VALIDATION_ERROR");
+  if(surface==="mobile"&&owner!==undefined)return fail(400,"VALIDATION_ERROR");
   const db=database(e,seller);
   if(!await scoped(db,seller))return fail(503,"MARKETPLACE_NOT_READY");
   const digest=await hashToken(token);
-  const [sql,args]=operation==="order-credits"?["SELECT velnox_marketplace_auth.primary_order_credits($1,$2) data",[digest,cursor]]:
-   seller?["SELECT velnox_marketplace_auth.primary_seller_orders($1,$2,$3) data",[digest,cursor,id??null]]:
+  const [sql,args]=operation==="order-credits"?["SELECT velnox_marketplace_auth.primary_order_credits_owned($1,$2,$3) data",[digest,owner,cursor]]:
+   seller?["SELECT velnox_marketplace_auth.primary_seller_orders_owned($1,$2,$3,$4) data",[digest,owner,cursor,id??null]]:
+   surface==="web"?["SELECT velnox_marketplace_auth.primary_buyer_orders_owned($1,$2,$3,$4) data",[digest,owner,cursor,id??null]]:
     ["SELECT velnox_marketplace_auth.primary_buyer_orders($1,$2,$3,$4) data",[digest,surface,cursor,id??null]];
   const data=(await db.query<{data:Record<string,unknown>}>(sql as string,args as unknown[])).rows[0]?.data;
   if(!data||typeof data!=="object"||Array.isArray(data))return fail(503,"MARKETPLACE_NOT_READY");
-  if(data.error)return data.error==="UNAUTHORIZED"?fail(401,"UNAUTHORIZED"):data.error==="NOT_FOUND"?fail(404,"NOT_FOUND"):data.error==="VALIDATION_ERROR"?fail(400,"VALIDATION_ERROR"):fail(503,"MARKETPLACE_NOT_READY");
+  if(data.error)return data.error==="UNAUTHORIZED"?fail(401,"UNAUTHORIZED"):data.error==="FORBIDDEN"?fail(403,"FORBIDDEN"):data.error==="NOT_FOUND"?fail(404,"NOT_FOUND"):data.error==="VALIDATION_ERROR"?fail(400,"VALIDATION_ERROR"):fail(503,"MARKETPLACE_NOT_READY");
+  if(surface!=="mobile"&&data.owner!==owner)return fail(503,"MARKETPLACE_NOT_READY");
   return Response.json({success:true,data},{headers:safe});
  });
  app.all("*",()=>fail(405,"METHOD_NOT_ALLOWED"));

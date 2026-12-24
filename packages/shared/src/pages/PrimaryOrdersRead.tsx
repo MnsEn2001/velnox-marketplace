@@ -7,27 +7,39 @@ import {AlertTriangle,ArrowLeft,Loader2,PackageSearch,RefreshCw,Wallet} from "lu
 import {decodeOrders,decodeDetail,decodeCredits,orderId,thb,type PrimaryOrder,type Credit} from "../lib/primary-orders";
 import {decodeSellerSession} from "../lib/provisional-seller";
 type Mode="list"|"detail"|"credits";
-export function PrimaryOrdersRead({seller=false,mode}:{seller?:boolean;mode:Mode}){
+export function PrimaryOrdersRead({seller=false,mode,buyerOwner}:{seller?:boolean;mode:Mode;buyerOwner?:string}){
  const {lang}=useLanguage(),tr=(th:string,en:string)=>lang==="th"?th:en;
  const {orderId:id}=useParams(),navigate=useNavigate();
  const [orders,setOrders]=useState<PrimaryOrder[]>([]),[credits,setCredits]=useState<Credit[]>([]),[total,setTotal]=useState<string|null>(null),[cursor,setCursor]=useState<string|null>(null);
  const [busy,setBusy]=useState(true),[error,setError]=useState(false),[loaded,setLoaded]=useState(false);
- const controller=useRef<AbortController|null>(null),lock=useRef(false);
+ const controller=useRef<AbortController|null>(null),lock=useRef(false),lastOwner=useRef<string|null>(null);
  const prefix=seller?"/api/auth/provisional-seller":"/api/auth/provisional/commerce",listPath=seller?"/seller/orders":"/orders";
- async function request(path:string,signal:AbortSignal){const res=await fetch(prefix+path,{credentials:"same-origin",cache:"no-store",redirect:"error",signal});if(res.status===401){if(!signal.aborted)navigate(seller?"/auth?marketplace=1":"/auth",{replace:true});throw Error("Unauthorized");}if(!res.ok)throw Error("Unavailable");return res.json();}
+ async function request(path:string,signal:AbortSignal,owner?:string){const res=await fetch(prefix+path,{headers:owner?{"X-Velnox-Order-Owner":owner}:{},credentials:"same-origin",cache:"no-store",redirect:"error",signal});if(res.status===401){if(!signal.aborted)navigate(seller?"/auth?marketplace=1":"/auth",{replace:true});throw Error("Unauthorized");}if(!res.ok)throw Error("Unavailable");return res.json();}
  async function load(more=false){if(lock.current)return;const c=new AbortController();controller.current?.abort();controller.current=c;lock.current=true;setBusy(true);setError(false);if(!more){setLoaded(false);setOrders([]);setCredits([]);setTotal(null);setCursor(null);}
  try{
- if(seller){const me=decodeSellerSession(await request("/me",c.signal));if(!me||me.accountType!=="marketplace"||me.shop.status!=="active")throw Error("Session unavailable");}
+ let owner=buyerOwner;
+ if(seller){const me=decodeSellerSession(await request("/me",c.signal));if(!me||me.accountType!=="marketplace"||me.shop.status!=="active")throw Error("Session unavailable");owner=me.shop.id;}
+ if(c.signal.aborted)return;
+ if(!orderId(owner)||more&&lastOwner.current!==owner)throw Error("Account changed");
+ lastOwner.current=owner;
  if(mode==="detail"&&!orderId(id))throw Error("Invalid ID");
  const url=mode==="detail"?"/orders/"+id:mode==="credits"?"/order-credits":"/orders";
- const response=await request(url+(more&&cursor?"?cursor="+encodeURIComponent(cursor):""),c.signal);if(c.signal.aborted)return;
+ const response=await request(url+(more&&cursor?"?cursor="+encodeURIComponent(cursor):""),c.signal,owner);if(c.signal.aborted)return;
+ if(response?.data?.owner!==owner)throw Error("Account changed");
  if(mode==="credits"){const page=decodeCredits(response);if(!page||more&&page.nextCursor===cursor)throw Error("Invalid credits");setTotal(page.totalSatang);setCredits(prev=>more?[...prev,...page.items.filter(i=>!prev.some(p=>p.orderId===i.orderId))]:page.items);setCursor(page.nextCursor);}
  else if(mode==="detail"){const detail=decodeDetail(response,id!);if(!detail)throw Error("Invalid detail");setOrders([detail]);}
  else {const page=decodeOrders(response);if(!page||more&&page.nextCursor===cursor)throw Error("Invalid orders");setOrders(prev=>more?[...prev,...page.items.filter(i=>!prev.some(p=>p.id===i.id))]:page.items);setCursor(page.nextCursor);}
  setLoaded(true);
  }catch{if(!c.signal.aborted){setError(true);setLoaded(false);setOrders([]);setCredits([]);setTotal(null);setCursor(null);}}finally{if(!c.signal.aborted){setBusy(false);lock.current=false;}}
  }
- useEffect(()=>{lock.current=false;void load();return()=>controller.current?.abort()},[seller,mode,id]);
+ useEffect(()=>{
+  function clear(){controller.current?.abort();lock.current=false;lastOwner.current=null;setLoaded(false);setOrders([]);setCredits([]);setTotal(null);setCursor(null);setBusy(true);setError(false);}
+  function refresh(){clear();if(document.visibilityState!=="hidden")void load();}
+  function visibility(){if(document.visibilityState==="hidden")clear();else refresh();}
+  refresh();
+  window.addEventListener("focus",refresh);window.addEventListener("pageshow",refresh);document.addEventListener("visibilitychange",visibility);
+  return()=>{controller.current?.abort();window.removeEventListener("focus",refresh);window.removeEventListener("pageshow",refresh);document.removeEventListener("visibilitychange",visibility);};
+ },[seller,mode,id,buyerOwner]);
  const status=(s:string)=>(({pending_payment:tr("รอชำระเงิน","Awaiting payment"),paid:tr("ชำระแล้ว","Paid"),processing:tr("กำลังประมวลผล","Processing"),shipped:tr("จัดส่งแล้ว","Shipped"),delivered:tr("ได้รับแล้ว","Delivered"),cancelled:tr("ยกเลิกแล้ว","Cancelled"),refunded:tr("คืนเงินแล้ว","Refunded"),unpaid:tr("ยังไม่ชำระ","Unpaid"),failed:tr("ไม่สำเร็จ","Failed")}) as Record<string,string>)[s]??s;
  return <main className="mx-auto w-full max-w-6xl px-4 py-6 sm:px-6 sm:py-10">
  <div className="flex justify-between items-start gap-2"><div>{mode==="detail"&&<Link className="flex gap-1 text-sm text-brand font-medium mb-2" to={listPath}><ArrowLeft className="size-4"/>{tr("กลับไปคำสั่งซื้อ","Back to orders")}</Link>}<h1 className="text-2xl font-bold tracking-tight sm:text-3xl">{mode==="credits"?tr("ยอดเงินจำลอง","Simulated balance"):mode==="detail"?tr("รายละเอียดคำสั่งซื้อ","Order details"):tr("คำสั่งซื้อ","Orders")}</h1></div><Button variant="outline" disabled={busy} onClick={()=>void load()}><RefreshCw className="size-4"/>{tr("รีเฟรช","Refresh")}</Button></div>

@@ -89,10 +89,14 @@ function safeReviewDecision(data){
  return {productId:data.productId,status:data.status,auditId:data.auditId};
 }
 function safeOverview(data){
- if(!data||typeof data!=="object"||data.scope!=="synthetic_prelaunch"||OVERVIEW_FIELDS.some(k=>!Number.isSafeInteger(data[k])||data[k]<0))return null;
+ if(!data||typeof data!=="object"||!["synthetic_prelaunch","primary_marketplace"].includes(data.scope))return null;
+ const primary=data.scope==="primary_marketplace";
+ const keys=primary?[...OVERVIEW_FIELDS,"excludedProductCount","sandboxOrderCount","sandboxPaidOrderCount","unclassifiedOrderCount","testPurchaseCount","testPaidPurchaseCount"]:OVERVIEW_FIELDS;
+ if(keys.some(k=>!Number.isSafeInteger(data[k])||data[k]<0))return null;
+ if(primary&&(data.sandboxPaidOrderCount>data.sandboxOrderCount||data.testPaidPurchaseCount>data.testPurchaseCount))return null;
  if(data.verifiedSellerCount+data.pendingSellerCount>data.sellerCount||data.activeShopCount>data.shopCount||
     data.draftProductCount+data.pendingProductCount+data.publishedProductCount>data.productCount||data.paidOrderCount>data.orderCount)return null;
- return {scope:"synthetic_prelaunch",...Object.fromEntries(OVERVIEW_FIELDS.map(k=>[k,data[k]]))};
+ return {scope:data.scope,...Object.fromEntries(keys.map(k=>[k,data[k]]))};
 }
 function setCookies(headers){
  return typeof headers.getSetCookie==="function"?headers.getSetCookie():typeof headers.getAll==="function"?headers.getAll("Set-Cookie"):headers.has("Set-Cookie")?[headers.get("Set-Cookie")]:[];
@@ -158,7 +162,7 @@ export async function centerQaGateway({request,env}){
    if([400,403,404,405,415].includes(res.status))return fail(res.status,"REQUEST_FAILED","Request could not be completed.");
    return unavailable();
   }
-  if(route==="status")return Response.json({success:true,data:{serviceConfigured:payload.data?.serviceConfigured===true,staffLogin:payload.data?.staffLogin===true&&payload.data?.serviceConfigured===true,...(payload.data?.identityScope==="primary_marketplace"?{identityScope:"primary_marketplace"}:{}),...(Object.hasOwn(payload.data??{},"productMediaReview")?{productMediaReview:payload.data?.productMediaReview===true&&payload.data?.productReview===true&&payload.data?.productReviewScope==="primary_marketplace"&&payload.data?.staffLogin===true&&payload.data?.serviceConfigured===true}:{}),...(Object.hasOwn(payload.data??{},"carrierTariffs")?{carrierTariffs:payload.data?.carrierTariffs===true&&payload.data?.staffLogin===true&&payload.data?.serviceConfigured===true}:{}),...(payload.data?.productReviewScope==="primary_marketplace"?{productReviewScope:"primary_marketplace"}:{}),...(Object.hasOwn(payload.data??{},"productReview")?{productReview:payload.data?.productReview===true&&payload.data?.staffLogin===true&&payload.data?.serviceConfigured===true}:{})}},{headers:HEADERS});
+  if(route==="status")return Response.json({success:true,data:{serviceConfigured:payload.data?.serviceConfigured===true,staffLogin:payload.data?.staffLogin===true&&payload.data?.serviceConfigured===true,...(payload.data?.identityScope==="primary_marketplace"?{identityScope:"primary_marketplace"}:{}),...(Object.hasOwn(payload.data??{},"productMediaReview")?{productMediaReview:payload.data?.productMediaReview===true&&payload.data?.productReview===true&&payload.data?.productReviewScope==="primary_marketplace"&&payload.data?.staffLogin===true&&payload.data?.serviceConfigured===true}:{}),...(Object.hasOwn(payload.data??{},"primaryOverview")?{primaryOverview:payload.data?.primaryOverview===true&&payload.data?.identityScope==="primary_marketplace"&&payload.data?.staffLogin===true&&payload.data?.serviceConfigured===true}:{}),...(Object.hasOwn(payload.data??{},"carrierTariffs")?{carrierTariffs:payload.data?.carrierTariffs===true&&payload.data?.staffLogin===true&&payload.data?.serviceConfigured===true}:{}),...(payload.data?.productReviewScope==="primary_marketplace"?{productReviewScope:"primary_marketplace"}:{}),...(Object.hasOwn(payload.data??{},"productReview")?{productReview:payload.data?.productReview===true&&payload.data?.staffLogin===true&&payload.data?.serviceConfigured===true}:{})}},{headers:HEADERS});
   const outHeaders=new Headers(HEADERS);
   if(route==="login"||route==="logout"){
    const cookie=cookieFor(route,res);if(cookie===null)return unavailable();

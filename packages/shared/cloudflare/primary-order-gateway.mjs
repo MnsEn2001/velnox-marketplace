@@ -17,7 +17,7 @@ export async function primaryOrderGateway({request,env}){
  if(env.PRIMARY_ORDER_READ_ENABLED!=="1"||!env.VELNOX_API)return fail(503,"MARKETPLACE_NOT_READY");
  const h=new Headers({"X-Velnox-Primary-Order-Gateway":"1"});
  if(surface==="mobile"){
-  if(request.headers.has("Cookie")||request.headers.has("Origin")||request.headers.has("Sec-Fetch-Site"))return fail(403,"FORBIDDEN");
+  if(request.headers.has("X-Velnox-Order-Owner")||request.headers.has("Cookie")||request.headers.has("Origin")||request.headers.has("Sec-Fetch-Site"))return fail(403,"FORBIDDEN");
   const auth=request.headers.get("Authorization");if(!/^Bearer [a-f0-9]{64}$/.test(auth??""))return fail(401,"UNAUTHORIZED");h.set("Authorization",auth);
  }else{
   const origin=surface==="web"?buyer:seller,cookie=surface==="web"?"velnox_provisional":"velnox_provisional_seller";
@@ -25,12 +25,14 @@ export async function primaryOrderGateway({request,env}){
   if(request.headers.has("Authorization")||(supplied&&supplied!==origin)||request.headers.get("Sec-Fetch-Site")==="cross-site")return fail(403,"FORBIDDEN");
   const c=(request.headers.get("Cookie")??"").split(";").map(x=>x.trim()).filter(x=>x.startsWith(cookie+"="));
   if(c.length!==1||!new RegExp("^"+cookie+"=[a-f0-9]{64}$").test(c[0]))return fail(401,"UNAUTHORIZED");
-  h.set("Origin",origin);h.set("Cookie",c[0]);
+  const expected=request.headers.get("X-Velnox-Order-Owner");if(!uuid.test(expected??""))return fail(400,"VALIDATION_ERROR");
+  h.set("X-Velnox-Order-Owner",expected);h.set("Origin",origin);h.set("Cookie",c[0]);
  }
  try{
   const r=await env.VELNOX_API.fetch(new Request(internal+"/api/primary-orders/"+surface+"/"+operation+(params.length?"?cursor="+params[0][1]:""),{headers:h,redirect:"manual"}));
   const data=await r.json().catch(()=>null);
   if(!data||(r.ok?data.success!==true:r.status<400||typeof data.error?.code!=="string"))return fail(503,"MARKETPLACE_NOT_READY");
+  if(r.ok&&surface!=="mobile"&&data.data?.owner!==h.get("X-Velnox-Order-Owner"))return fail(503,"MARKETPLACE_NOT_READY");
   return Response.json(data,{status:r.status,headers:safe});
  }catch{return fail(503,"MARKETPLACE_NOT_READY");}
 }

@@ -25,3 +25,15 @@ test("UI displays exact zeroes and scoped label; ordinary staff have no overview
   expect(admin).toContain("not company-wide totals");
   expect(admin).toContain("Loading overview");
 });
+test("Primary mode must be explicit and never labels Sandbox or simulation as live",()=>{
+ const primary={...data,scope:"primary_marketplace",excludedProductCount:2,sandboxOrderCount:3,sandboxPaidOrderCount:2,unclassifiedOrderCount:4,testPurchaseCount:5,testPaidPurchaseCount:1};
+ expect(parseCenterQaOverview(primary)).toBeNull();
+ expect(parseCenterQaOverview(data,true)).toBeNull();
+ expect(parseCenterQaOverview({...primary,testPaidPurchaseCount:6},true)).toBeNull();
+ expect(parseCenterQaOverview({...primary,private:"PRIVATE"},true)).toEqual(primary);
+ const summary=renderToStaticMarkup(<CenterQaOverviewSummary overview={parseCenterQaOverview(primary,true)!} thai={false}/>);
+ expect(summary).toContain("Paid live-classified orders");
+ expect(summary).toContain("Paid Sandbox orders");
+ expect(summary).toContain("Paid simulated purchases");
+ expect(summary).not.toContain("Test buyers");
+});
