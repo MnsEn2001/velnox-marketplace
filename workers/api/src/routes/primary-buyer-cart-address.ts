@@ -40,10 +40,13 @@ export function createPrimaryBuyerCartAddressRoutes({database=(env:Bindings)=>cr
     token=/^Bearer ([a-f0-9]{64})$/.exec(c.req.header("Authorization")??"")?.[1];
   }else return err(404,"NOT_FOUND");
   if(!token)return err(401,"UNAUTHORIZED");
+  const expected=c.req.header("X-Velnox-Commerce-Owner");
+  if((surface==="web"||expected!==undefined)&&(!expected||!U.test(expected)||expected!==expected.toLowerCase()))return err(400,"VALIDATION_ERROR");
   const digest=await hashToken(token);
   try{
    const principal=(await database(env).query<{user_id:string}>("SELECT user_id FROM velnox_marketplace_auth.principal($1,$2)",[digest,surface])).rows[0];
    if(!principal||!U.test(principal.user_id))return err(401,"UNAUTHORIZED");
+   if(expected!==undefined&&principal.user_id!==expected)return err(403,"FORBIDDEN");
    c.set("cartAddressActor",[digest,principal.user_id,surface,"marketplace"]);
   }catch{return err(503,"MARKETPLACE_UNAVAILABLE");}
   if(["POST","PUT"].includes(c.req.method)&&!/^application\/json(?:\s*;|$)/i.test(c.req.header("Content-Type")||""))return err(415,"VALIDATION_ERROR");

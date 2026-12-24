@@ -228,6 +228,14 @@ async function primaryProfileRequest(expectedOwner:unknown, update?:{name?:strin
   return json.data;
 }
 
+async function primaryCommerceRequest(expectedOwner:unknown, path:string, method:"GET"|"POST"|"PUT"|"DELETE", body?:any) {
+  const same=()=>getAuthState().user?.id===expectedOwner&&getAuthState().user?.accountType==="marketplace";
+  if(typeof expectedOwner!=="string"||! /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(expectedOwner)||!same()||window.location.origin!=="https://velshop.pages.dev")throw new Error("Commerce session changed");
+  const res=await fetch("/api/auth/provisional/commerce/"+path,{method,credentials:"same-origin",cache:"no-store",redirect:"error",headers:{"X-Velnox-Commerce-Owner":expectedOwner,...(body?{"Content-Type":"application/json"}:{})},...(body?{body:JSON.stringify(body)}:{})});
+  if(!res.ok)await throwApiError(res,"Commerce unavailable");
+  const json=await res.json();if(!same()||json?.success!==true)throw new Error("Commerce session changed");
+  if(method!=="GET")invalidateGetCache();return json.data;
+}
 const ACTION_MAP: Record<string, (args?: any) => Promise<any>> = {
   // Customer actions
   "api.customer.myProfile": (a) => (a?.expectedOwner||getAuthState().user?.accountType==="marketplace") ? primaryProfileRequest(a?.expectedOwner) : firstPartyAuth && typeof window!=="undefined" && window.location.hostname==="velshop.pages.dev" ? apiGetFresh("/api/buyer-qa/profile") : apiGet("/api/customer/profile"),
@@ -238,13 +246,13 @@ const ACTION_MAP: Record<string, (args?: any) => Promise<any>> = {
   "api.customer.getProfileImageUploadIntent": (a) => apiPost("/api/customer/profile-image/upload-intent", a),
   "api.customer.saveProfileImage": (a) => apiPost("/api/customer/profile-image/save", a),
   "api.customer.directProfileImage": (a) => apiPost("/api/customer/profile-image/direct", a),
-  "api.customer.myAddresses": () => getAuthState().user?.accountType==="marketplace"||buyerQaCommerce ? apiGetFresh(getAuthState().user?.accountType==="marketplace"?"/api/auth/provisional/commerce/addresses":"/api/buyer-qa/addresses").then(data=>{if(!Array.isArray(data?.items))throw new Error("Address list unavailable");return data.items;}) : apiGet("/api/customer/addresses"),
-  "api.customer.saveAddress": (a) => apiPost(getAuthState().user?.accountType==="marketplace"?"/api/auth/provisional/commerce/addresses/create":buyerQaCommerce ? "/api/buyer-qa/addresses/create" : "/api/customer/addresses", a),
-  "api.customer.deleteAddressAction": (a) => apiDelete(`/api/${getAuthState().user?.accountType==="marketplace"?"auth/provisional/commerce":buyerQaCommerce?"buyer-qa":"customer"}/addresses/${a.addressId}`),
-  "api.customer.myCart": () => getAuthState().user?.accountType==="marketplace"?apiGetFresh("/api/auth/provisional/commerce/cart"):buyerQaCommerce ? apiGetFresh("/api/buyer-qa/cart") : apiGet("/api/customer/cart"),
-  "api.customer.addToCartAction": (a) => apiPost(getAuthState().user?.accountType==="marketplace"?"/api/auth/provisional/commerce/cart/add":buyerQaCommerce ? "/api/buyer-qa/cart/add" : "/api/customer/cart/add", a),
-  "api.customer.updateCartItemAction": (a) => apiPut(`/api/${getAuthState().user?.accountType==="marketplace"?"auth/provisional/commerce":buyerQaCommerce?"buyer-qa":"customer"}/cart/item/${a.cartItemId}`, getAuthState().user?.accountType==="marketplace"?{quantity:a.quantity}:a),
-  "api.customer.removeCartItemAction": (a) => apiDelete(`/api/${getAuthState().user?.accountType==="marketplace"?"auth/provisional/commerce":buyerQaCommerce?"buyer-qa":"customer"}/cart/item/${a.cartItemId}`),
+  "api.customer.myAddresses": (a) => (a?.expectedOwner||getAuthState().user?.accountType==="marketplace") ? primaryCommerceRequest(a?.expectedOwner,"addresses","GET").then(data=>{if(!Array.isArray(data?.items))throw new Error("Address list unavailable");return data.items;}) : buyerQaCommerce ? apiGetFresh("/api/buyer-qa/addresses").then(data=>{if(!Array.isArray(data?.items))throw new Error("Address list unavailable");return data.items;}) : apiGet("/api/customer/addresses"),
+  "api.customer.saveAddress": (a) => {const {expectedOwner,...body}=a;return (expectedOwner||getAuthState().user?.accountType==="marketplace")?primaryCommerceRequest(expectedOwner,"addresses/create","POST",body):apiPost(buyerQaCommerce?"/api/buyer-qa/addresses/create":"/api/customer/addresses", body);},
+  "api.customer.deleteAddressAction": (a) => (a?.expectedOwner||getAuthState().user?.accountType==="marketplace")?primaryCommerceRequest(a?.expectedOwner,"addresses/"+encodeURIComponent(a.addressId),"DELETE"):apiDelete(`/api/${buyerQaCommerce?"buyer-qa":"customer"}/addresses/${a.addressId}`),
+  "api.customer.myCart": (a) => (a?.expectedOwner||getAuthState().user?.accountType==="marketplace")?primaryCommerceRequest(a?.expectedOwner,"cart","GET"):buyerQaCommerce ? apiGetFresh("/api/buyer-qa/cart") : apiGet("/api/customer/cart"),
+  "api.customer.addToCartAction": (a) => {const {expectedOwner,...body}=a;return (expectedOwner||getAuthState().user?.accountType==="marketplace")?primaryCommerceRequest(expectedOwner,"cart/add","POST",body):apiPost(buyerQaCommerce ? "/api/buyer-qa/cart/add" : "/api/customer/cart/add",body);},
+  "api.customer.updateCartItemAction": (a) => (a?.expectedOwner||getAuthState().user?.accountType==="marketplace")?primaryCommerceRequest(a?.expectedOwner,"cart/item/"+encodeURIComponent(a.cartItemId),"PUT",{quantity:a.quantity}):apiPut(`/api/${buyerQaCommerce?"buyer-qa":"customer"}/cart/item/${a.cartItemId}`,a),
+  "api.customer.removeCartItemAction": (a) => (a?.expectedOwner||getAuthState().user?.accountType==="marketplace")?primaryCommerceRequest(a?.expectedOwner,"cart/item/"+encodeURIComponent(a.cartItemId),"DELETE"):apiDelete(`/api/${buyerQaCommerce?"buyer-qa":"customer"}/cart/item/${a.cartItemId}`),
   "api.customer.checkoutAction": (a) => buyerQaCommerce ? Promise.reject(new Error("ระบบชำระเงินยังไม่เปิดใช้งาน")) : apiPost("/api/customer/checkout", a),
   // Server-authoritative delivery price. Always POST + fresh: a cached quote is
   // an expired quote, and an expired quote is refused at checkout.

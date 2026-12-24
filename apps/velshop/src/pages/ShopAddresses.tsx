@@ -1,3 +1,4 @@
+import {useAuth} from "@velnox/shared/hooks/use-auth";
 import { MapPicker } from "@/components/shop/MapPicker";
 import { ShopFooter } from "@/components/shop/ShopFooter";
 import { ShopHeader } from "@/components/shop/ShopHeader";
@@ -153,6 +154,10 @@ function FieldError({ id, message }: { id: string; message?: string }) {
 }
 
 export default function ShopAddresses() {
+  const {user}=useAuth();
+  return <ShopAddressesOwner key={user?.id??"guest"} expectedOwner={user?.accountType==="marketplace"?user.id:undefined}/>;
+}
+function ShopAddressesOwner({expectedOwner}:{expectedOwner?:string}) {
   const { t } = useLanguage();
   const myAddresses = useAction(api.customer.myAddresses);
   const saveAddress = useAction(api.customer.saveAddress);
@@ -186,17 +191,17 @@ export default function ShopAddresses() {
   const load = useCallback(async () => {
     setLoadError(false);
     try {
-      const data=await myAddresses();
+      const data=await myAddresses(expectedOwner?{expectedOwner}:undefined);
       if(!Array.isArray(data))throw new Error("address data invalid");
       setAddresses(data as AddressRow[]);
     } catch {
       setLoadError(true);
     }
-  }, [myAddresses]);
+  }, [myAddresses,expectedOwner]);
 
   useEffect(() => {
     let alive = true;
-    myAddresses()
+    myAddresses(expectedOwner?{expectedOwner}:undefined)
       .then((res) => {
         if (!Array.isArray(res)) throw new Error("address data invalid");
         if (alive) {setAddresses(res as AddressRow[]);setLoadError(false);}
@@ -207,7 +212,7 @@ export default function ShopAddresses() {
     return () => {
       alive = false;
     };
-  }, [myAddresses]);
+  }, [myAddresses,expectedOwner]);
 
   const openCreate = () => {
     setEditingId(null);
@@ -338,6 +343,7 @@ export default function ShopAddresses() {
     setSubmitting(true);
     try {
       await saveAddress({
+        expectedOwner,
         addressId: editingId ?? undefined,
         label: form.label.trim() || t("addresses.labelPlaceholder").split(" / ")[0],
         recipientName: form.recipientName.trim(),
@@ -381,7 +387,7 @@ export default function ShopAddresses() {
   const handleDelete = async (a: AddressRow) => {
     setDeletingId(a.id);
     try {
-      await deleteAddress({ addressId: a.id });
+      await deleteAddress({ addressId: a.id,expectedOwner });
       toast.success(t("addresses.deleteSuccess"));
       await load();
     } catch (err) {
@@ -401,6 +407,7 @@ export default function ShopAddresses() {
     setSubmitting(true);
     try {
       await saveAddress({
+        expectedOwner,
         addressId: a.id,
         label: a.label,
         recipientName: a.recipientName,

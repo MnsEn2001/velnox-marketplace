@@ -542,7 +542,7 @@ private final class QAMobileAuth: NSObject, UIImagePickerControllerDelegate, UIN
           }catch{self.busy=false;self.unavailable(result);return}
         }
       }
-      self.request("provisional/commerce/" + path, body: requestBody, bearer: t.access, method: method, testPurchaseOwner:testPurchase ? id(owner["id"]) : nil) { status, data in
+      self.request("provisional/commerce/" + path, body: requestBody, bearer: t.access, method: method, testPurchaseOwner:testPurchase ? id(owner["id"]) : nil,commerceOwner:(path=="cart"||path.hasPrefix("cart/")||path=="addresses"||path.hasPrefix("addresses/")) ? id(owner["id"]) : nil) { status, data in
         self.busy = false
         if status == 401 { self.tokens = nil }
         if (path == "shipping/quote" || path == "shipping/review" || path == "shipping/test-review") && status != 200 {
@@ -690,12 +690,13 @@ private final class QAMobileAuth: NSObject, UIImagePickerControllerDelegate, UIN
     return Tokens(access: access, refresh: refresh, provisional: false, expiresAt: Date().addingTimeInterval(Double(expires)))
   }
 
-  @discardableResult private func request(_ route: String, body: [String: Any]?, bearer: String?, method: String? = nil, wishlistOwner:String? = nil, testPurchaseOwner:String? = nil, chatOwner:String? = nil, profileOwner:String? = nil, completion: @escaping (Int, [String: Any]?) -> Void) -> URLSessionDataTask? {
+  @discardableResult private func request(_ route: String, body: [String: Any]?, bearer: String?, method: String? = nil, wishlistOwner:String? = nil, testPurchaseOwner:String? = nil, chatOwner:String? = nil, profileOwner:String? = nil, commerceOwner:String? = nil, completion: @escaping (Int, [String: Any]?) -> Void) -> URLSessionDataTask? {
     var request = URLRequest(url: URL(string: "https://velshop.pages.dev/api/mobile-auth/" + route)!)
     request.setValue("application/json", forHTTPHeaderField: "Accept")
     request.setValue("no-store", forHTTPHeaderField: "Cache-Control")
     if let bearer = bearer { request.setValue("Bearer " + bearer, forHTTPHeaderField: "Authorization") }
     if let owner=testPurchaseOwner { request.setValue(owner,forHTTPHeaderField:"X-Velnox-Test-Purchase-Owner") }
+    if let owner=commerceOwner {request.setValue(owner,forHTTPHeaderField:"X-Velnox-Commerce-Owner")}
     if let owner=profileOwner {request.setValue(owner,forHTTPHeaderField:"X-Velnox-Profile-Owner")}
     if let owner=chatOwner { request.setValue(owner,forHTTPHeaderField:"X-Velnox-Chat-Owner") }
     if let owner=wishlistOwner { request.setValue(owner,forHTTPHeaderField:"X-Velnox-Wishlist-Owner") }

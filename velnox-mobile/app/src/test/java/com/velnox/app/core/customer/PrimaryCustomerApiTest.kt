@@ -15,12 +15,13 @@ class PrimaryCustomerApiTest {
     private val token="a".repeat(64)
     @Test fun originalCartAndAddressContractUsesOnlyPrimaryBearer()=runBlocking {
         val seen=mutableListOf<String>()
+        var currentOwner:String?=product
         val a="""{"id":"$addr","label":"Home","recipientName":"Buyer","phone":"0123456789","line1":"Test","line2":null,"subdistrict":null,"district":null,"province":"Bangkok","postalCode":"10110","country":"TH","latitude":null,"longitude":null,"isDefault":true}"""
         val c="""{"id":"$line","productId":"$product","variantId":null,"quantity":2,"variantName":null,"productName":"Product","priceSnapshot":123.45,"availableStock":8,"shopId":"$product","shopName":"Shop","productImageUrl":null,"eligible":true}"""
         val api=PrimaryCustomerApi(OkHttpClient.Builder().addInterceptor { chain->
             val r=chain.request(); val path=r.url.encodedPath.removePrefix("/api/mobile-auth/provisional/commerce/")
             assertEquals("velshop.pages.dev",r.url.host); assertEquals("Bearer $token",r.header("Authorization"))
-            assertNull(r.header("Origin"));assertNull(r.header("Cookie"));seen+="$path:${r.method}"
+            assertEquals(product,r.header("X-Velnox-Commerce-Owner"));assertNull(r.header("Origin"));assertNull(r.header("Cookie"));seen+="$path:${r.method}"
             val data=when(path){
                 "addresses" -> """{"items":[$a],"testOnly":false}"""
                 "addresses/create" -> {
@@ -35,7 +36,7 @@ class PrimaryCustomerApiTest {
             }
             Response.Builder().request(r).protocol(Protocol.HTTP_1_1).code(200).message("OK")
                 .body("""{"success":true,"data":$data}""".toResponseBody("application/json".toMediaType())).build()
-        }.build())
+        }.build()){currentOwner}
         val input=AddressInput("Home","Buyer","0123456789","Test",null,"","","Bangkok","10110",null,null,true)
         assertEquals(addr,(api.addresses(token) as CustomerResult.Ok).value.single().id)
         assertEquals(addr,(api.saveAddress(token,null,input) as CustomerResult.Ok).value)
@@ -45,6 +46,7 @@ class PrimaryCustomerApiTest {
         assertTrue(api.addToCart(token,product,null,2) is CustomerResult.Ok)
         assertTrue(api.updateCartItem(token,line,3) is CustomerResult.Ok)
         assertTrue(api.removeCartItem(token,line) is CustomerResult.Ok)
+        currentOwner=null
         assertTrue(api.profile(token) is CustomerResult.Failed)
         assertTrue(api.addToCart(token,"invalid",null,1) is CustomerResult.Failed)
         assertTrue(api.cart("wrong-token") is CustomerResult.Failed)
