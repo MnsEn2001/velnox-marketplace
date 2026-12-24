@@ -750,4 +750,6 @@
     <string name="checkout_choose_carrier">Choose delivery provider</string>
     <string name="checkout_estimated_items">Displayed item prices only. Shipping and final payable amount are not confirmed.</string>
     <string name="checkout_test_payment">Stripe Sandbox only. No real charge.</string>
+    <string name="wishlist_product_unavailable">Product unavailable</string>
+    <string name="wishlist_view_product">View product</string>
 </resources>
