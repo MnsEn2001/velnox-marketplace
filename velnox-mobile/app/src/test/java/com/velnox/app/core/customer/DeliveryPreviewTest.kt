@@ -23,24 +23,33 @@ class DeliveryPreviewTest {
         }
         assertTrue(runCatching{DeliveryPreviewCodec.decode(response(true),r.copy(selections=emptyList()))}.isFailure)
     }
+    @Test fun nonbindingReviewRealSubtotalWithoutRate(){
+        val r=DeliveryPreviewRequest(a,cartItemIds=listOf(a))
+        val body=response(false);val store=body.getJSONArray("shops").getJSONObject(0)
+        store.put("deliveryAvailable",false).put("options",org.json.JSONArray())
+        val result=DeliveryPreviewCodec.decode(body,r)
+        assertEquals("123.45",result.subtotal);assertNull(result.total);assertTrue(result.shops.single().offers.isEmpty())
+        store.put("deliveryAvailable",true);assertTrue(runCatching{DeliveryPreviewCodec.decode(body,r)}.isFailure)
+        store.remove("deliveryAvailable");assertTrue(runCatching{DeliveryPreviewCodec.decode(body,r)}.isFailure)
+    }
     @Test fun apiExactCanonicalPostAndNoDeliveryOfferError()=runBlocking {
         var count=0
         val api=PrimaryCustomerApi(OkHttpClient.Builder().addInterceptor { chain->
             val r=chain.request();count++
-            assertEquals("https://velshop.pages.dev/api/mobile-auth/provisional/commerce/shipping/quote",r.url.toString())
+            assertEquals("https://velshop.pages.dev/api/mobile-auth/provisional/commerce/shipping/"+if(count==3)"quote" else "review",r.url.toString())
             assertEquals("POST",r.method);assertEquals("Bearer $token",r.header("Authorization"));assertNull(r.header("Cookie"));assertNull(r.header("Origin"))
             val json=JSONObject(Buffer().also{r.body!!.writeTo(it)}.readUtf8())
             assertEquals(a,json.getString("addressId"))
             if(count==1)assertEquals(a,json.getJSONArray("cartItemIds").getString(0))
             else assertEquals(a,json.getJSONObject("buyNow").getString("productId"))
-            val data=if(count==1)"""{"success":true,"data":${response(true)}}""" else """{"success":false,"error":{"code":"NO_DELIVERY_OFFERS"}}"""
-            Response.Builder().request(r).protocol(Protocol.HTTP_1_1).code(if(count==1)200 else 422).message("result")
+            val data=when(count){1->"""{"success":true,"data":${response(true)}}""";2->"""{"success":false,"error":{"code":"MARKETPLACE_NOT_READY"}}""";else->"""{"success":false,"error":{"code":"NO_DELIVERY_OFFERS"}}"""}
+            Response.Builder().request(r).protocol(Protocol.HTTP_1_1).code(when(count){1->200;2->503;else->422}).message("result")
                 .body(data.toResponseBody("application/json".toMediaType())).build()
         }.build())
         val r=DeliveryPreviewRequest(a,cartItemIds=listOf(a),selections=listOf(DeliverySelection(shop,offer)))
         assertEquals("143.00",(api.deliveryPreview(token,r) as CustomerResult.Ok).value.total)
         val rejected=api.deliveryPreview(token,DeliveryPreviewRequest(a,buyNow=CheckoutLine(a,null,1))) as CustomerResult.Failed
         assertEquals("NO_DELIVERY_OFFERS",rejected.message)
-        assertEquals(2,count)
+        assertEquals(3,count)
     }
 }

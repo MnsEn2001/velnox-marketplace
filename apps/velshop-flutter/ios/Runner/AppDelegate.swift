@@ -411,7 +411,7 @@ private final class QAMobileAuth: NSObject, UIImagePickerControllerDelegate, UIN
     var expectedAmount: Int?
     var expectedBatch: String?
     switch operation {
-      case "deliveryPreview", "checkoutQuote":
+      case "deliveryPreview", "deliveryReview", "checkoutQuote":
         guard let address = id(args["addressId"]),
           let selections = args["selections"] as? [[String:Any]], selections.count <= 100 else { unavailable(result); return }
         var selected:[[String:String]] = []
@@ -435,7 +435,7 @@ private final class QAMobileAuth: NSObject, UIImagePickerControllerDelegate, UIN
           guard self.exactBool(args["acceptPaymentTestOnly"],true) else { unavailable(result);return }
           quote["acceptPaymentTestOnly"]=true
         }
-        path=operation == "checkoutQuote" ? "checkout/quote" : "shipping/quote";method="POST";body=quote
+        path=operation == "checkoutQuote" ? "checkout/quote" : operation == "deliveryReview" ? "shipping/review" : "shipping/quote";method="POST";body=quote
       case "primaryOrders":
         guard id(args["ownerId"]) != nil else { unavailable(result);return }
         if let value=args["cursor"] { guard let cursor=id(value) else { unavailable(result);return };path="orders?cursor="+cursor }
@@ -493,9 +493,9 @@ private final class QAMobileAuth: NSObject, UIImagePickerControllerDelegate, UIN
       self.request("provisional/commerce/" + path, body: body, bearer: t.access, method: method) { status, data in
         self.busy = false
         if status == 401 { self.tokens = nil }
-        if path == "shipping/quote" && status != 200 {
+        if (path == "shipping/quote" || path == "shipping/review") && status != 200 {
           let code = data?["errorCode"] as? String ?? "UNAVAILABLE"
-          let allowed = ["NO_DELIVERY_OFFERS","OFFER_UNAVAILABLE","CART_CHANGED","STOCK_UNAVAILABLE","DESTINATION_UNSUPPORTED"]
+          let allowed = ["NO_DELIVERY_OFFERS","OFFER_UNAVAILABLE","CART_CHANGED","STOCK_UNAVAILABLE","DESTINATION_UNSUPPORTED","MARKETPLACE_NOT_READY","NOT_FOUND"]
           result(FlutterError(code:allowed.contains(code) ? code : "UNAVAILABLE",message:nil,details:nil))
           return
         }
@@ -545,11 +545,11 @@ private final class QAMobileAuth: NSObject, UIImagePickerControllerDelegate, UIN
           result(safe);return
         }
         guard self.exactBool(data["testOnly"], false) else { self.unavailable(result);return }
-        if path == "shipping/quote" || path == "checkout/quote" {
+        if path == "shipping/quote" || path == "shipping/review" || path == "checkout/quote" {
           let fields=Set(["testOnly","paymentTestOnly","paymentEnvironment","currency","method","previewOnly","checkoutReady","quoteId","expiresAt","subtotal","shippingTotal","discount","total","shops"])
           var safe=data.filter { fields.contains($0.key) }
           if let shops=data["shops"] as? [[String:Any]],shops.count <= 100 {
-            let shopFields=Set(["shopId","shopName","selectedOfferId","options"])
+            let shopFields=Set(["shopId","shopName","selectedOfferId","options","deliveryAvailable"])
             let offerFields=Set(["offerId","carrierName","serviceName","minDays","maxDays","fee","testOnly"])
             safe["shops"]=shops.map { shop in
               var clean=shop.filter{shopFields.contains($0.key)}

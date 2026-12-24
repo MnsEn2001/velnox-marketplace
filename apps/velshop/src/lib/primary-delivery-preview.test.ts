@@ -23,3 +23,17 @@ test("unknown options and missing coverage never become a price",()=>{
  const x=valid();x.data.shops[0]!.selectedOfferId=shopId;assert.equal(primaryDeliveryPreview(x),null);
  assert.match(primaryPreviewMessage(422,"NO_DELIVERY_OFFERS"),/ยังไม่มีค่าจัดส่งจริง/);
 });
+
+test("opt-in partial review keeps true item subtotal without shipping or payable amount",()=>{
+ const x=valid();Object.assign(x.data,{shippingTotal:null,discount:null,total:null});Object.assign(x.data.shops[0],{selectedOfferId:null,options:[],deliveryAvailable:false});
+ assert.equal(primaryDeliveryPreview(x,{})?.subtotal,"200.70");
+ assert.equal(primaryDeliveryPreview(x,{})?.total,null);
+ Object.assign(x.data.shops[0],{deliveryAvailable:true});assert.equal(primaryDeliveryPreview(x),null);
+});
+test("server total must match selected exact fees and requested carrier",()=>{
+ for(const mutation of [{shippingTotal:"0.00"},{discount:"1.70"},{total:"231.00"}]){
+ const x=valid();Object.assign(x.data,mutation);assert.equal(primaryDeliveryPreview(x),null);
+ }
+ assert.equal(primaryDeliveryPreview(valid(),{}),null);
+ assert.equal(primaryDeliveryPreview(valid(),{[shopId]:offerId})?.total,"230.00");
+});

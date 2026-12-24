@@ -124,8 +124,49 @@ void main() {
             .onPressed,
         isNull);
     expect(ops.where((v) => v != 'checkoutStatus').toList(),
-        ['addresses', 'deliveryPreview', 'deliveryPreview']);
+        ['addresses', 'deliveryReview', 'deliveryReview']);
     expect(ops.where((v) => v == 'checkoutStatus').length, 1);
+  });
+  testWidgets('old live gateway fallback remains read-only and blocked',
+      (tester) async {
+    final calls = <String>[];
+    messenger.setMockMethodCallHandler(MobileAuth.channel, (c) async {
+      final a = Map<String, dynamic>.from(c.arguments as Map);
+      final op = a['operation'] as String;
+      calls.add(op);
+      if (op == 'addresses')
+        return {
+          'testOnly': false,
+          'items': [
+            {
+              'id': id,
+              'recipientName': 'Buyer',
+              'line1': 'Test',
+              'province': 'Bangkok'
+            }
+          ]
+        };
+      if (op == 'deliveryReview')
+        throw PlatformException(code: 'MARKETPLACE_NOT_READY');
+      if (op == 'deliveryPreview')
+        throw PlatformException(code: 'NO_DELIVERY_OFFERS');
+      if (op == 'checkoutStatus')
+        return {
+          'testOnly': true,
+          'paymentEnvironment': 'stripe_sandbox',
+          'currency': 'THB',
+          'enabled': false,
+          'realRatesAvailable': false
+        };
+      throw StateError('unexpected operation');
+    });
+    await tester.pumpWidget(
+        const MaterialApp(home: DeliveryPreviewScreen(cartIds: [id])));
+    await tester.pumpAndSettle();
+    expect(calls,
+        ['addresses', 'deliveryReview', 'deliveryPreview', 'checkoutStatus']);
+    expect(
+        find.text('ยังไม่มีค่าจัดส่งจริงที่รองรับที่อยู่นี้'), findsOneWidget);
   });
   testWidgets('no approved carrier remains a real blocked state',
       (tester) async {
@@ -143,8 +184,13 @@ void main() {
             }
           ]
         };
-      if (args['operation'] == 'deliveryPreview')
-        throw PlatformException(code: 'NO_DELIVERY_OFFERS');
+      if (args['operation'] == 'deliveryReview') {
+        final partial = response(false);
+        final shops = partial['shops'] as List;
+        (shops.first as Map)['deliveryAvailable'] = false;
+        (shops.first as Map)['options'] = [];
+        return partial;
+      }
       if (args['operation'] == 'checkoutStatus')
         return {
           'testOnly': true,
@@ -164,6 +210,7 @@ void main() {
     ])));
     await tester.pumpAndSettle();
     expect(find.text('Chosen product'), findsOneWidget);
+    expect(find.text('ค่าสินค้า (ไม่รวมส่ง) ฿123.45'), findsOneWidget);
     expect(find.text('ยอดชำระเงินทั้งหมด —'), findsOneWidget);
     expect(
         find.text('ยังไม่มีค่าจัดส่งจริงที่รองรับที่อยู่นี้'), findsOneWidget);
@@ -207,7 +254,7 @@ void main() {
               'enabled': true,
               'realRatesAvailable': true
             };
-          case 'deliveryPreview':
+          case 'deliveryReview':
             return response((args['selections'] as List).isNotEmpty);
           case 'checkoutQuote':
             expect(args['acceptPaymentTestOnly'], true);
@@ -262,7 +309,7 @@ void main() {
         const MaterialApp(home: DeliveryPreviewScreen(cartIds: [id])));
     await tester.pumpAndSettle();
     expect(ops.take(3).toList(),
-        ['addresses', 'deliveryPreview', 'checkoutStatus']);
+        ['addresses', 'deliveryReview', 'checkoutStatus']);
     await tester.tap(find.text('Carrier · Standard'));
     await tester.pumpAndSettle();
     final first = find.widgetWithText(FilledButton, 'ตรวจสอบยอดก่อนสั่งซื้อ');

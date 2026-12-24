@@ -35,7 +35,10 @@ internal object DeliveryPreviewCodec {
         val subtotal=amount(p,"subtotal")
         val shops=list(p.getJSONArray("shops"),100).map{s->
             val id=checkedId(s.getString("shopId"))
-            val offers=list(s.getJSONArray("options"),40).map{o->
+            val rawOptions=s.getJSONArray("options")
+            val available=s.opt("deliveryAvailable")
+            require(rawOptions.length()<=40&&(rawOptions.length()>0||available==false)&&(available==null||available is Boolean&&available==(rawOptions.length()>0)))
+            val offers=(0 until rawOptions.length()).map{rawOptions.getJSONObject(it)}.map{o->
                 val min=o.getInt("minDays");val max=o.getInt("maxDays")
                 require(o.opt("testOnly")==false&&min in 1..60&&max in min..60)
                 CarrierOffer(checkedId(o.getString("offerId")),o.getString("carrierName"),o.getString("serviceName"),amount(o,"fee"),min,max)

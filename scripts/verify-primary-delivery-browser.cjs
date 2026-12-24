@@ -8,7 +8,7 @@ const u="30000000-0000-4000-8000-000000000001",ad="30000000-0000-4000-8000-00000
 async function main(){
  const browser=await chromium.launch({executablePath:process.env.CHROMIUM_EXECUTABLE||undefined,args:["--no-sandbox"]});
  const context=await browser.newContext({viewport:{width:390,height:844},serviceWorkers:"block"});
- let requests=[],unexpected=[],noOffers=false,buyNow=false;
+ let requests=[],unexpected=[],noOffers=false,buyNow=false,reviewEnabled=false;
  try{
   await context.route("**/*",async route=>{
    const req=route.request(),url=new URL(req.url());
@@ -17,10 +17,15 @@ async function main(){
    if(url.pathname==="/api/auth/provisional/me")return json({user:{accountType:"marketplace",accountId:u,name:"Fixture",email:"fixture@example.invalid",emailVerified:false,scope:"provisional-browse"}});
    if(url.pathname==="/api/auth/provisional/commerce/cart")return json({items:[{id:item,productId:product,productName:"Fixture product",quantity:2,priceSnapshot:100.35,availableStock:10,shopId:shop,shopName:"Fixture shop"}]});
    if(url.pathname==="/api/auth/provisional/commerce/addresses")return json({items:[{id:ad,label:"Home",recipientName:"Fixture",phone:"000000000",line1:"Fixture street",postalCode:"10100",province:"Bangkok",country:"TH",isDefault:true}]});
-   if(url.pathname==="/api/auth/provisional/commerce/shipping/quote"){
+   if(url.pathname==="/api/auth/provisional/commerce/shipping/quote"||url.pathname==="/api/auth/provisional/commerce/shipping/review"){
+    const review=url.pathname.endsWith("/review");
+    if(review&&!reviewEnabled)return route.fulfill({status:503,json:{success:false,error:{code:"MARKETPLACE_NOT_READY"}}});
     const input=req.postDataJSON();requests.push(input);
     assert.equal(input.addressId,ad);if(buyNow){assert.deepEqual(input.buyNow,{productId:product,variantId:null,quantity:2});assert.equal(input.cartItemIds,undefined);}else assert.deepEqual(input.cartItemIds,[item]);
-    if(noOffers)return route.fulfill({status:422,json:{success:false,error:{code:"NO_DELIVERY_OFFERS"}}});
+    if(noOffers){
+     if(review)return json({method:"buyer_selected_carrier",previewOnly:true,checkoutReady:false,quoteId:null,testOnly:false,currency:"THB",subtotal:"201.70",shippingTotal:null,discount:null,total:null,shops:[{shopId:shop,shopName:"Fixture shop",deliveryAvailable:false,selectedOfferId:null,options:[]}]});
+     return route.fulfill({status:422,json:{success:false,error:{code:"NO_DELIVERY_OFFERS"}}});
+    }
     const selected=input.selections?.some(s=>s.shopId===shop&&s.offerId===offer);
     return json({method:"buyer_selected_carrier",previewOnly:true,checkoutReady:false,quoteId:null,testOnly:false,currency:"THB",
      subtotal:"200.70",shippingTotal:selected?"30.00":null,discount:selected?"0.70":null,total:selected?"230.00":null,
@@ -56,8 +61,13 @@ async function main(){
   assert.equal(await page.getByText("฿230",{exact:true}).count(),0);
   for(const width of [320,390,768,1440]){await page.setViewportSize({width,height:844});assert(await page.locator("html").evaluate(el=>el.scrollWidth<=el.clientWidth+1),"buy now overflow at "+width)}
 
+  reviewEnabled=true;await page.reload();
+  await page.getByText("฿201.70",{exact:true}).waitFor({timeout:15000});
+  await page.getByText("ยังไม่มีค่าจัดส่งจริงที่รองรับที่อยู่นี้",{exact:true}).waitFor();
+  assert.equal(await page.getByText("฿200.70",{exact:true}).count(),0);
+  assert.equal(await page.getByRole("button",{name:"ระบบชำระเงินยังไม่พร้อม",exact:true}).isDisabled(),true);
   assert.deepEqual(unexpected,[]);
-  console.log("PASS built VelShop checkout UI in Chromium, synthetic canonical API fixture: selected carrier, exact server total, payment disabled, four widths, original buy-now display retained when no genuine rate, no false payable total and no other commerce mutations");
+  console.log("PASS built VelShop checkout UI in Chromium, synthetic canonical API fixture: selected carrier, exact server total, payment disabled, four widths, original buy-now display retained when no genuine rate, actual server priced review when no genuine rates, no false payable total and no other commerce mutations");
  }finally{await browser.close();}
 }
 main().catch(error=>{console.error(error.message);process.exitCode=1});

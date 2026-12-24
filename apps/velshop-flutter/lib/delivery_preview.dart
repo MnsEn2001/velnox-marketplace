@@ -42,7 +42,11 @@ Map<String, dynamic> verifyDeliveryPreview(
         seen.add(key) &&
         shop['shopName'] is String);
     final options = shop['options'];
-    require(options is List && options.isNotEmpty && options.length <= 40);
+    require(options is List &&
+        options.length <= 40 &&
+        (options.isNotEmpty || shop['deliveryAvailable'] == false) &&
+        (!shop.containsKey('deliveryAvailable') ||
+            shop['deliveryAvailable'] == options.isNotEmpty));
     final offered = <String, BigInt>{};
     for (final value in options as List) {
       require(value is Map);
@@ -331,14 +335,21 @@ class _DeliveryPreviewState extends State<DeliveryPreviewScreen> {
       confirmedQuote = null;
     });
     try {
-      final result = await widget.api.call('deliveryPreview', {
+      final input = <String, dynamic>{
         'addressId': address,
         if (widget.cartIds != null) 'cartItemIds': widget.cartIds,
         if (widget.buyNow != null) 'buyNow': widget.buyNow,
         'selections': [
           for (final e in choices.entries) {'shopId': e.key, 'offerId': e.value}
         ]
-      });
+      };
+      Map<String, dynamic> result;
+      try {
+        result = await widget.api.call("deliveryReview", input);
+      } on PlatformException catch (e) {
+        if (!["MARKETPLACE_NOT_READY", "NOT_FOUND"].contains(e.code)) rethrow;
+        result = await widget.api.call("deliveryPreview", input);
+      }
       final verified = verifyDeliveryPreview(result, choices);
       if (mounted)
         setState(() {
@@ -436,6 +447,8 @@ class _DeliveryPreviewState extends State<DeliveryPreviewScreen> {
         for (final shop in shops) ...[
           Text(shop['shopName'].toString(),
               style: Theme.of(context).textTheme.titleMedium),
+          if (shop['deliveryAvailable'] == false)
+            const Text("ยังไม่มีค่าจัดส่งจริงที่รองรับที่อยู่นี้"),
           for (final offer in shop['options'] as List)
             RadioListTile<String>(
                 value: offer['offerId'] as String,
