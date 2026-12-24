@@ -11,8 +11,8 @@ const safe={"Cache-Control":"private, no-store","Referrer-Policy":"no-referrer",
 const fail=(status:number,code:string)=>Response.json({success:false,error:{code,message:"Product image unavailable."}},{status,headers:safe});
 const ok=(data:unknown,status=200)=>Response.json({success:true,data},{status,headers:safe});
 const errors:Record<string,number>={VALIDATION_ERROR:400,NOT_FOUND:404,PRODUCT_NOT_EDITABLE:409,MEDIA_LIMIT:409,MEDIA_QUOTA:429,MEDIA_CONFLICT:409};
-const sellerFns=["seller_product_media_list(text,uuid)","seller_product_media_reserve(text,uuid,uuid,text,integer)","seller_product_media_finish(text,uuid,uuid,boolean)",
- "seller_product_media_read(text,uuid,uuid)","seller_product_media_remove(text,uuid,uuid)","seller_product_media_primary(text,uuid,uuid)"].map(x=>"velnox_marketplace_auth."+x);
+const sellerFns=["seller_product_media_owned_list(text,uuid,uuid)","seller_product_media_owned_reserve(text,uuid,uuid,uuid,text,integer)","seller_product_media_owned_finish(text,uuid,uuid,uuid,boolean)",
+ "seller_product_media_owned_read(text,uuid,uuid,uuid)","seller_product_media_owned_remove(text,uuid,uuid,uuid)","seller_product_media_owned_primary(text,uuid,uuid,uuid)"].map(x=>"velnox_marketplace_auth."+x);
 const publicFn="public.primary_product_media_read(uuid)";
 export interface ProductMediaBucket{
  put(key:string,body:ArrayBuffer,options:{httpMetadata:{contentType:string;cacheControl:string};onlyIf:{etagDoesNotMatch:string}}):Promise<unknown|null>;
@@ -24,7 +24,7 @@ async function scoped(db:IDatabaseClient,seller:boolean){
  try{
  const r=(await db.query<{ok:boolean}>(`WITH fns AS (
  SELECT p.oid,p.prosecdef,n.nspname,replace(n.nspname||'.'||p.proname||'('||oidvectortypes(p.proargtypes)||')',' ','') signature,p.proname
- FROM pg_catalog.pg_proc p JOIN pg_catalog.pg_namespace n ON n.oid=p.pronamespace WHERE n.nspname IN ('public','velnox_marketplace_auth','velnox_provisional','velnox_sandbox')
+ FROM pg_catalog.pg_proc p JOIN pg_catalog.pg_namespace n ON n.oid=p.pronamespace WHERE (n.nspname='public' OR left(n.nspname,7)='velnox_')
  )
  SELECT current_user=$1
  AND NOT EXISTS(SELECT 1 FROM pg_catalog.pg_roles WHERE rolname=current_user AND (rolsuper OR rolcreaterole OR rolcreatedb OR rolbypassrls OR rolreplication OR rolinherit))
@@ -32,9 +32,9 @@ async function scoped(db:IDatabaseClient,seller:boolean){
  AND NOT EXISTS(SELECT 1 FROM unnest($2::text[]) x(f) WHERE NOT EXISTS(SELECT 1 FROM fns p WHERE p.signature=x.f AND p.prosecdef AND has_function_privilege(p.oid,'EXECUTE')))
  AND NOT EXISTS(SELECT 1 FROM fns p WHERE (p.nspname='velnox_marketplace_auth' OR p.prosecdef) AND NOT(p.signature=ANY($2::text[])) AND has_function_privilege(p.oid,'EXECUTE'))
  AND NOT EXISTS(SELECT 1 FROM pg_catalog.pg_class c JOIN pg_catalog.pg_namespace n ON n.oid=c.relnamespace
- WHERE n.nspname IN ('public','velnox_marketplace_auth','velnox_provisional','velnox_sandbox') AND c.relkind IN ('r','p','v','m','f','S')
+ WHERE (n.nspname='public' OR left(n.nspname,7)='velnox_') AND c.relkind IN ('r','p','v','m','f','S')
  AND CASE WHEN c.relkind='S' THEN has_sequence_privilege(c.oid,'USAGE,SELECT,UPDATE') ELSE has_table_privilege(c.oid,'SELECT,INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER') OR has_any_column_privilege(c.oid,'SELECT,INSERT,UPDATE,REFERENCES') END)
- AND NOT EXISTS(SELECT 1 FROM pg_catalog.pg_namespace n WHERE n.nspname IN ('public','velnox_marketplace_auth','velnox_provisional','velnox_sandbox') AND has_schema_privilege(n.oid,'CREATE')) AS ok`,[role,required])).rows[0];
+ AND NOT EXISTS(SELECT 1 FROM pg_catalog.pg_namespace n WHERE (n.nspname='public' OR left(n.nspname,7)='velnox_') AND has_schema_privilege(n.oid,'CREATE')) AS ok`,[role,required])).rows[0];
  return r?.ok===true;
  }catch{return false;}
 }
@@ -94,29 +94,30 @@ export function createPrimaryProductMediaRoutes(deps:{database?:(env:Bindings,se
   if(!upload&&!read&&!remove&&!primary)return fail(405,"METHOD_NOT_ALLOWED");
   if(!upload&&c.req.raw.body)return fail(400,"VALIDATION_ERROR");
   const token=/^velnox_provisional_seller=([a-f0-9]{64})$/.exec(c.req.header("Cookie")??"")?.[1];if(!token)return fail(401,"UNAUTHORIZED");
+  const shop=c.req.header("X-Velnox-Media-Shop");if(!shop||!UUID.test(shop))return fail(400,"VALIDATION_ERROR");
   const bucket=bucketFor(e);if(!configured(e,true)||!bucket)return fail(503,"MARKETPLACE_NOT_READY");
   const db=database(e,true);if(!await scoped(db,true))return fail(503,"MARKETPLACE_NOT_READY");
-  const digest=await hashToken(token),prefix="velnox_marketplace_auth.seller_product_media_";
-  if(read&&asset){const info=await rpc(db,prefix+"read",[digest,product,asset]);return info&&!info.error?imageResponse(info,asset,bucket):asError(info,404);}
+  const digest=await hashToken(token),prefix="velnox_marketplace_auth.seller_product_media_owned_";
+  if(read&&asset){const info=await rpc(db,prefix+"read",[digest,shop,product,asset]);return info&&!info.error?imageResponse(info,asset,bucket):asError(info,404);}
   if(!upload){
-   const data=await rpc(db,prefix+(remove?"remove":primary?"primary":"list"),asset?[digest,product,asset]:[digest,product]);
+   const data=await rpc(db,prefix+(remove?"remove":primary?"primary":"list"),asset?[digest,shop,product,asset]:[digest,shop,product]);
    const items=list(data);return items?ok(items):asError(data);
   }
   const type=c.req.header("Content-Type")??"";if(!types.has(type))return fail(415,"VALIDATION_ERROR");
   let bytes:ArrayBuffer,format;try{bytes=await boundedProductImage(c.req.raw);format=validateProductImage(type,bytes);}catch(err){return (err as {status?:number})?.status===413?fail(413,"PAYLOAD_TOO_LARGE"):fail(400,"VALIDATION_ERROR");}
   const id=crypto.randomUUID();
-  const reserved=await rpc(db,prefix+"reserve",[digest,product,id,format.contentType,bytes.byteLength]);
+  const reserved=await rpc(db,prefix+"reserve",[digest,shop,product,id,format.contentType,bytes.byteLength]);
   if(!reserved||reserved.error||reserved.id!==id||!assetKey(reserved.key,id,format.contentType))return asError(reserved);
   try{
    const put=await bucket.put(reserved.key as string,bytes,{httpMetadata:{contentType:format.contentType,cacheControl:"private, no-store"},onlyIf:{etagDoesNotMatch:"*"}});
    if(!put)throw Error("R2 write rejected");
-   const result=await rpc(db,prefix+"finish",[digest,product,id,true]),items=list(result);
+   const result=await rpc(db,prefix+"finish",[digest,shop,product,id,true]),items=list(result);
    if(!items||!items.items.some(x=>x.id===id))return asError(result);
    return ok(items,201);
   }catch{
    // Ambiguous storage or DB writes remain private and quota-charged. Never delete a
    // potentially committed attachment or replace another object automatically.
-   try{await rpc(db,prefix+"finish",[digest,product,id,false]);}catch{}
+   try{await rpc(db,prefix+"finish",[digest,shop,product,id,false]);}catch{}
    return fail(503,"MARKETPLACE_NOT_READY");
   }
  });

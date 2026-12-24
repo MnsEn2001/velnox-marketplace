@@ -23,7 +23,9 @@ export async function primaryProductMediaGateway({request,env}){
    if(env.PRIMARY_PRODUCT_MEDIA_ENABLED!=="1"||!env.VELNOX_API)return fail(503,"MARKETPLACE_NOT_READY");
    const cookies=(request.headers.get("Cookie")??"").split(";").map(x=>x.trim()).filter(x=>x.startsWith("velnox_provisional_seller="));
    if(cookies.length!==1||!/^velnox_provisional_seller=[a-f0-9]{64}$/.test(cookies[0]))return fail(401,"UNAUTHORIZED");
-   h.set("Cookie",cookies[0]);h.set("Origin",seller);
+   const expectedShop=request.headers.get("X-Velnox-Media-Shop");
+   if(!expectedShop||!new RegExp("^"+U+"$").test(expectedShop))return fail(400,"VALIDATION_ERROR");
+   h.set("X-Velnox-Media-Shop",expectedShop);h.set("Cookie",cookies[0]);h.set("Origin",seller);
    if(!upload&&request.body)return fail(400,"VALIDATION_ERROR");
    if(upload){
     const type=request.headers.get("Content-Type"),length=request.headers.get("Content-Length");

@@ -18,10 +18,10 @@ export function decodeProductMedia(x:unknown):ProductMedia[]|null{
  return items;
 }
 export function mediaPath(productId:string,assetId?:string,primary=false){if(!id(productId)||assetId!==undefined&&!id(assetId)||primary&&!assetId)throw Error("Invalid media ID");return "/api/auth/provisional-seller/products/"+productId+"/media"+(assetId?"/"+assetId:"")+(primary?"/primary":"");}
-export async function mediaRequest(productId:string,method:"GET"|"POST"|"DELETE",assetId?:string,primary=false,file?:Blob,signal?:AbortSignal){
- if(!canonicalSeller())throw Error("Unavailable");
+export async function mediaRequest(shopId:string,productId:string,method:"GET"|"POST"|"DELETE",assetId?:string,primary=false,file?:Blob,signal?:AbortSignal){
+ if(!canonicalSeller()||!id(shopId))throw Error("Unavailable");
  if(file&&(!(method==="POST"&&assetId===undefined&&!primary)||!await validImageFile(file)))throw Error("Invalid image");
- return fetch(mediaPath(productId,assetId,primary),{method,credentials:"same-origin",cache:"no-store",redirect:"error",signal,headers:file?{"Content-Type":file.type}:undefined,body:file});
+ return fetch(mediaPath(productId,assetId,primary),{method,credentials:"same-origin",cache:"no-store",redirect:"error",signal,headers:{"X-Velnox-Media-Shop":shopId,...(file?{"Content-Type":file.type}:{})},body:file});
 }
 
 export async function verifiedMediaBlob(response:Response,asset:ProductMedia):Promise<Blob|null>{
