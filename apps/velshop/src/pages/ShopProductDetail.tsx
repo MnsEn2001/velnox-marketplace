@@ -1,3 +1,4 @@
+import {withFlatProductVariants} from "@/lib/flat-product-variants";
 import {useWishlist} from "@/lib/primary-wishlist";
 import { ShopHeader } from "@/components/shop/ShopHeader";
 import { SandboxCheckoutLink } from "@/components/shop/SandboxCheckoutLink";
@@ -315,8 +316,10 @@ export default function ShopProductDetail() {
     try {
       const p = await getProduct({ productId });
       if (!p || p.status !== "published") { setProduct(null); return; }
-      setProduct(p);
-      const pAny = p as any;
+      const normalized=withFlatProductVariants(p,lang==="th"?"ตัวเลือกสินค้า":"Product options");
+      setProduct(normalized);
+      setOptionGroups([]);setVariantOptions({});setSelectedOptions({});setSelectedVariant(null);
+      const pAny = normalized as any;
       if (Array.isArray(pAny.optionGroups) && pAny.optionGroups.length > 0) {
         setOptionGroups(pAny.optionGroups);
       }
@@ -364,7 +367,7 @@ export default function ShopProductDetail() {
     } finally {
       setLoading(false);
     }
-  }, [productId, getProduct, loadReviews, isAuthenticated, user?.accountType, catalogProducts]);
+  }, [productId, getProduct, loadReviews, isAuthenticated, user?.accountType, catalogProducts,lang]);
 
   useEffect(() => { void load(); }, [load]);
 
@@ -959,10 +962,11 @@ export default function ShopProductDetail() {
     const missing = optionGroups
       .filter((g: any) => g.required && !selectedOptions[g.id])
       .map((g: any) => g.name);
-    if (missing.length > 0) {
-      toast.error(t("productDetail.pleaseSelectOption", { options: missing.join(", ") }));
+    if (missing.length > 0 || optionGroups.length>0&&!selectedVariant) {
+      toast.error(t("productDetail.pleaseSelectOption", { options: (missing.length?missing:optionGroups.map((g:any)=>g.name)).join(", ") }));
       return;
     }
+    if(outOfStock||sheetQty>displayStock){toast.error(t("productDetail.outOfStockDesc"));return;}
     // Execute action
     if (action === "cart") {
       add({
@@ -992,7 +996,7 @@ export default function ShopProductDetail() {
       setVariantSheetOpen(false);
       setPendingAction(null);
     }
-  }, [product, isAuthenticated, navigate, outOfStock, optionGroups, selectedOptions, add, buyNowState, sheetQty, fly, t]);
+  }, [product, isAuthenticated, navigate, outOfStock, optionGroups, selectedOptions,selectedVariant,displayStock, add, buyNowState, sheetQty, fly, t]);
 
   const handleSheetConfirm = useCallback(() => {
     if (!product || !pendingAction) return;
@@ -1000,10 +1004,11 @@ export default function ShopProductDetail() {
     const missing = optionGroups
       .filter((g: any) => g.required && !selectedOptions[g.id])
       .map((g: any) => g.name);
-    if (missing.length > 0) {
-      toast.error(t("productDetail.pleaseSelectOption", { options: missing.join(", ") }));
+    if (missing.length > 0 || optionGroups.length>0&&!selectedVariant) {
+      toast.error(t("productDetail.pleaseSelectOption", { options: (missing.length?missing:optionGroups.map((g:any)=>g.name)).join(", ") }));
       return;
     }
+    if(outOfStock||sheetQty>displayStock){toast.error(t("productDetail.outOfStockDesc"));return;}
     if (pendingAction === "cart") {
       add({
         id: product.id, name: product.name, unit: product.unit,
@@ -1030,7 +1035,7 @@ export default function ShopProductDetail() {
       setVariantSheetOpen(false);
       setPendingAction(null);
     }
-  }, [product, pendingAction, optionGroups, selectedOptions, outOfStock, add, buyNowState, sheetQty, fly, navigate, t]);
+  }, [product, pendingAction, optionGroups, selectedOptions, selectedVariant,displayStock,outOfStock, add, buyNowState, sheetQty, fly, navigate, t]);
 
   const handleOptionSelect = useCallback((groupId: string, valueText: string) => {
     setSelectedOptions((prev) => ({
@@ -1618,6 +1623,7 @@ export default function ShopProductDetail() {
                         let valueInStock = true;
                         let valueStock = 0;
                         if (pVariants && vOptsMap) {
+                          valueInStock=false;
                           // Build candidate options: current selection + this candidate value
                           const candidateOptions = { ...selectedOptions, [group.id]: val.id };
                           for (const v of pVariants) {

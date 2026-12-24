@@ -89,6 +89,44 @@ try{
  await pgClient.query("INSERT INTO public.product_variants(product_id,name,price,stock) VALUES($1,'fixture variant',18000,1)",[alt.id]);
  assert.equal((await call(editPath,a.seller,"PATCH",{...details,revision:latest.revision},origin,"velnox_provisional_seller",secondShop)).status,409);
 
+ // Batch variant management: exact shop, explicit revision, no implicit deletion, aggregate stock/base price.
+ const vProd=(await (await call(draft(secondShop),a.seller,"POST",payload,origin,"velnox_provisional_seller",secondShop)).json()).data;
+ const vPath="products/"+vProd.id+"/variants";
+ const vRows=[{id:null,name:"Black / M",sku:"BK-M",priceBaht:155,stock:3},{id:null,name:"White / L",sku:"WH-L",priceBaht:199,stock:7}];
+ const vBody={revision:vProd.revision,variants:vRows};
+ const variantCall=(body:any,who=a.seller,shop=secondShop)=>call(vPath,who,"PATCH",body,origin,"velnox_provisional_seller",shop);
+ assert.equal((await variantCall(vBody,a.seller,a.shop)).status,404);
+ assert.equal((await variantCall(vBody,b.seller,secondShop)).status,404);
+ assert.equal((await variantCall({...vBody,variants:[vRows[0],{...vRows[1],name:"black / m"}]})).status,400);
+ assert.equal((await variantCall({...vBody,variants:[{...vRows[0],priceBaht:159.25}]})).status,400);
+ const vAdded=await variantCall(vBody);assert.equal(vAdded.status,200);
+ const vData=(await vAdded.json()).data;
+ assert.equal(vData.price,155);assert.equal(vData.originalPrice,null);assert.equal(vData.inventory.quantity,10);assert.equal(vData.variants.length,2);
+ assert.equal((await variantCall(vBody)).status,409);
+ const savedRows=vData.variants.map((x:any)=>({id:x.id,name:x.name,sku:x.sku,priceBaht:x.price,stock:x.stock}));
+ assert.equal((await variantCall({revision:vData.revision,variants:savedRows.slice(0,1)})).status,409);
+ const first={...savedRows[0],stock:9,priceBaht:167},second={...savedRows[1],stock:2};
+ const changed=await variantCall({revision:vData.revision,variants:[first,second]});assert.equal(changed.status,200);
+ const updatedVariantProduct=(await changed.json()).data;
+ assert.equal(updatedVariantProduct.inventory.quantity,11);assert.equal(updatedVariantProduct.price,Math.min(first.priceBaht,second.priceBaht));assert.notEqual(updatedVariantProduct.revision,vData.revision);
+ await pgClient.query("UPDATE public.products SET reserved_quantity=1 WHERE id=$1",[vProd.id]);
+ assert.equal((await variantCall({revision:updatedVariantProduct.revision,variants:[first,second]})).status,409);
+ await pgClient.query("UPDATE public.products SET reserved_quantity=0 WHERE id=$1",[vProd.id]);
+ // Common review flow keeps its publish gate. Product status alone cannot be changed through variants.
+ const vr=await call("products/"+vProd.id+"/submit-review",a.seller,"POST",undefined,origin,"velnox_provisional_seller",secondShop);
+ assert.equal(vr.status,200);
+ assert.equal((await variantCall({revision:(await vr.json()).data.revision,variants:[first,second]})).status,409);
+ // Public view never exposes draft/pending variants, and deducts an active reservation when published.
+ assert.equal((await pgClient.query("SELECT count(*)::int n FROM public.velnox_original_storefront_variants WHERE product_id=$1::text",[vProd.id])).rows[0].n,0);
+ await pgClient.query("BEGIN");
+ try{
+  await pgClient.query("UPDATE public.sellers SET verification_status='verified' WHERE user_id=$1",[a.user]);
+  await pgClient.query("UPDATE public.products SET status='published',reserved_quantity=1 WHERE id=$1",[vProd.id]);
+  await pgClient.query("INSERT INTO public.inventory_reservations(product_id,variant_id,quantity,expires_at) VALUES($1,$2,1,now()+interval '10 minutes')",[vProd.id,first.id]);
+  const visible=(await pgClient.query("SELECT stock FROM public.velnox_original_storefront_variants WHERE id=$1::text",[first.id])).rows[0];
+  assert.equal(visible.stock,first.stock-1);
+ }finally{await pgClient.query("ROLLBACK");}
+
  assert.equal((await call("products/"+id+"/stock",a.seller,"PATCH",{totalQuantity:5},origin,"velnox_provisional_seller",secondShop)).status,404);
  assert.equal((await call("products/"+id+"/submit-review",a.seller,"POST",undefined,origin,"velnox_provisional_seller",secondShop)).status,404);
  assert.equal(item.status,"draft");assert.equal(item.price,179);assert.equal(item.inventory.quantity,10);

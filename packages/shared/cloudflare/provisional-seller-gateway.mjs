@@ -3,11 +3,11 @@ const safe={"Cache-Control":"private, no-store","Referrer-Policy":"no-referrer",
 const fail=(status,code)=>Response.json({success:false,error:{code,message:"Seller request unavailable."}},{status,headers:safe});
 const session=/^velnox_provisional_seller=(?:[0-9a-f]{64})?; Path=\/api\/auth\/provisional-seller; HttpOnly; Secure; SameSite=Strict; Max-Age=(?:0|86400)$/;
 export async function provisionalSellerGateway({request,env}){
- const url=new URL(request.url),operation=/^\/api\/auth\/provisional-seller\/(status|login|me|logout|categories|products(?:\/[a-f0-9-]{36}\/(?:stock|details|submit-review))?|shops\/[a-f0-9-]{36}\/drafts)$/.exec(url.pathname)?.[1];
+ const url=new URL(request.url),operation=/^\/api\/auth\/provisional-seller\/(status|login|me|logout|categories|products(?:\/[a-f0-9-]{36}\/(?:stock|details|variants|submit-review))?|shops\/[a-f0-9-]{36}\/drafts)$/.exec(url.pathname)?.[1];
  if(url.origin!==origin||url.search||!operation)return fail(404,"NOT_FOUND");
  const products=!["status","login","me","logout"].includes(operation);
  const read=["status","me","categories","products"].includes(operation),source=request.headers.get("Origin");
- if(request.method!==(read?"GET":(operation.endsWith("/stock")||operation.endsWith("/details"))?"PATCH":"POST"))return fail(405,"METHOD_NOT_ALLOWED");
+ if(request.method!==(read?"GET":(operation.endsWith("/stock")||operation.endsWith("/details")||operation.endsWith("/variants"))?"PATCH":"POST"))return fail(405,"METHOD_NOT_ALLOWED");
  if(request.headers.has("Authorization")||(source&&source!==origin)||(!read&&source!==origin)||request.headers.get("Sec-Fetch-Site")==="cross-site")return fail(403,"FORBIDDEN");
  if(!env.VELNOX_API)return fail(503,"UNAVAILABLE");
  const headers=new Headers({Origin:origin,[products?"X-Velnox-Primary-Seller-Gateway":"X-Velnox-Provisional-Seller-Gateway"]:"1"});
@@ -24,7 +24,7 @@ export async function provisionalSellerGateway({request,env}){
  const ip=request.headers.get("CF-Connecting-IP");if(ip&&/^[0-9a-f:.]{3,45}$/i.test(ip))headers.set("CF-Connecting-IP",ip);
  let body;
  if(operation.endsWith("/submit-review")&&request.body)return fail(400,"VALIDATION_ERROR");
- if(operation==="login"||operation.endsWith("/stock")||operation.endsWith("/details")||operation.endsWith("/drafts")){
+ if(operation==="login"||operation.endsWith("/stock")||operation.endsWith("/details")||operation.endsWith("/variants")||operation.endsWith("/drafts")){
   const content=request.headers.get("Content-Type")??"";
   if(!/^application\/json(?:;|$)/i.test(content)||!request.body||Number(request.headers.get("Content-Length"))>(products?20000:4096))return fail(400,"VALIDATION_ERROR");
   headers.set("Content-Type",content);body=request.body;
