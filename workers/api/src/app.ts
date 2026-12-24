@@ -15,6 +15,7 @@ import { buyerQaProfileRoutes } from "./routes/buyer-qa-profile.js";
 import { authRoutes } from "./routes/auth.js";
 import { primaryProductMediaRoutes } from "./routes/primary-product-media.js";
 import { primarySellerProductRoutes } from "./routes/primary-seller-products.js";
+import { primarySellerFulfillmentRoutes } from "./routes/primary-seller-fulfillment.js";
 import { primaryBuyerProfileRoutes } from "./routes/primary-buyer-profile.js";
 import { primaryWishlistRoutes } from "./routes/primary-wishlist.js";
 import { primaryChatRoutes } from "./routes/primary-chat.js";
@@ -70,8 +71,9 @@ export function createApplication() {
       const provisionalSandbox=c.env?.PROVISIONAL_SANDBOX_CHECKOUT_ENABLED==="1"&&/^\/api\/provisional-sandbox\/(?:stripe\/webhook|(?:web|mobile)\/(?:status|cart|delivery|quote|start|order))$/.test(path);
       const primaryProfile=c.env?.AUTH_PRIMARY_MARKETPLACE_ENABLED==="1"&&c.env?.PRIMARY_BUYER_PROFILE_ENABLED==="1"&&/^\/api\/primary-buyer\/(?:web|mobile)\/(?:profile|upload\/(?:avatar|cover)|media\/[a-f0-9-]{36})$/.test(path);
       const primaryBuyer=c.env?.AUTH_PRIMARY_MARKETPLACE_ENABLED==="1"&&c.env?.PRIMARY_BUYER_CART_ADDRESS_ENABLED==="1"&&/^\/api\/primary-buyer\/(?:web|mobile)\/(?:cart(?:\/(?:add|remove|item\/[a-f0-9-]{36}))?|addresses(?:\/(?:create|[a-f0-9-]{36}))?)$/.test(path);
+      const primarySellerFulfillment=c.env?.AUTH_PRIMARY_MARKETPLACE_ENABLED==="1"&&c.env?.PRIMARY_SELLER_FULFILLMENT_ENABLED==="1"&&/^\/api\/primary-seller-fulfillment\/shops\/[a-f0-9-]{36}\/(?:origin|products\/[a-f0-9-]{36}\/parcel)$/.test(path);
       const primarySeller=c.env?.AUTH_PRIMARY_MARKETPLACE_ENABLED==="1"&&c.env?.PRIMARY_SELLER_PRODUCTS_ENABLED==="1"&&/^\/api\/primary-seller\/(?:categories|products(?:\/[a-f0-9-]{36}\/(?:stock|submit-review))?|shops\/[a-f0-9-]{36}\/drafts)$/.test(path);
-      const primaryDelivery=c.env?.AUTH_PRIMARY_MARKETPLACE_ENABLED==="1"&&c.env?.PRIMARY_DELIVERY_PREVIEW_ENABLED==="1"&&/^\/api\/primary-delivery\/(?:web|mobile)\/shipping\/quote$/.test(path);
+      const primaryDelivery=c.env?.AUTH_PRIMARY_MARKETPLACE_ENABLED==="1"&&c.env?.PRIMARY_DELIVERY_PREVIEW_ENABLED==="1"&&/^\/api\/primary-delivery\/(?:web|mobile)\/shipping\/(?:quote|review)$/.test(path);
       const primaryProductMedia=(c.env?.PRIMARY_PRODUCT_MEDIA_ENABLED==="1"&&/^\/api\/primary-product-media\/seller\/[a-f0-9-]{36}(?:\/[a-f0-9-]{36}(?:\/primary)?)?$/.test(path))||(c.env?.PRIMARY_PUBLIC_PRODUCT_MEDIA_ENABLED==="1"&&/^\/api\/primary-product-media\/public\/[a-f0-9-]{36}$/.test(path));
       const primaryWishlist=c.env?.AUTH_PRIMARY_MARKETPLACE_ENABLED==="1"&&c.env?.PRIMARY_WISHLIST_ENABLED==="1"&&/^\/api\/primary-wishlist\/(?:web|mobile)\/items(?:\/(?:state|[a-f0-9-]{36}))?$/.test(path);
       const primaryChat=c.env?.AUTH_PRIMARY_MARKETPLACE_ENABLED==="1"&&c.env?.PRIMARY_CHAT_ENABLED==="1"&&/^\/api\/primary-chat\/(?:web|mobile|seller-web)\/threads(?:\/(?:start|[a-f0-9-]{36}\/messages))?$/.test(path);
@@ -79,7 +81,7 @@ export function createApplication() {
       const primaryCheckout=c.env?.PRIMARY_CHECKOUT_RECONCILE_ENABLED==="1"&&
         (/^\/api\/primary-checkout\/(?:stripe\/webhook|(?:web|mobile)\/order)$/.test(path)||
          c.env?.AUTH_PRIMARY_MARKETPLACE_ENABLED==="1"&&c.env?.PRIMARY_CHECKOUT_ENABLED==="1"&&/^\/api\/primary-checkout\/(?:web|mobile)\/(?:status|quote|start)$/.test(path));
-      if(!health&&!auth&&!primaryProductMedia&&!primaryWishlist&&!primaryChat&&!primaryOrderReads&&!primaryCheckout&&!primaryDelivery&&!primarySeller&&!primaryProfile&&!primaryBuyer&&!provisionalSeller&&!provisionalSandbox&&!provisional&&!buyerMobile&&!buyerProfile&&!buyerCheckout&&!buyerDelivery&&!buyerCartAddress)return c.json({success:false,error:{code:"UNAVAILABLE",message:"This route is not enabled."}},503);
+      if(!health&&!auth&&!primaryProductMedia&&!primaryWishlist&&!primaryChat&&!primaryOrderReads&&!primaryCheckout&&!primaryDelivery&&!primarySellerFulfillment&&!primarySeller&&!primaryProfile&&!primaryBuyer&&!provisionalSeller&&!provisionalSandbox&&!provisional&&!buyerMobile&&!buyerProfile&&!buyerCheckout&&!buyerDelivery&&!buyerCartAddress)return c.json({success:false,error:{code:"UNAVAILABLE",message:"This route is not enabled."}},503);
       if(auth&&!["GET","OPTIONS"].includes(c.req.method)&&!origin)
         return c.json({success:false,error:{code:"FORBIDDEN",message:"Trusted origin is required."}},403);
       if(auth&&c.req.method!=="OPTIONS")c.header("Cache-Control","no-store");
@@ -149,6 +151,7 @@ export function createApplication() {
   app.route("/api/mobile-auth",buyerMobileAuthRoutes);
   app.route("/api/provisional-auth",provisionalAuthRoutes);
   app.route("/api/primary-seller",primarySellerProductRoutes);
+  app.route("/api/primary-seller-fulfillment",primarySellerFulfillmentRoutes);
   app.route("/api/primary-delivery",primaryDeliveryPreviewRoutes);
   app.route("/api/primary-product-media",primaryProductMediaRoutes);
   app.route("/api/primary-orders",primaryOrderReadRoutes);

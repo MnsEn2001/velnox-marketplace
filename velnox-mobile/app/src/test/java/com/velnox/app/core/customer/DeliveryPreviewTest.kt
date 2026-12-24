@@ -42,7 +42,7 @@ class DeliveryPreviewTest {
             assertEquals(a,json.getString("addressId"))
             if(count==1)assertEquals(a,json.getJSONArray("cartItemIds").getString(0))
             else assertEquals(a,json.getJSONObject("buyNow").getString("productId"))
-            val data=when(count){1->"""{"success":true,"data":${response(true)}}""";2->"""{"success":false,"error":{"code":"MARKETPLACE_NOT_READY"}}""";else->"""{"success":false,"error":{"code":"NO_DELIVERY_OFFERS"}}"""}
+            val data=when(count){1->"""{"success":true,"data":${response(true)}}""";2->"""{"success":false,"error":{"code":"UNAVAILABLE"}}""";else->"""{"success":false,"error":{"code":"NO_DELIVERY_OFFERS"}}"""}
             Response.Builder().request(r).protocol(Protocol.HTTP_1_1).code(when(count){1->200;2->503;else->422}).message("result")
                 .body(data.toResponseBody("application/json".toMediaType())).build()
         }.build())

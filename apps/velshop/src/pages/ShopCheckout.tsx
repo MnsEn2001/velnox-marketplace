@@ -420,7 +420,7 @@ function PrimaryCheckoutPreview({owner}:{owner:string}){
       const first=await initial.json();
       // A previous deployment may not have the optional review endpoint yet.
       // Only an explicit unavailable/unknown route allows strict read-only preview fallback.
-      if(!controller.signal.aborted&&((initial.status===503&&first?.error?.code==="MARKETPLACE_NOT_READY")||(initial.status===404&&first?.error?.code==="NOT_FOUND"))){
+      if(!controller.signal.aborted&&((initial.status===503&&["MARKETPLACE_NOT_READY","UNAVAILABLE"].includes(first?.error?.code))||(initial.status===404&&first?.error?.code==="NOT_FOUND"))){
         const response=await fetch("/api/auth/provisional/commerce/shipping/quote",request);
         return {response,body:await response.json()};
       }

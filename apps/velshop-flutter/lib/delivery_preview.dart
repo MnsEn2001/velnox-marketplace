@@ -347,7 +347,7 @@ class _DeliveryPreviewState extends State<DeliveryPreviewScreen> {
       try {
         result = await widget.api.call("deliveryReview", input);
       } on PlatformException catch (e) {
-        if (!["MARKETPLACE_NOT_READY", "NOT_FOUND"].contains(e.code)) rethrow;
+        if (!["MARKETPLACE_NOT_READY", "NOT_FOUND", "UNAVAILABLE"].contains(e.code)) rethrow;
         result = await widget.api.call("deliveryPreview", input);
       }
       final verified = verifyDeliveryPreview(result, choices);

@@ -19,7 +19,7 @@ async function main(){
    if(url.pathname==="/api/auth/provisional/commerce/addresses")return json({items:[{id:ad,label:"Home",recipientName:"Fixture",phone:"000000000",line1:"Fixture street",postalCode:"10100",province:"Bangkok",country:"TH",isDefault:true}]});
    if(url.pathname==="/api/auth/provisional/commerce/shipping/quote"||url.pathname==="/api/auth/provisional/commerce/shipping/review"){
     const review=url.pathname.endsWith("/review");
-    if(review&&!reviewEnabled)return route.fulfill({status:503,json:{success:false,error:{code:"MARKETPLACE_NOT_READY"}}});
+    if(review&&!reviewEnabled)return route.fulfill({status:503,json:{success:false,error:{code:"UNAVAILABLE"}}});
     const input=req.postDataJSON();requests.push(input);
     assert.equal(input.addressId,ad);if(buyNow){assert.deepEqual(input.buyNow,{productId:product,variantId:null,quantity:2});assert.equal(input.cartItemIds,undefined);}else assert.deepEqual(input.cartItemIds,[item]);
     if(noOffers){

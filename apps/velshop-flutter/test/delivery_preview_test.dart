@@ -147,7 +147,7 @@ void main() {
           ]
         };
       if (op == 'deliveryReview')
-        throw PlatformException(code: 'MARKETPLACE_NOT_READY');
+        throw PlatformException(code: 'UNAVAILABLE');
       if (op == 'deliveryPreview')
         throw PlatformException(code: 'NO_DELIVERY_OFFERS');
       if (op == 'checkoutStatus')

@@ -495,7 +495,7 @@ private final class QAMobileAuth: NSObject, UIImagePickerControllerDelegate, UIN
         if status == 401 { self.tokens = nil }
         if (path == "shipping/quote" || path == "shipping/review") && status != 200 {
           let code = data?["errorCode"] as? String ?? "UNAVAILABLE"
-          let allowed = ["NO_DELIVERY_OFFERS","OFFER_UNAVAILABLE","CART_CHANGED","STOCK_UNAVAILABLE","DESTINATION_UNSUPPORTED","MARKETPLACE_NOT_READY","NOT_FOUND"]
+          let allowed = ["NO_DELIVERY_OFFERS","OFFER_UNAVAILABLE","CART_CHANGED","STOCK_UNAVAILABLE","DESTINATION_UNSUPPORTED","MARKETPLACE_NOT_READY","NOT_FOUND","UNAVAILABLE"]
           result(FlutterError(code:allowed.contains(code) ? code : "UNAVAILABLE",message:nil,details:nil))
           return
         }

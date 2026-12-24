@@ -37,7 +37,7 @@ class PrimaryCustomerApi(client: OkHttpClient, private val ownerId: () -> String
                 if (!res.isSuccessful) {
                     val code = if(path=="shipping/quote"||path=="shipping/review") runCatching {
                         JSONObject(res.peekBody(4096).string()).optJSONObject("error")?.optString("code")
-                    }.getOrNull()?.takeIf { it in setOf("NO_DELIVERY_OFFERS","OFFER_UNAVAILABLE","CART_CHANGED","STOCK_UNAVAILABLE","ADDRESS_NOT_FOUND","DESTINATION_UNSUPPORTED","MARKETPLACE_NOT_READY","NOT_FOUND") } else null
+                    }.getOrNull()?.takeIf { it in setOf("NO_DELIVERY_OFFERS","OFFER_UNAVAILABLE","CART_CHANGED","STOCK_UNAVAILABLE","ADDRESS_NOT_FOUND","DESTINATION_UNSUPPORTED","MARKETPLACE_NOT_READY","NOT_FOUND","UNAVAILABLE") } else null
                     return@withContext CustomerResult.Failed(when (res.code) {
                     401 -> CustomerError.Unauthorized
                     404 -> CustomerError.NotFound
@@ -205,7 +205,7 @@ class PrimaryCustomerApi(client: OkHttpClient, private val ownerId: () -> String
     override suspend fun deliveryPreview(token:String, request:DeliveryPreviewRequest):CustomerResult<DeliveryPreview> {
         val body = runCatching { DeliveryPreviewCodec.encode(request) }.getOrElse { return rejected() }
         val review=this.request(token,"POST","shipping/review",body){data->DeliveryPreviewCodec.decode(data,request)}
-        return if(review is CustomerResult.Failed&&review.message in setOf("MARKETPLACE_NOT_READY","NOT_FOUND"))
+        return if(review is CustomerResult.Failed&&review.message in setOf("MARKETPLACE_NOT_READY","NOT_FOUND","UNAVAILABLE"))
             this.request(token,"POST","shipping/quote",body){data->DeliveryPreviewCodec.decode(data,request)}
         else review
     }

@@ -3,6 +3,7 @@ import {readFileSync} from "node:fs";
 import {randomBytes,randomUUID} from "node:crypto";
 import {createRequire} from "node:module";
 import {Hono} from "hono";
+import {createApplication} from "../../workers/api/src/app.ts";
 import {primaryBuyerGateway} from "../../packages/shared/cloudflare/primary-buyer-gateway.mjs";
 import {createPrimaryDeliveryPreviewRoutes} from "../../workers/api/src/routes/primary-delivery-preview.ts";
 import {BuyerShippingService} from "../../workers/api/src/modules/shipping/buyer-shipping.ts";
@@ -46,6 +47,15 @@ try{
   "/api/"+(mobile?"mobile-auth":"auth")+"/provisional/commerce/shipping/"+(review?"review":"quote"),{method:"POST",
   headers:{"Content-Type":"application/json",...(mobile?{Authorization:"Bearer "+token}:{Origin:base,Cookie:"velnox_provisional="+token})},
   body:JSON.stringify(body)}),env:gatewayEnv});
+ const liveApp=createApplication();
+ const liveEnv={ENVIRONMENT:"production",AUTH_PRIMARY_MARKETPLACE_ENABLED:"1",PRIMARY_DELIVERY_PREVIEW_ENABLED:"1",PRIMARY_DELIVERY_REVIEW_ENABLED:"0",AUTH_PROVISIONAL_DATABASE_URL:"unused-no-db"};
+ const live=()=>liveApp.request("https://velnox-identity.internal/api/primary-delivery/web/shipping/review",{method:"POST",headers:{Origin:"https://velshop.pages.dev","Content-Type":"application/json","X-Velnox-Primary-Buyer-Gateway":"1"},body:"{}"},liveEnv as any);
+ let gate=await live();assert.equal(gate.status,503);assert.equal((await gate.json()).error.code,"MARKETPLACE_NOT_READY");
+ liveEnv.PRIMARY_DELIVERY_REVIEW_ENABLED="1";gate=await live();assert.equal(gate.status,401);assert.equal((await gate.json()).error.code,"UNAUTHORIZED");
+ const fulfillmentUrl="https://velnox-identity.internal/api/primary-seller-fulfillment/shops/11111111-1111-4111-8111-111111111111/origin";
+ const sellerEnv={ENVIRONMENT:"production",AUTH_PRIMARY_MARKETPLACE_ENABLED:"1",PRIMARY_SELLER_FULFILLMENT_ENABLED:"1",PRIMARY_SELLER_FULFILLMENT_DATABASE_URL:"unused-no-db"};
+ const sellerGate=await liveApp.request(fulfillmentUrl,{headers:{Origin:"https://velseller.pages.dev","X-Velnox-Primary-Seller-Fulfillment-Gateway":"1"}},sellerEnv as any);
+ assert.equal(sellerGate.status,401);assert.equal((await sellerGate.json()).error.code,"UNAUTHORIZED");
  const request={addressId:a.address,cartItemIds:[item],selections:[]};
  assert.equal((await call(request)).status,503);
  environment.PRIMARY_DELIVERY_PREVIEW_ENABLED="1";
