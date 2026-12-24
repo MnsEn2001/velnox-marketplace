@@ -39,6 +39,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -58,6 +59,8 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import com.velnox.app.R
+import com.velnox.app.BuildConfig
+import com.velnox.app.VelnoxApplication
 import com.velnox.app.core.customer.CustomerResult
 import com.velnox.app.core.customer.LoadStatus
 import com.velnox.app.core.customer.ProfileUpdate
@@ -466,6 +469,13 @@ private fun PersonalInfoPage() {
 
 @Composable
 private fun AddressesPage() {
+    val app=LocalContext.current.applicationContext as VelnoxApplication
+    val owner=if(BuildConfig.PRIMARY_MARKETPLACE_MODE)app.session.state.user?.takeIf{it.accountType=="marketplace"}?.id else null
+    key(owner){AddressesPageContent(owner)}
+}
+
+@Composable
+private fun AddressesPageContent(owner:String?) {
     val repository = rememberCustomerRepository()
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
@@ -477,7 +487,7 @@ private fun AddressesPage() {
     val status = AddressBookState.status
 
     // Always re-read on open: the website may have changed the book since the app did.
-    LaunchedEffect(Unit) { AddressBookState.load(repository) }
+    LaunchedEffect(Unit) { AddressBookState.load(repository,owner) }
 
     Text(
         text = stringResource(R.string.settings_addresses_title),
@@ -503,7 +513,7 @@ private fun AddressesPage() {
                     color = MaterialTheme.colorScheme.error,
                     modifier = Modifier
                         .velnoxClickable(role = Role.Button) {
-                            scope.launch { AddressBookState.load(repository) }
+                            scope.launch { AddressBookState.load(repository,owner) }
                         }
                         .padding(16.dp),
                 )
@@ -656,7 +666,7 @@ private fun AddressesPage() {
             initialAddress = null,
             onDismiss = { showAddDialog = false },
             onSave = { newAddr ->
-                AddressBookState.save(repository, newAddr, existing = false)
+                AddressBookState.save(repository, newAddr, existing = false, expectedOwner = owner)
                     .failureText(context)
                     .also { if (it == null) showAddDialog = false }
             },
@@ -668,7 +678,7 @@ private fun AddressesPage() {
             initialAddress = editingAddress,
             onDismiss = { editingAddress = null },
             onSave = { updated ->
-                AddressBookState.save(repository, updated, existing = true)
+                AddressBookState.save(repository, updated, existing = true, expectedOwner = owner)
                     .failureText(context)
                     .also { if (it == null) editingAddress = null }
             },
@@ -698,7 +708,7 @@ private fun AddressesPage() {
                     onClick = {
                         if (targetId != null) {
                             scope.launch {
-                                actionError = AddressBookState.delete(repository, targetId)
+                                actionError = AddressBookState.delete(repository, targetId, owner)
                                     .failureText(context)
                             }
                         }

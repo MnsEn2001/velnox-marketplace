@@ -3,16 +3,64 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:velshop_flutter/mobile_auth.dart';
 import 'package:velshop_flutter/primary_commerce.dart';
 
+const owner = '11111111-1111-4111-8111-111111111111';
+const other = '22222222-2222-4222-8222-222222222222';
+
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   final messenger =
       TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
   tearDown(() => messenger.setMockMethodCallHandler(MobileAuth.channel, null));
   test('sandbox response rejected', () async {
-    messenger.setMockMethodCallHandler(
-        MobileAuth.channel, (call) async => {'testOnly': true, 'items': []});
+    messenger.setMockMethodCallHandler(MobileAuth.channel,
+        (call) async => {'ownerId': owner, 'testOnly': true, 'items': []});
+    await expectLater(const PrimaryCommerce().call('cart', {'ownerId': owner}),
+        throwsFormatException);
+  });
+  test('missing or mismatched owner cannot expose commerce data', () async {
+    var calls = 0;
+    messenger.setMockMethodCallHandler(MobileAuth.channel, (call) async {
+      calls++;
+      return {'ownerId': other, 'testOnly': false, 'items': []};
+    });
     await expectLater(
         const PrimaryCommerce().call('cart'), throwsFormatException);
+    expect(calls, 0);
+    await expectLater(const PrimaryCommerce().call('cart', {'ownerId': owner}),
+        throwsFormatException);
+    expect(calls, 1);
+  });
+  testWidgets('cart screen rejects replacement owner and does not reload it',
+      (tester) async {
+    final operations = <String>[];
+    messenger.setMockMethodCallHandler(MobileAuth.channel, (call) async {
+      final args = Map<String, dynamic>.from(call.arguments as Map);
+      expect(args['ownerId'], owner);
+      operations.add(args['operation'] as String);
+      if (args['operation'] == 'quantity')
+        return {'ownerId': other, 'testOnly': false};
+      return {
+        'ownerId': owner,
+        'testOnly': false,
+        'items': [
+          {
+            'id': 'a',
+            'productName': 'Original customer',
+            'quantity': 1,
+            'availableStock': 3,
+            'priceSnapshot': 12.34
+          }
+        ]
+      };
+    });
+    await tester.pumpWidget(const MaterialApp(
+        home: PrimaryCommerceScreen(addresses: false, ownerId: owner)));
+    await tester.pumpAndSettle();
+    expect(find.text('Original customer'), findsOneWidget);
+    await tester.tap(find.byTooltip('เพิ่มจำนวน'));
+    await tester.pumpAndSettle();
+    expect(find.text('Original customer'), findsNothing);
+    expect(operations, ['cart', 'quantity']);
   });
   testWidgets('cart screen updates quantities only after real bridge reply',
       (tester) async {
@@ -21,8 +69,10 @@ void main() {
     messenger.setMockMethodCallHandler(MobileAuth.channel, (call) async {
       final args = Map<String, dynamic>.from(call.arguments as Map);
       operations.add(args['operation'] as String);
+      expect(args['ownerId'], owner);
       if (args['operation'] == 'quantity') qty = args['quantity'] as int;
       return {
+        'ownerId': owner,
         'testOnly': false,
         'items': [
           {
@@ -35,8 +85,8 @@ void main() {
         ]
       };
     });
-    await tester.pumpWidget(
-        const MaterialApp(home: PrimaryCommerceScreen(addresses: false)));
+    await tester.pumpWidget(const MaterialApp(
+        home: PrimaryCommerceScreen(addresses: false, ownerId: owner)));
     await tester.pumpAndSettle();
     expect(find.text('Product'), findsOneWidget);
     await tester.tap(find.byTooltip('เพิ่มจำนวน'));

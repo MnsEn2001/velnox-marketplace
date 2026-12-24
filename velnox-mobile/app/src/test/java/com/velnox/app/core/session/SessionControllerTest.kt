@@ -424,4 +424,21 @@ class SessionControllerTest {
 
         assertEquals(SessionState.Guest, controller.state)
     }
+    @Test
+    fun `old unauthorized response leaves replacement sign in untouched`() = runBlocking {
+        val api=FakeApi().apply { loginResult=ApiResult.Ok(AuthSession("token-old",user)) }
+        val store=FakeStore()
+        val controller=controller(api,store)
+        controller.signIn("a@b.co","password")
+        val replacement=user.copy(id="u-2",email="second@example.invalid")
+        api.loginResult=ApiResult.Ok(AuthSession("token-new",replacement))
+        controller.signIn("second@example.invalid","password")
+        controller.onUnauthorized("token-old")
+        assertEquals("token-new",store.token)
+        assertEquals(SessionState.Authenticated(replacement),controller.state)
+        assertEquals(0,api.logoutCalls)
+        controller.onUnauthorized("token-new")
+        assertNull(store.token)
+        assertEquals(SessionState.ExpiredSession,controller.state)
+    }
 }

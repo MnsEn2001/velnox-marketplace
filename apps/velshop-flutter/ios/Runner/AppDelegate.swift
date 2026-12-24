@@ -409,6 +409,7 @@ private final class QAMobileAuth: NSObject, UIImagePickerControllerDelegate, UIN
         raw.range(of: "^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$", options: .regularExpression) != nil else { return nil }
       return raw
     }
+    guard let expectedOwner=id(args["ownerId"]) else { unavailable(result); return }
     var path = "", method = "GET"
     var body: [String: Any]?
     var expectedAmount: Int?
@@ -505,11 +506,11 @@ private final class QAMobileAuth: NSObject, UIImagePickerControllerDelegate, UIN
     // a bearer token to Dart or to a legacy route.
     request("provisional/me", body: nil, bearer: t.access) { status, data in
       guard status == 200, let owner=self.parseProvisionalUser(data?["user"] as? [String:Any]) else {
-        if status == 401 || status == 403 { self.tokens = nil }
+        if (status == 401 || status == 403) && self.tokens?.access == t.access { self.tokens = nil }
         self.busy = false; self.unavailable(result); return
       }
+      guard owner["id"] == expectedOwner,self.tokens?.access == t.access else {self.busy=false;self.unavailable(result);return}
       let orderRead = operation == "primaryOrders" || operation == "primaryOrder"
-      if orderRead && owner["id"] != id(args["ownerId"]) { self.busy=false;self.unavailable(result);return }
       let testPurchase=path.hasPrefix("test-purchase/")
       var requestBody=body
       if testPurchase {
@@ -542,9 +543,9 @@ private final class QAMobileAuth: NSObject, UIImagePickerControllerDelegate, UIN
           }catch{self.busy=false;self.unavailable(result);return}
         }
       }
-      self.request("provisional/commerce/" + path, body: requestBody, bearer: t.access, method: method, testPurchaseOwner:testPurchase ? id(owner["id"]) : nil,commerceOwner:(path=="cart"||path.hasPrefix("cart/")||path=="addresses"||path.hasPrefix("addresses/")) ? id(owner["id"]) : nil) { status, data in
+      self.request("provisional/commerce/" + path, body: requestBody, bearer: t.access, method: method, testPurchaseOwner:testPurchase ? id(owner["id"]) : nil,commerceOwner:(path=="cart"||path.hasPrefix("cart/")||path=="addresses"||path.hasPrefix("addresses/")||path.hasPrefix("shipping/")) ? expectedOwner : nil) { status, data in
         self.busy = false
-        if status == 401 { self.tokens = nil }
+        if status == 401 && self.tokens?.access == t.access { self.tokens = nil }
         if (path == "shipping/quote" || path == "shipping/review" || path == "shipping/test-review") && status != 200 {
           let code = data?["errorCode"] as? String ?? "UNAVAILABLE"
           let allowed = ["NO_DELIVERY_OFFERS","OFFER_UNAVAILABLE","CART_CHANGED","STOCK_UNAVAILABLE","DESTINATION_UNSUPPORTED","MARKETPLACE_NOT_READY","NOT_FOUND","UNAVAILABLE"]
@@ -552,6 +553,7 @@ private final class QAMobileAuth: NSObject, UIImagePickerControllerDelegate, UIN
           return
         }
         guard (status == 200 || status == 201), let data = data,self.tokens?.access == t.access else { self.unavailable(result); return }
+        if path.hasPrefix("shipping/") && data["owner"] as? String != expectedOwner {self.unavailable(result);return}
         if orderRead {
           guard self.tokens?.access == t.access, let ownerId=owner["id"] else { self.unavailable(result);return }
           let fields=Set(["id","orderNumber","shopId","shopName","status","paymentStatus","paymentEnvironment","currency","totalSatang","shippingSatang","discountSatang","createdAt","carrierName","serviceName","items"])
@@ -599,14 +601,14 @@ private final class QAMobileAuth: NSObject, UIImagePickerControllerDelegate, UIN
         if path == "checkout/status" {
           guard self.exactBool(data["testOnly"],true), data["paymentEnvironment"] as? String == "stripe_sandbox",
             data["currency"] as? String == "THB",self.exactBool(data["enabled"],true),self.exactBool(data["realRatesAvailable"],true) else { self.unavailable(result);return }
-          result(["testOnly":true,"paymentEnvironment":"stripe_sandbox","currency":"THB","enabled":true,"realRatesAvailable":true]);return
+          result(["testOnly":true,"paymentEnvironment":"stripe_sandbox","currency":"THB","enabled":true,"realRatesAvailable":true,"ownerId":expectedOwner]);return
         }
         if path == "checkout/start" || path == "checkout/order" {
           guard self.exactBool(data["testOnly"],true), data["paymentEnvironment"] as? String == "stripe_sandbox",
             data["currency"] as? String == "THB",let batch=id(data["id"]),let amount=data["amountSatang"] as? Int,amount >= 100,amount <= 99999900,amount % 100 == 0,
             let state=data["status"] as? String,["reserved","open","processing","paid","expired","failed"].contains(state),
             amount == expectedAmount,expectedBatch == nil || batch == expectedBatch else { self.unavailable(result);return }
-          let safe: [String:Any] = ["testOnly":true,"paymentEnvironment":"stripe_sandbox","currency":"THB","id":batch,"amountSatang":amount,"status":state]
+          let safe: [String:Any] = ["testOnly":true,"paymentEnvironment":"stripe_sandbox","currency":"THB","id":batch,"amountSatang":amount,"status":state,"ownerId":expectedOwner]
           if let address=data["checkoutUrl"] as? String {
             guard path == "checkout/start",state == "open",let url=URL(string:address),url.scheme == "https",url.host == "checkout.stripe.com",url.port == nil,url.user == nil,url.password == nil else {self.unavailable(result);return}
             // The exact buyer-confirmed whole-baht amount and retry batch are
@@ -626,6 +628,7 @@ private final class QAMobileAuth: NSObject, UIImagePickerControllerDelegate, UIN
         if path == "shipping/quote" || path == "shipping/review" || path == "shipping/test-review" || path == "checkout/quote" {
           let fields=Set(["testOnly","shippingEnvironment","paymentTestOnly","paymentEnvironment","currency","method","previewOnly","checkoutReady","quoteId","expiresAt","subtotal","shippingTotal","discount","total","shops"])
           var safe=data.filter { fields.contains($0.key) }
+          safe["ownerId"]=expectedOwner
           if let shops=data["shops"] as? [[String:Any]],shops.count <= 100 {
             let shopFields=Set(["shopId","shopName","selectedOfferId","options","deliveryAvailable"])
             let offerFields=Set(["offerId","carrierName","serviceName","minDays","maxDays","fee","testOnly"])
@@ -639,7 +642,7 @@ private final class QAMobileAuth: NSObject, UIImagePickerControllerDelegate, UIN
           result(safe);return
         }
         // Only documented commerce fields, no session credential or arbitrary envelope.
-        var safe: [String:Any] = ["testOnly":false]
+        var safe: [String:Any] = ["testOnly":false,"ownerId":expectedOwner]
         let cartFields = Set(["id","productId","variantId","quantity","variantName","variantSku","productName","unit","priceSnapshot","availableStock","shopId","shopName","productImageUrl","eligible"])
         let addressFields = Set(["id","label","recipientName","phone","line1","line2","subdistrict","district","province","postalCode","country","latitude","longitude","isDefault","createdAt"])
         let fields = path.hasPrefix("addresses") ? addressFields : cartFields

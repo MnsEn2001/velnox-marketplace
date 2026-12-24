@@ -196,10 +196,12 @@ String reviewMoney(int cents) => cents % 100 == 0
 class DeliveryPreviewScreen extends StatefulWidget {
   const DeliveryPreviewScreen(
       {super.key,
+      required this.ownerId,
       this.cartIds,
       this.buyNow,
       this.displayLines = const [],
       this.api = const PrimaryCommerce()});
+  final String ownerId;
   final List<String>? cartIds;
   final Map<String, dynamic>? buyNow;
   final List<CheckoutReviewLine> displayLines;
@@ -216,6 +218,10 @@ class _DeliveryPreviewState extends State<DeliveryPreviewScreen> {
   bool busy = false, ready = false, consent = false, testDelivery = false;
   String? confirmedQuote, pending;
   Map<String, dynamic>? order;
+  late final String owner = widget.ownerId;
+  Future<Map<String, dynamic>> call(String op,
+          [Map<String, dynamic> args = const {}]) =>
+      widget.api.call(op, {...args, 'ownerId': owner});
   String? testOwner;
   bool testConsent = false;
   Map<String, dynamic>? testBatch;
@@ -237,7 +243,7 @@ class _DeliveryPreviewState extends State<DeliveryPreviewScreen> {
     });
     try {
       final verified = verifyTestPurchase(
-          await widget.api.call('testPurchaseReceipt', {
+          await call('testPurchaseReceipt', {
             'ownerId': owner,
             'batchId': prior['id'],
             'expectedAmountSatang': prior['amountSatang']
@@ -270,7 +276,7 @@ class _DeliveryPreviewState extends State<DeliveryPreviewScreen> {
       testConsent = false;
     });
     try {
-      final v = await widget.api.call('testPurchaseStatus');
+      final v = await call('testPurchaseStatus');
       if (mounted && testDelivery && testPurchaseReady(v))
         setState(() => testOwner = v['ownerId']);
     } catch (_) {
@@ -292,7 +298,7 @@ class _DeliveryPreviewState extends State<DeliveryPreviewScreen> {
     try {
       if (prior != null) {
         final next = verifyTestPurchase(
-            await widget.api.call('testPurchaseReceipt', {
+            await call('testPurchaseReceipt', {
               'ownerId': owner,
               'batchId': prior['id'],
               'expectedAmountSatang': prior['amountSatang']
@@ -305,7 +311,7 @@ class _DeliveryPreviewState extends State<DeliveryPreviewScreen> {
       }
       final amount = confirmedCheckoutSatang(quote?['total']);
       final issued = verifyTestPurchase(
-          await widget.api.call('testPurchaseIssue', {
+          await call('testPurchaseIssue', {
             'ownerId': owner,
             'addressId': address,
             if (widget.cartIds != null) 'cartItemIds': widget.cartIds,
@@ -323,7 +329,7 @@ class _DeliveryPreviewState extends State<DeliveryPreviewScreen> {
       if (!mounted) return;
       final next = ['reserved', 'open'].contains(issued['status'])
           ? verifyTestPurchase(
-              await widget.api.call('testPurchaseStart', {
+              await call('testPurchaseStart', {
                 'ownerId': owner,
                 'batchId': issued['id'],
                 'expectedAmountSatang': amount,
@@ -360,7 +366,7 @@ class _DeliveryPreviewState extends State<DeliveryPreviewScreen> {
     });
     try {
       final next = verifyTestPurchase(
-          await widget.api.call('testPurchaseStart', {
+          await call('testPurchaseStart', {
             'ownerId': owner,
             'batchId': prior['id'],
             'expectedAmountSatang': prior['amountSatang'],
@@ -385,7 +391,7 @@ class _DeliveryPreviewState extends State<DeliveryPreviewScreen> {
       ready = false;
     });
     try {
-      final v = await widget.api.call('checkoutStatus');
+      final v = await call('checkoutStatus');
       if (mounted)
         setState(() => ready = v['enabled'] == true &&
             v['realRatesAvailable'] == true &&
@@ -409,7 +415,7 @@ class _DeliveryPreviewState extends State<DeliveryPreviewScreen> {
       if (order != null && !['open', 'reserved'].contains(order!['status'])) {
         final amount = confirmedCheckoutSatang(quote?['total']);
         final next = verifyPrimaryCheckoutOrder(
-            await widget.api.call('checkoutOrder',
+            await call('checkoutOrder',
                 {'batchId': order!['id'], 'expectedAmountSatang': amount}),
             expectedId: order!['id'] as String,
             expectedAmountSatang: amount);
@@ -418,7 +424,7 @@ class _DeliveryPreviewState extends State<DeliveryPreviewScreen> {
         pending ??= confirmedQuote;
         final amount = confirmedCheckoutSatang(quote?['total']);
         final next = verifyPrimaryCheckoutOrder(
-            await widget.api.call('checkoutStart', {
+            await call('checkoutStart', {
               'quoteId': pending,
               'acceptPaymentTestOnly': true,
               'expectedAmountSatang': amount,
@@ -428,7 +434,7 @@ class _DeliveryPreviewState extends State<DeliveryPreviewScreen> {
             expectedAmountSatang: amount);
         if (mounted) setState(() => order = next);
       } else if (address != null && quote?['total'] != null) {
-        final r = await widget.api.call('checkoutQuote', {
+        final r = await call('checkoutQuote', {
           'addressId': address,
           if (widget.cartIds != null) 'cartItemIds': widget.cartIds,
           if (widget.buyNow != null) 'buyNow': widget.buyNow,
@@ -491,7 +497,7 @@ class _DeliveryPreviewState extends State<DeliveryPreviewScreen> {
       testConsent = false;
     });
     try {
-      final data = await widget.api.call('addresses');
+      final data = await call('addresses');
       final next = (data['items'] as List)
           .map((e) => Map<String, dynamic>.from(e as Map))
           .toList();
@@ -506,7 +512,15 @@ class _DeliveryPreviewState extends State<DeliveryPreviewScreen> {
           }
         });
     } catch (_) {
-      if (mounted) setState(() => error = 'โหลดที่อยู่ไม่ได้');
+      if (mounted)
+        setState(() {
+          addresses = [];
+          address = null;
+          choices = {};
+          shops = [];
+          ready = false;
+          error = 'โหลดที่อยู่ไม่ได้';
+        });
     } finally {
       if (mounted) setState(() => busy = false);
     }
@@ -534,13 +548,13 @@ class _DeliveryPreviewState extends State<DeliveryPreviewScreen> {
       };
       Map<String, dynamic> result;
       try {
-        result = await widget.api.call(
+        result = await call(
             testDelivery ? "testDeliveryReview" : "deliveryReview", input);
       } on PlatformException catch (e) {
         if (testDelivery ||
             !["MARKETPLACE_NOT_READY", "NOT_FOUND", "UNAVAILABLE"]
                 .contains(e.code)) rethrow;
-        result = await widget.api.call("deliveryPreview", input);
+        result = await call("deliveryPreview", input);
       }
       final verified =
           verifyDeliveryPreview(result, choices, testOnly: testDelivery);
@@ -597,8 +611,8 @@ class _DeliveryPreviewState extends State<DeliveryPreviewScreen> {
                 ? null
                 : () async {
                     await Navigator.of(context).push(MaterialPageRoute(
-                        builder: (_) =>
-                            const PrimaryCommerceScreen(addresses: true)));
+                        builder: (_) => PrimaryCommerceScreen(
+                            addresses: true, ownerId: owner)));
                     if (mounted) load();
                   },
             child: const Text('จัดการที่อยู่')),

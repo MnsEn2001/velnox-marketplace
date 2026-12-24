@@ -205,6 +205,11 @@ class SessionController(
         state = SessionState.ExpiredSession
     }
 
+    /** A stale request must never clear a newly selected marketplace account. */
+    suspend fun onUnauthorized(expectedToken: String) = restoreAndLoginMutex.withLock {
+        if (repository.expireIfCurrent(expectedToken)) state = SessionState.ExpiredSession
+    }
+
     /** Clear the "could not verify" notice once it has been shown. */
     fun acknowledgeNotice() {
         notice = null

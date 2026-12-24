@@ -62,4 +62,18 @@ class DeliveryPreviewTest {
         assertEquals("NO_DELIVERY_OFFERS",rejected.message)
         assertEquals(3,count)
     }
+    @Test fun deliveryPreviewRequiresEchoFromCurrentAccountWhenAvailable()=runBlocking {
+        val input=DeliveryPreviewRequest(a,cartItemIds=listOf(a),selections=listOf(DeliverySelection(shop,offer)))
+        val owner=a
+        for (echo in listOf(owner,shop)) {
+            val api=PrimaryCustomerApi(OkHttpClient.Builder().addInterceptor{chain->
+                val req=chain.request();assertEquals(owner,req.header("X-Velnox-Commerce-Owner"))
+                val envelope=JSONObject().put("success",true).put("data",response(true).put("owner",echo))
+                Response.Builder().request(req).protocol(Protocol.HTTP_1_1).code(200).message("OK")
+                  .body(envelope.toString().toResponseBody("application/json".toMediaType())).build()
+            }.build()){owner}
+            val result=api.deliveryPreview(token,input)
+            if(echo==owner)assertTrue(result is CustomerResult.Ok) else assertTrue(result is CustomerResult.Failed)
+        }
+    }
 }

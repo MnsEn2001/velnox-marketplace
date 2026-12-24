@@ -45,6 +45,7 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -267,7 +268,9 @@ private fun VelnoxNavHost(
     val tab = AppTab.fromKey(tabKey)
     val loginReason = LoginReason.fromKey(loginReasonKey)
     val authStep = AuthStep.fromKey(authStepKey)
-    val cart = remember { CartState() }
+    val cartOwner = if (BuildConfig.PRIMARY_MARKETPLACE_MODE) sessionState.user?.takeIf{it.accountType=="marketplace"}?.id else null
+    val cart = remember(cartOwner) { CartState(cartOwner, BuildConfig.PRIMARY_MARKETPLACE_MODE) }
+    DisposableEffect(cart) { onDispose { if(BuildConfig.PRIMARY_MARKETPLACE_MODE)cart.clear() } }
     val notifications = remember { NotificationsState() }
     val searchState = remember { SearchState() }
     val tabStateHolder = rememberSaveableStateHolder()
@@ -282,7 +285,7 @@ private fun VelnoxNavHost(
             AddressBookState.clear()
             cart.clear()
             MessagesState.clear()
-            AddressBookState.load(customer)
+            AddressBookState.load(customer,cartOwner)
             cart.load(customer)
         } else if (sessionState.isAuthenticated && !BuildConfig.PRIMARY_MARKETPLACE_MODE) {
             AddressBookState.load(customer)

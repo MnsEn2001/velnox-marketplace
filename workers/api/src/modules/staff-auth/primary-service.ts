@@ -3,7 +3,7 @@ import type { IDatabaseClient } from "../../core/database/db-client.js";
 import { identityError, identityUnavailable } from "../../core/security/identity-policy.js";
 import { generateSecureToken, hashToken } from "../../core/security/password.js";
 import { CENTER_ORIGIN, createStaffCookie, clearStaffCookie, type StaffPrincipal } from "./service.js";
-import { decryptStaffTotpSeed, matchStaffTotpCounter, validStaffKey } from "./totp.js";
+import { decryptStaffTotpSeed, encryptStaffTotpSeed, matchStaffTotpCounter, validStaffKey } from "./totp.js";
 
 const TOKEN=/^[0-9a-f]{64}$/;
 const UUID=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -11,7 +11,7 @@ const ROLE=new Set(["admin","owner","center_admin","center_superadmin"]);
 const forbidden=()=>identityError(401,"UNAUTHORIZED","Invalid staff credentials.");
 export interface PrimaryStaffConfig {
   enabled?:string; marker?:string; encryptionKey?:string; rateLimitKey?:string;
-  passwordPepper?:string; allowedEmails?:readonly string[]; qaSecrets?:readonly (string|undefined)[];
+  passwordPepper?:string; ownerEnrollmentEnabled?:string; allowedEmails?:readonly string[]; qaSecrets?:readonly (string|undefined)[];
 }
 export function realCenterEmail(email:unknown):email is string{
  return typeof email==="string"&&email.length<=254&&email===email.trim().toLowerCase()
@@ -65,7 +65,7 @@ export class PrimaryStaffAuthService {
       'public.center_primary_environment','public.center_primary_operator_grants',
       'public.center_primary_staff_credentials','public.center_primary_staff_sessions',
       'public.center_primary_staff_challenges','public.center_primary_staff_login_windows',
-      'public.center_primary_product_reviewer_grants'
+      'public.center_primary_product_reviewer_grants','public.center_primary_owner_invites'
     ]) AS protected(relation)
     WHERE has_any_column_privilege(current_user,relation,'SELECT,INSERT,UPDATE,REFERENCES')
        OR has_table_privilege(current_user,relation,'DELETE,TRUNCATE,TRIGGER'))
@@ -82,6 +82,35 @@ export class PrimaryStaffAuthService {
   }catch{return false;}
  }
  private check(p:StaffPrincipal){if(!this.allowed(p.email))throw forbidden();return p;}
+ /** One-time private owner appointment. No role/email is accepted from callers. */
+ async ownerEnrollment(input:unknown,origin:string,ip:string,finish:boolean){
+  this.assertEnabled(origin);
+  if(this.config.ownerEnrollmentEnabled!=="1")throw identityUnavailable();
+  if(!ip||ip.length>64||!/^[a-f0-9.:]+$/i.test(ip))throw forbidden();
+  await this.assertRuntime();
+  const restricted=(await this.db.query<{ok:boolean}>(`SELECT EXISTS(SELECT 1 FROM pg_catalog.pg_roles WHERE rolname=current_user AND NOT (rolsuper OR rolcreaterole OR rolcreatedb OR rolbypassrls OR rolreplication OR rolinherit))
+   AND NOT EXISTS(SELECT 1 FROM pg_catalog.pg_auth_members m JOIN pg_catalog.pg_roles r ON r.oid=m.member WHERE r.rolname=current_user)
+   AND NOT has_schema_privilege(current_user,'public','CREATE') AS ok`)).rows[0];
+  if(restricted?.ok!==true)throw identityUnavailable();
+  if(!input||typeof input!=="object"||Array.isArray(input))throw forbidden();
+  const x=input as Record<string,unknown>,token=x.inviteToken;
+  if(Object.keys(x).length!==(finish?4:1)||typeof token!=="string"||!TOKEN.test(token))throw forbidden();
+  if(finish&&(typeof x.password!=="string"||x.password.length<15||x.password.length>128||typeof x.seedHex!=="string"||!TOKEN.test(x.seedHex)||/^0+$/.test(x.seedHex)||typeof x.totp!=="string"||!/^\d{6}$/.test(x.totp)))throw forbidden();
+  const digest=await hashToken(token),c=this.config;
+  const info=(await this.db.query<{result:unknown}>("SELECT public.center_primary_owner_invite_info($1,$2,$3) AS result",[c.marker,digest,await hmac(c.rateLimitKey!,"primary-owner-invite-ip:"+ip)])).rows[0]?.result as Record<string,unknown>|undefined;
+  if(!info||typeof info.ownerId!=="string"||!UUID.test(info.ownerId)||!realCenterEmail(info.email)||!this.allowed(info.email)||typeof info.name!=="string"||info.name.length>120)throw forbidden();
+  if(!finish)return {email:info.email,name:info.name};
+  const seed=new Uint8Array((x.seedHex as string).match(/../g)!.map(n=>parseInt(n,16)));
+  try{
+   const counter=await matchStaffTotpCounter(seed,x.totp as string,Date.now(),-1);
+   if(counter===null)throw forbidden();
+   const prehash=await primaryStaffPasswordPrehash(x.password as string,c.passwordPepper!);
+   const box=await encryptStaffTotpSeed(seed,info.ownerId,c.encryptionKey!);
+   const result=(await this.db.query<{ok:boolean}>("SELECT public.center_primary_owner_invite_finish($1,$2,$3,$4,$5,$6) AS ok",[c.marker,digest,info.ownerId,prehash,box,counter])).rows[0];
+   if(result?.ok!==true)throw forbidden();
+   return {enrolled:true};
+  }finally{seed.fill(0);}
+ }
  async login(input:unknown,origin:string,ip:string){
   this.assertEnabled(origin);
   await this.assertRuntime();

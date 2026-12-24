@@ -30,6 +30,7 @@ export interface CenterQaEnv {
   CENTER_PRIMARY_PRODUCT_MEDIA_BUCKET?: Pick<ProductMediaBucket,"get">;
   CENTER_PRIMARY_CARRIER_TARIFFS_ENABLED?: string;
   CENTER_PRIMARY_ENABLED?: string;
+  CENTER_PRIMARY_OWNER_ENROLLMENT_ENABLED?: string;
   CENTER_PRIMARY_DATABASE_URL?: string;
   CENTER_PRIMARY_DATABASE_MARKER?: string;
   CENTER_PRIMARY_ENCRYPTION_KEY?: string;
@@ -37,7 +38,7 @@ export interface CenterQaEnv {
   CENTER_PRIMARY_PASSWORD_PEPPER?: string;
   CENTER_PRIMARY_ALLOWED_EMAILS?: string;
 }
-const METHOD = new Map([["status","GET"],["login","POST"],["me","GET"],["overview","GET"],["product-review","GET"],["product-review/decision","POST"],["product-review/media/list","POST"],["product-review/media/read","POST"],["carrier-tariffs/list","POST"],["carrier-tariffs/create","POST"],["carrier-tariffs/disable","POST"],["logout","POST"]]);
+const METHOD = new Map([["status","GET"],["owner-invite/info","POST"],["owner-invite/finish","POST"],["login","POST"],["me","GET"],["overview","GET"],["product-review","GET"],["product-review/decision","POST"],["product-review/media/list","POST"],["product-review/media/read","POST"],["carrier-tariffs/list","POST"],["carrier-tariffs/create","POST"],["carrier-tariffs/disable","POST"],["logout","POST"]]);
 const COOKIE=/^[0-9a-f]{64}$/;
 const MAX=4096;
 const EMAIL=/^[a-z0-9._%+-]{1,64}@[a-z0-9.-]*example\.invalid$/;
@@ -125,7 +126,7 @@ export function createCenterQaWorker(dbFactory:(databaseUrl:string,environment:s
       }
       const db=dbFactory(databaseUrl!,env.ENVIRONMENT!);
       const service=primaryMode?new PrimaryStaffAuthService(db,{
-        enabled:env.CENTER_PRIMARY_ENABLED,marker,encryptionKey:env.CENTER_PRIMARY_ENCRYPTION_KEY,
+        enabled:env.CENTER_PRIMARY_ENABLED,ownerEnrollmentEnabled:env.CENTER_PRIMARY_OWNER_ENROLLMENT_ENABLED,marker,encryptionKey:env.CENTER_PRIMARY_ENCRYPTION_KEY,
         rateLimitKey:env.CENTER_PRIMARY_RATE_LIMIT_KEY,passwordPepper:env.CENTER_PRIMARY_PASSWORD_PEPPER,allowedEmails:allow!,
         qaSecrets:[env.CENTER_QA_DATABASE_MARKER,env.CENTER_QA_ENCRYPTION_KEY,env.CENTER_QA_RATE_LIMIT_KEY,env.CENTER_QA_PASSWORD_KEY],
       }):new StaffAuthService(db,{
@@ -152,6 +153,11 @@ export function createCenterQaWorker(dbFactory:(databaseUrl:string,environment:s
           if(typeof e==="object"&&e&&"status" in e&&e.status===415)return failure(415,"VALIDATION_ERROR","Expected JSON.");
           return failure(400,"VALIDATION_ERROR","Invalid request.");
         }
+      }
+      if(route==="owner-invite/info"||route==="owner-invite/finish"){
+        if(!primaryMode||!(service instanceof PrimaryStaffAuthService)||env.CENTER_PRIMARY_OWNER_ENROLLMENT_ENABLED!=="1")return unavailable();
+        const data=await service.ownerEnrollment(body,CENTER_ORIGIN,req.headers.get("CF-Connecting-IP")??"",route==="owner-invite/finish");
+        return Response.json({success:true,data},{headers:HEADERS});
       }
       if(route==="login"){
         // Service checks exactly email/password/TOTP and its DB-bound allowlist;

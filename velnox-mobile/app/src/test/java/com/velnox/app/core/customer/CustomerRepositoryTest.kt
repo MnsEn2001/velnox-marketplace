@@ -11,8 +11,11 @@ import com.velnox.app.core.session.SessionManager
 import com.velnox.app.core.session.SessionStore
 import com.velnox.app.core.session.StoredSession
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.async
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
+import org.junit.Assert.assertNull
 import org.junit.Test
 
 class CustomerRepositoryTest {
@@ -136,5 +139,33 @@ class CustomerRepositoryTest {
         assertEquals(1, authApi.refreshCalls)
         assertEquals(0, unauthorized)
         assertEquals("fresh-tok", sessions.current())
+    }
+    @Test
+    fun `strict fence does not substitute a different account bearer`() = runBlocking {
+        var owner="buyer-a";var access="token-a"
+        val api=Api(CustomerResult.Ok(emptyList()))
+        val repo=CustomerRepository(api,token={access},rejectChangedSession=true,accountOwner={owner})
+        val fence=requireNotNull(repo.captureFence("buyer-a",true))
+        owner="buyer-b";access="token-b"
+        assertEquals(CustomerResult.Failed(CustomerError.Unauthorized),repo.callScoped(fence){a,t->a.addresses(t)})
+        assertNull(api.seenToken)
+        assertNull(repo.captureFence("buyer-a",true))
+    }
+
+    @Test
+    fun `late unauthorized old account response never expires replacement`() = runBlocking {
+        var owner="buyer-a";var token="token-a";var expired=0
+        val entered=CompletableDeferred<Unit>();val answer=CompletableDeferred<Unit>()
+        val api=object:FakeCustomerApi(){
+            override suspend fun addresses(token:String):CustomerResult<List<CustomerAddress>>{
+                assertEquals("token-a",token);entered.complete(Unit);answer.await()
+                return CustomerResult.Failed(CustomerError.Unauthorized)
+            }
+        }
+        val repo=CustomerRepository(api,token={token},rejectChangedSession=true,accountOwner={owner},onUnauthorizedForToken={expired++})
+        val request=async{repo.call{a,t->a.addresses(t)}}
+        entered.await();owner="buyer-b";token="token-b";answer.complete(Unit)
+        assertEquals(CustomerResult.Failed(CustomerError.Unauthorized),request.await())
+        assertEquals(0,expired)
     }
 }

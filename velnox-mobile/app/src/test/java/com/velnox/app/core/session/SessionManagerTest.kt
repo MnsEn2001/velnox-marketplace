@@ -102,4 +102,17 @@ class SessionManagerTest {
         assertFalse(manager.isExpired(token))
         assertTrue(Jwt.isExpired(token, expiry))
     }
+    @Test
+    fun `stale expiry can clear only its exact bearer`() = runBlocking {
+        val store=FakeStore(stored="old-token")
+        val manager=SessionManager(store)
+        assertEquals("old-token",manager.current())
+        manager.save("new-token")
+        assertFalse(manager.clearIfCurrent("old-token"))
+        assertEquals("new-token",manager.current())
+        assertEquals("new-token",store.stored)
+        assertTrue(manager.clearIfCurrent("new-token"))
+        assertNull(manager.current())
+        assertEquals(1,store.clearCount)
+    }
 }

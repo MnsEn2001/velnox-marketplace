@@ -1,6 +1,7 @@
 import { Button } from "@velnox/shared/components/ui/button";
 import ProvisionalSellerAuth from "./ProvisionalSellerAuth";
 import ProvisionalSellerEnroll from "./ProvisionalSellerEnroll";
+import CenterOwnerEnrollment from "./CenterOwnerEnrollment";
 import PortalQaAuth, { portalQaKind } from "./PortalQaAuth";
 import {
   Card,
@@ -1025,6 +1026,8 @@ export default function AuthPage() {
   const query = typeof window === "undefined" ? new URLSearchParams() : new URLSearchParams(window.location.search);
   const pilot = query.get("qa") === "1";
   const explicit = seller&&(query.get("marketplace")==="1"||query.get("sandbox")==="1");
+  const [ownerInvite] = useState<string|null>(()=>portal==="center"&&typeof window!=="undefined"?/^#owner-invite=([a-f0-9]{64})$/.exec(window.location.hash)?.[1]??null:null);
+  useEffect(()=>{if(ownerInvite)window.history.replaceState(window.history.state,"",window.location.pathname+window.location.search);},[ownerInvite]);
   const [marketplace,setMarketplace] = useState<boolean|null>(seller&&!pilot&&!explicit?null:false);
   useEffect(()=>{
     if(!seller||pilot||explicit)return;
@@ -1035,6 +1038,7 @@ export default function AuthPage() {
       .catch(()=>{if(!controller.signal.aborted)setMarketplace(false);}).finally(()=>clearTimeout(timer));
     return()=>{clearTimeout(timer);controller.abort();};
   },[seller,pilot,explicit]);
+  if(ownerInvite)return <CenterOwnerEnrollment token={ownerInvite}/>;
   if(marketplace===null)return <main className="flex min-h-screen items-center justify-center bg-background"><Loader2 className="size-6 animate-spin text-muted-foreground"/></main>;
   return <Suspense>{explicit||marketplace?<ProvisionalSellerAuth/>:portal?<PortalQaAuth portal={portal}/>:<Auth/>}</Suspense>;
 }

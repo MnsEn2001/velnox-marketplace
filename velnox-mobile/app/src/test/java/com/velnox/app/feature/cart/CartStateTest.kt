@@ -8,6 +8,8 @@ import com.velnox.app.core.customer.LoadStatus
 import com.velnox.app.core.customer.RemoteCart
 import com.velnox.app.core.customer.RemoteCartItem
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.async
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -246,5 +248,44 @@ class CartStateTest {
         assertEquals(1, removed.size)
         assertEquals("prod-2", removed.single().productId)
         assertEquals(1, cart.items.size)
+    }
+    @Test
+    fun `clear during a slow load prevents old data being restored even with same token`() = runBlocking {
+        val entered=CompletableDeferred<Unit>();val gate=CompletableDeferred<Unit>()
+        val api=object:FakeCustomerApi(){
+            override suspend fun cart(token:String):CustomerResult<RemoteCart>{
+                entered.complete(Unit);gate.await();return CustomerResult.Ok(RemoteCart(listOf(remoteRow("old","old-product"))))
+            }
+        }
+        val repository=repo(api);val cart=CartState()
+        val pending=async{cart.load(repository)}
+        entered.await();cart.clear();gate.complete(Unit)
+        assertEquals(CustomerResult.Failed(CustomerError.Unauthorized),pending.await())
+        assertTrue(cart.items.isEmpty());assertEquals(LoadStatus.Idle,cart.status)
+    }
+
+    @Test
+    fun `old cart instance rejects an add after user switch`() = runBlocking {
+        var owner="a";var token="old-token"
+        val api=ServerCart()
+        val repository=CustomerRepository(api,token={token},rejectChangedSession=true,accountOwner={owner})
+        val cart=CartState("a",true)
+        owner="b";token="new-token"
+        assertEquals(CustomerResult.Failed(CustomerError.Unauthorized),cart.addRemote(repository,"product"))
+        assertTrue(api.addedCalls.isEmpty());assertTrue(cart.items.isEmpty())
+    }
+    @Test
+    fun `clear during add discards late cart mutation response`() = runBlocking {
+        val entered=CompletableDeferred<Unit>();val gate=CompletableDeferred<Unit>()
+        val api=object:FakeCustomerApi(){
+            override suspend fun addToCart(token:String,productId:String,variantId:String?,quantity:Int):CustomerResult<RemoteCart>{
+                entered.complete(Unit);gate.await();return CustomerResult.Ok(RemoteCart(listOf(remoteRow("old",productId))))
+            }
+        }
+        val repository=repo(api);val cart=CartState()
+        val pending=async{cart.addRemote(repository,"p")}
+        entered.await();cart.clear();gate.complete(Unit)
+        assertEquals(CustomerResult.Failed(CustomerError.Unauthorized),pending.await())
+        assertTrue(cart.items.isEmpty());assertEquals(LoadStatus.Idle,cart.status)
     }
 }
