@@ -14,6 +14,7 @@ import {buyerQaCheckoutRoutes} from "./routes/buyer-qa-checkout.js";
 import { buyerQaProfileRoutes } from "./routes/buyer-qa-profile.js";
 import { authRoutes } from "./routes/auth.js";
 import { primaryProductMediaRoutes } from "./routes/primary-product-media.js";
+import { primarySellerNotificationRoutes } from "./routes/primary-seller-notifications.js";
 import { primarySellerProductRoutes } from "./routes/primary-seller-products.js";
 import { primarySellerFulfillmentRoutes } from "./routes/primary-seller-fulfillment.js";
 import { primaryBuyerProfileRoutes } from "./routes/primary-buyer-profile.js";
@@ -155,6 +156,7 @@ export function createApplication() {
   app.route("/api/auth", authRoutes);
   app.route("/api/mobile-auth",buyerMobileAuthRoutes);
   app.route("/api/provisional-auth",provisionalAuthRoutes);
+  app.route("/api/primary-seller",primarySellerNotificationRoutes);
   app.route("/api/primary-seller",primarySellerProductRoutes);
   app.route("/api/primary-seller-fulfillment",primarySellerFulfillmentRoutes);
   app.route("/api/primary-delivery",primaryDeliveryPreviewRoutes);
