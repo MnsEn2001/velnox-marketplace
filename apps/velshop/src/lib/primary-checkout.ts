@@ -4,12 +4,19 @@ const uuid=/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i;
 export type PrimaryQuote={quoteId:string;expiresAt:string;preview:PrimaryDeliveryPreview};
 export type PrimaryOrder={id:string;amountSatang:number;status:string;checkoutUrl:string|null};
 export class PrimaryCheckoutError extends Error {readonly code:string;constructor(code:string){super("Checkout unavailable");this.code=code;}}
-export async function checkoutRequest(operation:"status"|"quote"|"start"|"order",body?:unknown,signal?:AbortSignal){
- const res=await fetch(base+operation,{method:body===undefined?"GET":"POST",credentials:"same-origin",cache:"no-store",redirect:"error",signal,
-  ...(body===undefined?{}:{headers:{"Content-Type":"application/json"},body:JSON.stringify(body)})});
+export async function checkoutRequest(operation:"status"|"quote"|"start"|"order",owner:string,body?:unknown,signal?:AbortSignal){
+ if(!uuid.test(owner))throw new PrimaryCheckoutError("UNAUTHORIZED");
+ const res=await fetch(base+operation,{headers:{"X-Velnox-Checkout-Owner":owner,...(body===undefined?{}:{"Content-Type":"application/json"})},method:body===undefined?"GET":"POST",credentials:"same-origin",cache:"no-store",redirect:"error",signal,
+  ...(body===undefined?{}:{body:JSON.stringify(body)})});
  const value=await res.json();
- if(!res.ok||value?.success!==true)throw new PrimaryCheckoutError(typeof value?.error?.code==="string"?value.error.code:"CHECKOUT_NOT_READY");
+ if(!res.ok||value?.success!==true||value?.data?.owner!==owner)throw new PrimaryCheckoutError(typeof value?.error?.code==="string"?value.error.code:"CHECKOUT_NOT_READY");
  return value;
+}
+/** Recheck current browser cookie before using an asynchronous payment redirect. */
+export async function assertCheckoutOwner(owner:string,signal:AbortSignal){
+ const res=await fetch("/api/auth/provisional/me",{method:"GET",credentials:"same-origin",cache:"no-store",redirect:"error",signal});
+ const v=await res.json().catch(()=>null);
+ if(!res.ok||v?.success!==true||v?.data?.user?.accountType!=="marketplace"||v?.data?.user?.accountId!==owner)throw new PrimaryCheckoutError("FORBIDDEN");
 }
 export function checkoutAvailable(v:any){const d=v?.data;return v?.success===true&&d?.enabled===true&&d?.testOnly===true&&d?.paymentEnvironment==="stripe_sandbox"&&d?.currency==="THB"&&d?.realRatesAvailable===true;}
 export function checkoutQuote(v:any):PrimaryQuote|null{

@@ -11,12 +11,15 @@ export default function ShopPrimaryCheckoutReturn(){
  const [params]=useSearchParams();const {user}=useAuth();
  const owner=user?.accountType==="marketplace"?user.id:"";
  if(params.has("testBatchId"))return <TestPurchaseReturn key={owner+":"+params.toString()} owner={owner} id={params.getAll("testBatchId").length===1&&!params.has("batchId")?params.get("testBatchId")??"":""}/>;
- return <GenuineCheckoutReturn key={params.toString()} id={params.getAll("batchId").length===1?params.get("batchId")??"":""}/>;
+ return <GenuineCheckoutReturn key={owner+":"+params.toString()} owner={owner} id={params.getAll("batchId").length===1?params.get("batchId")??"":""}/>;
 }
-function GenuineCheckoutReturn({id}:{id:string}){
+function GenuineCheckoutReturn({id,owner}:{id:string;owner:string}){
  const [order,setOrder]=useState<PrimaryOrder|null>(null),[busy,setBusy]=useState(true),[retry,setRetry]=useState(0);
- useEffect(()=>{const c=new AbortController();setBusy(true);setOrder(null);
- checkoutRequest("order",{batchId:id},c.signal).then(v=>{const o=checkoutOrder(v);if(!c.signal.aborted&&o?.id===id)setOrder(o);}).catch(()=>{}).finally(()=>{if(!c.signal.aborted)setBusy(false);});return()=>c.abort();},[id,retry]);
+ useEffect(()=>{const c=new AbortController();setOrder(null);if(!testBatchId(id)||!testBatchId(owner)){setBusy(false);return;}setBusy(true);
+ checkoutRequest("order",owner,{batchId:id},c.signal).then(v=>{const o=checkoutOrder(v);if(!c.signal.aborted&&o?.id===id)setOrder(o);}).catch(()=>{}).finally(()=>{if(!c.signal.aborted)setBusy(false);});return()=>c.abort();},[id,owner,retry]);
+ useEffect(()=>{
+  const refresh=()=>{setOrder(null);setRetry(n=>n+1);};window.addEventListener("focus",refresh);return()=>window.removeEventListener("focus",refresh);
+ },[]);
  return <div className="min-h-screen bg-background"><ShopHeader/><main className="mx-auto max-w-lg py-10 px-4"><section className="space-y-4 rounded-xl border bg-white p-5"><h1 className="text-xl font-semibold">สถานะคำสั่งซื้อ</h1><p className="rounded-lg bg-amber-50 p-3 text-sm">ชำระด้วย Stripe Sandbox เท่านั้น ไม่มีการตัดเงินจริง</p><p role="status">{busy?"กำลังตรวจสอบสถานะจากระบบ…":order?labels[order.status]:"ไม่สามารถตรวจสอบคำสั่งซื้อนี้ได้"}</p>{order&&<p>ยอดรวม ฿{(order.amountSatang/100).toFixed(0)}</p>}<Button variant="outline" disabled={busy} onClick={()=>setRetry(n=>n+1)}>ตรวจสอบสถานะอีกครั้ง</Button><Link className="block text-brand underline" to="/orders">ไปที่คำสั่งซื้อ</Link></section></main><ShopFooter/></div>;
 }
 

@@ -83,7 +83,7 @@ try{
  assert.equal((await query("SELECT count(*)::int n FROM sandbox_seller_credits")).rows[0].n,1);
  // Real Hono routes on the same disposable database, with actual least-privilege roles.
  const buyerRole="velnox_primary_checkout_runtime", reconRole="velnox_primary_stripe_reconciler";
- await query("CREATE ROLE "+buyerRole+"; CREATE ROLE "+reconRole+"; GRANT USAGE ON SCHEMA velnox_marketplace_auth TO "+buyerRole+"; GRANT EXECUTE ON FUNCTION velnox_marketplace_auth.primary_checkout_buyer_ready(text,text),velnox_marketplace_auth.primary_checkout_issue(text,text,uuid,uuid[],uuid,uuid,integer,jsonb),velnox_marketplace_auth.primary_checkout_redeem(text,text,uuid),velnox_marketplace_auth.primary_checkout_batch_status(text,text,uuid),velnox_marketplace_auth.primary_checkout_attach_session(text,text,uuid,text) TO "+buyerRole+"; GRANT EXECUTE ON FUNCTION public.primary_stripe_reconcile(text,text,uuid,text,bigint,text,text,text) TO "+reconRole);
+ await query("CREATE ROLE "+buyerRole+"; CREATE ROLE "+reconRole+"; GRANT USAGE ON SCHEMA velnox_marketplace_auth TO "+buyerRole+"; GRANT EXECUTE ON FUNCTION velnox_marketplace_auth.primary_checkout_buyer_ready(text,text),velnox_marketplace_auth.primary_checkout_issue(text,text,uuid,uuid[],uuid,uuid,integer,jsonb),velnox_marketplace_auth.primary_checkout_redeem(text,text,uuid),velnox_marketplace_auth.primary_checkout_batch_status(text,text,uuid),velnox_marketplace_auth.primary_checkout_attach_session(text,text,uuid,text),velnox_marketplace_auth.primary_checkout_buyer_ready_owned(text,text,uuid),velnox_marketplace_auth.primary_checkout_issue_owned(text,text,uuid,uuid,uuid[],uuid,uuid,int,jsonb),velnox_marketplace_auth.primary_checkout_redeem_owned(text,text,uuid,uuid),velnox_marketplace_auth.primary_checkout_batch_status_owned(text,text,uuid,uuid),velnox_marketplace_auth.primary_checkout_attach_session_owned(text,text,uuid,uuid,text) TO "+buyerRole+"; GRANT EXECUTE ON FUNCTION public.primary_stripe_reconcile(text,text,uuid,text,bigint,text,text,text) TO "+reconRole);
  function roleDb(role:string):IDatabaseClient{return {async query<T>(s:string,p:unknown[]=[]){const c=await pool.connect();try{await c.query("SET ROLE "+role);const r=await c.query(s,p);return {rows:r.rows as T[],rowCount:r.rowCount??0};}finally{await c.query("RESET ROLE");c.release();}},async transaction(){throw Error("Unexpected transaction");}};}
  const rawToken="c".repeat(64),digest=createHash("sha256").update(rawToken).digest("hex");
  assert((await query("SELECT velnox_marketplace_auth.issue_session($1,$2,$3,'web') ok",[buyer,hash,digest])).rows[0].ok);
@@ -98,10 +98,17 @@ try{
   }return Response.json(session);
  };
  const routes=createPrimaryCheckoutRoutes({buyerDb:()=>roleDb(buyerRole),reconcileDb:()=>roleDb(reconRole),send});
- const request=(operation:string,body?:unknown,token=rawToken,override:Partial<Bindings>={})=>routes.request("https://velnox-identity.internal/web/"+operation,{method:body===undefined?"GET":"POST",headers:{Origin:"https://velshop.pages.dev",Cookie:"velnox_provisional="+token,"X-Velnox-Primary-Checkout-Gateway":"1",...(body===undefined?{}:{"Content-Type":"application/json"})},...(body===undefined?{}:{body:JSON.stringify(body)})},{...env,...override});
+ const request=(operation:string,body?:unknown,token=rawToken,override:Partial<Bindings>={},expected:string=buyer)=>routes.request("https://velnox-identity.internal/web/"+operation,{method:body===undefined?"GET":"POST",headers:{Origin:"https://velshop.pages.dev",Cookie:"velnox_provisional="+token,"X-Velnox-Primary-Checkout-Gateway":"1","X-Velnox-Checkout-Owner":expected,...(body===undefined?{}:{"Content-Type":"application/json"})},...(body===undefined?{}:{body:JSON.stringify(body)})},{...env,...override});
  assert.equal((await request("status",undefined,rawToken,{PRIMARY_CHECKOUT_ENABLED:"0"})).status,503);
  assert.equal((await request("status",undefined,"d".repeat(64))).status,401);assert.equal(providerCalls,0);
- const ready=await request("status");assert.equal(ready.status,200,await ready.clone().text());assert.equal((await ready.json()).data.realRatesAvailable,true);
+ const swapToken="9".repeat(64),swapDigest=createHash("sha256").update(swapToken).digest("hex");
+ assert((await query("SELECT velnox_marketplace_auth.issue_session($1,$2,$3,'web') ok",[other,hash,swapDigest])).rows[0].ok);
+ assert.equal((await request("status",undefined,swapToken)).status,403);
+ assert.equal((await request("status",undefined,rawToken,{},other)).status,403);
+ assert.equal(providerCalls,0);
+ await assert.rejects(roleDb(buyerRole).query("SELECT velnox_marketplace_auth.primary_checkout_owner_guard($1,'web',$2)",[digest,buyer]),{code:"42501"});
+ await assert.rejects(roleDb(reconRole).query("SELECT velnox_marketplace_auth.primary_checkout_buyer_ready_owned($1,'web',$2)",[digest,buyer]),{code:"42501"});
+ const ready=await request("status");assert.equal(ready.status,200,await ready.clone().text());const readyData=(await ready.json()).data;assert.equal(readyData.realRatesAvailable,true);assert.equal(readyData.owner,buyer);
  const mobileToken="e".repeat(64);
  assert((await query("SELECT velnox_marketplace_auth.issue_session($1,$2,$3,'mobile') ok",[buyer,hash,createHash("sha256").update(mobileToken).digest("hex")])).rows[0].ok);
  const native=await routes.request("https://velnox-identity.internal/mobile/status",{headers:{Authorization:"Bearer "+mobileToken,"X-Velnox-Primary-Checkout-Gateway":"1"}},env);
@@ -109,10 +116,15 @@ try{
  assert.equal((await request("status",undefined,mobileToken)).status,401);
  const payload={addressId:address,buyNow:{productId:product,variantId:variant,quantity:1},selections:[{shopId:shop,offerId:offer}]};
  assert.equal((await request("quote",payload)).status,400);
+ const beforeQuoteCalls=providerCalls;
+ assert.equal((await request("quote",{...payload,acceptPaymentTestOnly:true},swapToken)).status,403);assert.equal(providerCalls,beforeQuoteCalls);
  const qr=await request("quote",{...payload,acceptPaymentTestOnly:true});assert.equal(qr.status,200,await qr.clone().text());
- const quote=(await qr.json()).data;assert.equal(quote.total,"130.00");
+ const quote=(await qr.json()).data;assert.equal(quote.total,"130.00");assert.equal(quote.owner,buyer);
+ const beforeStartCalls=providerCalls;
+ assert.equal((await request("start",{quoteId:quote.quoteId,acceptPaymentTestOnly:true},swapToken)).status,403);assert.equal(providerCalls,beforeStartCalls);
  const started=await request("start",{quoteId:quote.quoteId,acceptPaymentTestOnly:true});assert.equal(started.status,200,await started.clone().text());
- const order=(await started.json()).data;assert.equal(order.checkoutUrl,session.url);assert.equal(order.status,"open");
+ const order=(await started.json()).data;assert.equal(order.checkoutUrl,session.url);assert.equal(order.status,"open");assert.equal(order.owner,buyer);
+ const beforeRead=providerCalls;assert.equal((await request("order",{batchId:order.id},swapToken,{PRIMARY_CHECKOUT_ENABLED:"0"})).status,403);assert.equal(providerCalls,beforeRead);
  const replay=await request("start",{quoteId:quote.quoteId,acceptPaymentTestOnly:true});assert.equal(replay.status,200,await replay.clone().text());assert.equal((await replay.json()).data.id,order.id);
  const visible=await request("order",{batchId:order.id},rawToken,{PRIMARY_CHECKOUT_ENABLED:"0"});assert.equal(visible.status,200);assert.equal((await visible.json()).data.status,"open");
  const raw=JSON.stringify({object:"event",id:"evt_route",livemode:false,account,type:completed,data:{object:{...session,status:"complete",payment_status:"paid",payment_intent:"pi_Route"}}});

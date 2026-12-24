@@ -17,7 +17,7 @@ export async function primaryCheckoutGateway({request,env}){
   const h=new Headers({"X-Velnox-Primary-Checkout-Gateway":"1"});
   if(webhook){
     const sig=request.headers.get("Stripe-Signature");
-    if(request.headers.has("Authorization")||request.headers.has("Cookie")||request.headers.has("Origin")||!sig||sig.length>4096)return fail(403,"FORBIDDEN");
+    if(request.headers.has("Authorization")||request.headers.has("Cookie")||request.headers.has("Origin")||request.headers.has("X-Velnox-Checkout-Owner")||!sig||sig.length>4096)return fail(403,"FORBIDDEN");
     h.set("Stripe-Signature",sig);
   }else if(surface==="web"){
     const origin=request.headers.get("Origin");
@@ -31,6 +31,11 @@ export async function primaryCheckoutGateway({request,env}){
     if(!/^Bearer [a-f0-9]{64}$/.test(auth??""))return fail(401,"UNAUTHORIZED");
     h.set("Authorization",auth);
   }
+  if(!webhook){
+    const expected=request.headers.get("X-Velnox-Checkout-Owner");
+    if((surface==="web"||expected!==null)&&!/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(expected??""))return fail(400,"VALIDATION_ERROR");
+    if(expected!==null)h.set("X-Velnox-Checkout-Owner",expected);
+  }
   if(!read){
     const type=request.headers.get("Content-Type")??"";
     const max=webhook?65536:16384;
@@ -42,6 +47,7 @@ export async function primaryCheckoutGateway({request,env}){
     if(r.status>=300&&r.status<400)return fail(503,"CHECKOUT_NOT_READY");
     const payload=await r.json().catch(()=>null);
     if(!payload||(r.ok?payload.success!==true:typeof payload.error?.code!=="string"))return fail(503,"CHECKOUT_NOT_READY");
+    if(r.ok&&h.has("X-Velnox-Checkout-Owner")&&payload.data?.owner!==h.get("X-Velnox-Checkout-Owner"))return fail(503,"CHECKOUT_NOT_READY");
     return Response.json(payload,{status:r.status,headers});
   }catch{return fail(503,"CHECKOUT_NOT_READY");}
 }

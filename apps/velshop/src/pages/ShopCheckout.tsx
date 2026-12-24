@@ -32,7 +32,7 @@ import {
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link, useLocation } from "react-router";
 import {primaryDeliveryPreview,primaryPreviewMessage,type PrimaryDeliveryPreview} from "@/lib/primary-delivery-preview";
-import {checkoutAvailable,checkoutOrder,checkoutQuote,checkoutRequest,PrimaryCheckoutError,type PrimaryQuote} from "@/lib/primary-checkout";
+import {assertCheckoutOwner,checkoutAvailable,checkoutOrder,checkoutQuote,checkoutRequest,PrimaryCheckoutError,type PrimaryQuote} from "@/lib/primary-checkout";
 import {confirmedTestAmount,stableTestRequest,testPurchaseAvailable,testPurchaseBatch,testPurchaseRequest,repeatTestRequest,terminalTestPurchase,type TestPurchaseBatch} from "@/lib/primary-test-purchase";
 import { toast } from "@velnox/shared/lib/flash-toast";
 
@@ -382,6 +382,8 @@ function PrimaryCheckoutPreview({owner}:{owner:string}){
  const [quote,setQuote]=useState<{signature:string;value:PrimaryQuote}|null>(null);
  const [payError,setPayError]=useState(""),[payBusy,setPayBusy]=useState(false);
  const payRef=useRef(false);
+ const checkoutAction=useRef<AbortController|null>(null);
+ useEffect(()=>()=>checkoutAction.current?.abort(),[owner]);
  const [testReady,setTestReady]=useState(false),[testConsent,setTestConsent]=useState<string|null>(null),[testError,setTestError]=useState("");
  const [terminalTest,setTerminalTest]=useState<{identity:string;batch:TestPurchaseBatch;requestId:string}|null>(null);
  const testRequestRef=useRef<AbortController|null>(null);
@@ -391,7 +393,7 @@ function PrimaryCheckoutPreview({owner}:{owner:string}){
  const [pending,setPending]=useState<string|null>(()=>{try{const id=sessionStorage.getItem(pendingKey);return id&&/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(id)?id:null;}catch{return null;}});
  const remember=(id:string|null)=>{setPending(id);try{if(id)sessionStorage.setItem(pendingKey,id);else sessionStorage.removeItem(pendingKey);}catch{}};
 
- useEffect(()=>{const c=new AbortController();setPayReady(false);checkoutRequest("status",undefined,c.signal)
+ useEffect(()=>{const c=new AbortController();setPayReady(false);checkoutRequest("status",owner,undefined,c.signal)
   .then(v=>{if(!c.signal.aborted)setPayReady(checkoutAvailable(v));}).catch(()=>{});return()=>c.abort();},[retry]);
 
  useEffect(()=>{
@@ -448,29 +450,35 @@ function PrimaryCheckoutPreview({owner}:{owner:string}){
  const payable=quote?.signature===signature&&total&&Date.parse(quote.value.expiresAt)>Date.now()?quote.value:null;
  const makeQuote=async()=>{
   if(testDelivery||payRef.current||pending||!payReady||!acceptTest||!total||!payload)return;
-  payRef.current=true;setPayBusy(true);setPayError("");
+  const c=new AbortController();checkoutAction.current=c;payRef.current=true;setPayBusy(true);setPayError("");
   try{
-    const v=checkoutQuote(await checkoutRequest("quote",{...payload,selections:Object.entries(choices).map(([shopId,offerId])=>({shopId,offerId})),acceptPaymentTestOnly:true}));
+    const v=checkoutQuote(await checkoutRequest("quote",owner,{...payload,selections:Object.entries(choices).map(([shopId,offerId])=>({shopId,offerId})),acceptPaymentTestOnly:true},c.signal));
+    if(c.signal.aborted)return;
     if(!v)throw Error("Quote unavailable");
     setQuote({signature,value:v});
-  }catch{setPayError("ไม่สามารถยืนยันราคาได้ กรุณาตรวจสอบค่าจัดส่งแล้วลองใหม่");}
-  finally{payRef.current=false;setPayBusy(false);}
+  }catch{if(!c.signal.aborted)setPayError("ไม่สามารถยืนยันราคาได้ กรุณาตรวจสอบค่าจัดส่งแล้วลองใหม่");}
+  finally{if(!c.signal.aborted){payRef.current=false;setPayBusy(false);}}
  };
  const startPay=async()=>{
   const quoteId=pending??payable?.quoteId;
   if(testDelivery||payRef.current||!payReady||!acceptTest||!quoteId)return;
-  payRef.current=true;setPayBusy(true);setPayError("");remember(quoteId);
+  const c=new AbortController();checkoutAction.current=c;payRef.current=true;setPayBusy(true);setPayError("");remember(quoteId);
   try{
-    const o=checkoutOrder(await checkoutRequest("start",{quoteId,acceptPaymentTestOnly:true}));
+    const o=checkoutOrder(await checkoutRequest("start",owner,{quoteId,acceptPaymentTestOnly:true},c.signal));
+    if(c.signal.aborted)return;
     if(!o)throw Error("Checkout unavailable");
+    await assertCheckoutOwner(owner,c.signal);
+    if(c.signal.aborted)return;
     remember(null);
     if(o.checkoutUrl){window.location.assign(o.checkoutUrl);return;}
     window.location.assign("/checkout/return?batchId="+encodeURIComponent(o.id));
   }catch(e){
-    if(e instanceof PrimaryCheckoutError&&["QUOTE_INVALID","QUOTE_CHANGED","OFFER_UNAVAILABLE","STOCK_UNAVAILABLE","CART_CHANGED"].includes(e.code)){remember(null);setQuote(null);setRetry(n=>n+1);setPayError("ข้อมูลราคาเปลี่ยนหรือหมดอายุ กรุณาตรวจสอบยอดใหม่");}
+    if(c.signal.aborted)return;
+    if(e instanceof PrimaryCheckoutError&&e.code==="FORBIDDEN"){setPayError("บัญชีมีการเปลี่ยนแปลง กรุณาเข้าสู่ระบบเดิมก่อนดำเนินรายการต่อ");}
+    else if(e instanceof PrimaryCheckoutError&&["QUOTE_INVALID","QUOTE_CHANGED","OFFER_UNAVAILABLE","STOCK_UNAVAILABLE","CART_CHANGED"].includes(e.code)){remember(null);setQuote(null);setRetry(n=>n+1);setPayError("ข้อมูลราคาเปลี่ยนหรือหมดอายุ กรุณาตรวจสอบยอดใหม่");}
     else setPayError("ยังเปิดการชำระเงินไม่ได้ กรุณาลองรายการเดิมอีกครั้ง ไม่ต้องสร้างคำสั่งซื้อใหม่");
   }
-  finally{payRef.current=false;setPayBusy(false);}
+  finally{if(!c.signal.aborted){payRef.current=false;setPayBusy(false);}}
  };
  const testAmount=total?.testOnly===true?confirmedTestAmount(total.total):null;
  const testIdentity=JSON.stringify([signature,testAmount]);

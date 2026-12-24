@@ -26,11 +26,19 @@ const buyerFunctions=[
  "velnox_marketplace_auth.primary_checkout_batch_status(text,text,uuid)",
  "velnox_marketplace_auth.primary_checkout_attach_session(text,text,uuid,text)",
 ];
+const ownedBuyerFunctions=[
+ "velnox_marketplace_auth.primary_checkout_buyer_ready_owned(text,text,uuid)",
+ "velnox_marketplace_auth.primary_checkout_issue_owned(text,text,uuid,uuid,uuid[],uuid,uuid,integer,jsonb)",
+ "velnox_marketplace_auth.primary_checkout_redeem_owned(text,text,uuid,uuid)",
+ "velnox_marketplace_auth.primary_checkout_batch_status_owned(text,text,uuid,uuid)",
+ "velnox_marketplace_auth.primary_checkout_attach_session_owned(text,text,uuid,uuid,text)",
+];
+const ownerGuardFunction="velnox_marketplace_auth.primary_checkout_owner_guard(text,text,uuid)";
 const reconcileFunction="public.primary_stripe_reconcile(text,text,uuid,text,bigint,text,text,text)";
 const protectedRelations=["public.users","public.addresses","public.carts","public.cart_items","public.products","public.product_variants","public.platform_delivery_offers","public.buyer_shipping_quotes","public.orders","public.order_items","public.order_buyer_delivery","public.inventory_reservations","public.payments","public.sandbox_checkout_batches","public.sandbox_checkout_batch_orders","public.sandbox_checkout_events","public.sandbox_seller_credits","public.seller_settlements","velnox_marketplace_auth.credentials","velnox_marketplace_auth.sessions"];
 // Independent runtime credentials, no raw table rights, no ability to cross the
 // buyer/provider boundary. Fail closed also if an expected relation or RPC is absent.
-async function scoped(db:IDatabaseClient,role:string,required:string[],forbidden:string[]){
+async function scoped(db:IDatabaseClient,role:string,required:string[],forbidden:string[],optionalForbidden:string[]=[] ){
   try{
     const r=(await db.query<{ok:boolean}>(`WITH functions AS (
       SELECT p.oid,replace(n.nspname||'.'||p.proname||'('||oidvectortypes(p.proargtypes)||')',' ','') AS signature
@@ -45,9 +53,10 @@ async function scoped(db:IDatabaseClient,role:string,required:string[],forbidden
       AND NOT EXISTS(SELECT 1 FROM pg_catalog.pg_roles WHERE rolname=current_user AND (rolsuper OR rolcreaterole OR rolcreatedb OR rolbypassrls OR rolreplication))
       AND NOT EXISTS(SELECT 1 FROM unnest($2::text[]) x(f) LEFT JOIN functions p ON p.signature=x.f WHERE p.oid IS NULL OR NOT has_function_privilege(p.oid,'EXECUTE'))
       AND NOT EXISTS(SELECT 1 FROM unnest($3::text[]) x(f) LEFT JOIN functions p ON p.signature=x.f WHERE p.oid IS NULL OR has_function_privilege(p.oid,'EXECUTE'))
+      AND NOT EXISTS(SELECT 1 FROM unnest($5::text[]) x(f) JOIN functions p ON p.signature=x.f WHERE has_function_privilege(p.oid,'EXECUTE'))
       AND NOT EXISTS(SELECT 1 FROM unnest($4::text[]) x(t) LEFT JOIN relations c ON c.name=x.t WHERE c.oid IS NULL OR
         has_table_privilege(c.oid,'SELECT,INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER') OR
-        has_any_column_privilege(c.oid,'SELECT,INSERT,UPDATE,REFERENCES')) AS ok`,[role,required,forbidden,protectedRelations])).rows[0];
+        has_any_column_privilege(c.oid,'SELECT,INSERT,UPDATE,REFERENCES')) AS ok`,[role,required,forbidden,protectedRelations,optionalForbidden])).rows[0];
     return r?.ok===true;
   }catch{return false;}
 }
@@ -97,14 +106,14 @@ export function createPrimaryCheckoutRoutes(deps:{
   if(u.origin!==privateOrigin||u.search||c.req.header("X-Velnox-Primary-Checkout-Gateway")!=="1")return fail(403,"FORBIDDEN");
   if(surface==="stripe"&&operation==="webhook"){
     if(c.req.method!=="POST")return fail(405,"METHOD_NOT_ALLOWED");
-    if(c.req.header("Authorization")||c.req.header("Cookie")||c.req.header("Origin"))return fail(403,"FORBIDDEN");
+    if(c.req.header("Authorization")||c.req.header("Cookie")||c.req.header("Origin")||c.req.header("X-Velnox-Checkout-Owner"))return fail(403,"FORBIDDEN");
     if(!reconciliationConfigured(env))return fail(503,"CHECKOUT_NOT_READY");
     if(!/^application\/json(?:\s*;|$)/i.test(c.req.header("Content-Type")??""))return fail(415,"VALIDATION_ERROR");
     // Signature is checked over the exact raw request before any DB call.
     const event=await verifyPrimaryStripeWebhook(await c.req.text(),c.req.header("Stripe-Signature"),env.PRIMARY_CHECKOUT_STRIPE_WEBHOOK_SECRET!,env.PRIMARY_CHECKOUT_STRIPE_ACCOUNT!);
     if(!event)return success({testOnly:true,ignored:true});
     const db=reconcilerDb(env);
-    if(!await scoped(db,reconcilerRole,[reconcileFunction],buyerFunctions))return fail(503,"CHECKOUT_NOT_READY");
+    if(!await scoped(db,reconcilerRole,[reconcileFunction],buyerFunctions,[...ownedBuyerFunctions,ownerGuardFunction]))return fail(503,"CHECKOUT_NOT_READY");
     const result=await rpc(db,"public.primary_stripe_reconcile",[event.eventId,event.type,event.batchId,event.sessionId,event.amountSatang,event.currency,event.paymentStatus,event.paymentIntentId]);
     if(result.error)return safeError(result.error);
     if(result.result!=="recorded"&&result.result!=="duplicate")return fail(503,"CHECKOUT_NOT_READY");
@@ -121,17 +130,27 @@ export function createPrimaryCheckoutRoutes(deps:{
     token=/^Bearer ([a-f0-9]{64})$/.exec(c.req.header("Authorization")??"")?.[1];
   }
   if(!token)return fail(401,"UNAUTHORIZED");
+  const owner=c.req.header("X-Velnox-Checkout-Owner");
+  if((surface==="web"||owner!==undefined)&&!/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(owner??""))return fail(400,"VALIDATION_ERROR");
   if(operation==="order"?!buyerConfigured(env):!newCheckoutConfigured(env))return fail(503,"CHECKOUT_NOT_READY");
   const db=buyerDb(env);
-  if(!await scoped(db,buyerRole,buyerFunctions,[reconcileFunction]))return fail(503,"CHECKOUT_NOT_READY");
+  if(!await scoped(db,buyerRole,owner?[...buyerFunctions,...ownedBuyerFunctions]:buyerFunctions,[reconcileFunction],[ownerGuardFunction]))return fail(503,"CHECKOUT_NOT_READY");
   const digest=await hashToken(token);
-  const ready=await rpc(db,buyerRpc+"primary_checkout_buyer_ready",[digest,surface]);
+  // The legacy native bearer path remains compatible. Every browser call
+  // uses only the exact-owner variants, independently rechecked per SQL step.
+  const buyerCall=async(name:string,args:unknown[]=[])=>{
+    const row=await rpc(db,buyerRpc+name+(owner?"_owned":""),owner?[digest,surface,owner,...args]:[digest,surface,...args]);
+    if(owner&&!row.error&&row.owner!==owner)throw Error("Checkout owner not confirmed");
+    return row;
+  };
+  const owned=(data:Record<string,unknown>)=>owner?{...data,owner}:data;
+  const ready=await buyerCall("primary_checkout_buyer_ready");
   if(ready.error)return safeError(ready.error);
   if(ready.buyerReady!==true)return fail(401,"UNAUTHORIZED");
-  if(operation!=="order"&&!await scoped(reconcilerDb(env),reconcilerRole,[reconcileFunction],buyerFunctions))return fail(503,"CHECKOUT_NOT_READY");
+  if(operation!=="order"&&!await scoped(reconcilerDb(env),reconcilerRole,[reconcileFunction],buyerFunctions,[...ownedBuyerFunctions,ownerGuardFunction]))return fail(503,"CHECKOUT_NOT_READY");
   if(operation==="status"){
     if(!await provider(env).ready())return fail(503,"CHECKOUT_NOT_READY");
-    return success({enabled:true,testOnly:true,paymentEnvironment:"stripe_sandbox",currency:"THB",realRatesAvailable:ready.realRatesAvailable===true});
+    return success(owned({enabled:true,testOnly:true,paymentEnvironment:"stripe_sandbox",currency:"THB",realRatesAvailable:ready.realRatesAvailable===true}));
   }
   if(!/^application\/json(?:\s*;|$)/i.test(c.req.header("Content-Type")??""))return fail(415,"VALIDATION_ERROR");
   const raw=await c.req.text();
@@ -141,9 +160,9 @@ export function createPrimaryCheckoutRoutes(deps:{
   }catch{return fail(400,"VALIDATION_ERROR");}
   if(operation==="order"){
     if(Object.keys(input).length!==1||typeof input.batchId!=="string"||!UUID.test(input.batchId))return fail(400,"VALIDATION_ERROR");
-    const row=await rpc(db,buyerRpc+"primary_checkout_batch_status",[digest,surface,input.batchId]);
+    const row=await buyerCall("primary_checkout_batch_status",[input.batchId]);
     if(row.error)return safeError(row.error);
-    const b=batch(row);return b?success(visible(b)):fail(503,"CHECKOUT_NOT_READY");
+    const b=batch(row);return b?success(owned(visible(b))):fail(503,"CHECKOUT_NOT_READY");
   }
   if(input.acceptPaymentTestOnly!==true)return fail(400,"VALIDATION_ERROR");
   if(operation==="quote"){
@@ -152,35 +171,35 @@ export function createPrimaryCheckoutRoutes(deps:{
     // Do not create a quote or stock hold if the payment-only sandbox provider is not ready.
     if(!await provider(env).ready())return fail(503,"CHECKOUT_NOT_READY");
     const q=checked.data;
-    const result=await rpc(db,buyerRpc+"primary_checkout_issue",[digest,surface,q.addressId,q.cartItemIds??null,q.buyNow?.productId??null,q.buyNow?.variantId??null,q.buyNow?.quantity??null,JSON.stringify(q.selections)]);
+    const result=await buyerCall("primary_checkout_issue",[q.addressId,q.cartItemIds??null,q.buyNow?.productId??null,q.buyNow?.variantId??null,q.buyNow?.quantity??null,JSON.stringify(q.selections)]);
     if(result.error)return safeError(result.error);
     if(result.testOnly!==false||result.previewOnly!==false||result.checkoutReady!==true||typeof result.quoteId!=="string"||!UUID.test(result.quoteId)||
       result.currency!=="THB"||typeof result.total!=="string"||!/^\d+\.00$/.test(result.total))return fail(503,"CHECKOUT_NOT_READY");
-    return success({...result,paymentEnvironment:"stripe_sandbox",paymentTestOnly:true});
+    return success(owned({...result,paymentEnvironment:"stripe_sandbox",paymentTestOnly:true}));
   }
   if(Object.keys(input).length!==2||typeof input.quoteId!=="string"||!UUID.test(input.quoteId))return fail(400,"VALIDATION_ERROR");
   const stripe=provider(env);
   if(!await stripe.ready())return fail(503,"CHECKOUT_NOT_READY");
-  const redeemed=await rpc(db,buyerRpc+"primary_checkout_redeem",[digest,surface,input.quoteId]);
+  const redeemed=await buyerCall("primary_checkout_redeem",[input.quoteId]);
   if(redeemed.error)return safeError(redeemed.error);
   if(typeof redeemed.id!=="string"||!UUID.test(redeemed.id))return fail(503,"CHECKOUT_NOT_READY");
   // Refresh authoritative owner-scoped batch state. Never accept caller-provided
   // amount, Stripe session identifier, or redirect URL.
-  const current=await rpc(db,buyerRpc+"primary_checkout_batch_status",[digest,surface,redeemed.id]);
+  const current=await buyerCall("primary_checkout_batch_status",[redeemed.id]);
   if(current.error)return safeError(current.error);
   const b=batch(current);if(!b)return fail(503,"CHECKOUT_NOT_READY");
-  if(b.status!=="reserved"&&b.status!=="open")return success({...visible(b),checkoutUrl:null});
+  if(b.status!=="reserved"&&b.status!=="open")return success(owned({...visible(b),checkoutUrl:null}));
   const opened=await stripe.open(b);
-  if(!opened)return success({...visible(b),checkoutUrl:null});
+  if(!opened)return success(owned({...visible(b),checkoutUrl:null}));
   const url=new URL(opened.url);
   if(url.protocol!=="https:"||url.hostname!=="checkout.stripe.com"||url.port||url.username||url.password||!SESSION.test(opened.sessionId)||
      (b.sessionId!==null&&b.sessionId!==opened.sessionId))return fail(503,"CHECKOUT_NOT_READY");
-  const attached=await rpc(db,buyerRpc+"primary_checkout_attach_session",[digest,surface,b.id,opened.sessionId]);
+  const attached=await buyerCall("primary_checkout_attach_session",[b.id,opened.sessionId]);
   if(attached.error)return safeError(attached.error);
   const fresh=batch(attached);
   if(!fresh||fresh.id!==b.id||fresh.sessionId!==opened.sessionId||fresh.amountSatang!==b.amountSatang)return fail(503,"CHECKOUT_NOT_READY");
   // Only verified persisted open Sandbox sessions produce a hosted payment URL.
-  return success({...visible(fresh),checkoutUrl:fresh.status==="open"?opened.url:null});
+  return success(owned({...visible(fresh),checkoutUrl:fresh.status==="open"?opened.url:null}));
  });
  return app;
 }
