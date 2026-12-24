@@ -1,6 +1,7 @@
 import 'dart:io';
 import 'package:flutter/material.dart';
 import 'mobile_auth.dart';
+import 'primary_password_change.dart';
 import 'catalog.dart';
 import 'public_catalog_image.dart';
 import 'primary_commerce.dart';
@@ -405,6 +406,14 @@ class _MobileAccountButtonState extends State<MobileAccountButton> {
                             PrimaryProfileScreen(ownerId: signedUser['id']!)));
                   },
                   child: const Text('แก้ไขโปรไฟล์')),
+              TextButton(
+                  onPressed: () {
+                    Navigator.pop(dialog, false);
+                    Navigator.of(context).push(MaterialPageRoute(
+                        builder: (_) => PrimaryPasswordChangeScreen(
+                            ownerId: signedUser['id']!)));
+                  },
+                  child: const Text('เปลี่ยนรหัสผ่าน')),
               TextButton(
                   onPressed: () {
                     Navigator.pop(dialog, false);

@@ -15,11 +15,12 @@ class MobileBrowserAuthApi(client: OkHttpClient) : AuthApi {
     private val client = client.newBuilder().cookieJar(CookieJar.NO_COOKIES)
         .followRedirects(false).followSslRedirects(false).retryOnConnectionFailure(false).build()
 
-    private suspend fun <T> request(path: String, body: JSONObject?, access: String? = null, parse: (JSONObject) -> T): ApiResult<T> = withContext(Dispatchers.IO) {
+    private suspend fun <T> request(path: String, body: JSONObject?, access: String? = null, passwordOwner: String? = null, parse: (JSONObject) -> T): ApiResult<T> = withContext(Dispatchers.IO) {
         try {
             val builder = Request.Builder().url("https://velshop.pages.dev/api/mobile-auth/$path")
                 .header("Accept", "application/json").header("Cache-Control", "no-store")
             if (access != null && access.isNotBlank()) builder.header("Authorization", "Bearer $access")
+            if (passwordOwner != null) builder.header("X-Velnox-Password-Owner", passwordOwner)
             if (body != null) builder.post(body.toString().toRequestBody("application/json".toMediaType()))
             else if (path == "provisional/logout") builder.post(ByteArray(0).toRequestBody(null))
             client.newCall(builder.build()).execute().use { response ->
@@ -28,6 +29,8 @@ class MobileBrowserAuthApi(client: OkHttpClient) : AuthApi {
                     return@withContext ApiResult.Error(when {
                     response.code == 400 && errorCode in setOf("BOT_VERIFICATION_FAILED","TURNSTILE_FAILED","TURNSTILE_VERIFICATION_FAILED") -> AuthError.BotVerificationFailed
                     response.code == 400 && path in setOf("provisional/login","provisional/register") -> AuthError.ValidationOrVerification
+                    response.code == 400 && errorCode == "INVALID_CURRENT_PASSWORD" -> AuthError.InvalidCredentials
+                    response.code == 409 && path == "provisional/change-password" -> AuthError.Unauthorized
                     response.code == 400 -> AuthError.Validation
                     response.code == 401 -> if (path.endsWith("login")) AuthError.InvalidCredentials else AuthError.Unauthorized
                     response.code == 403 -> AuthError.AccountDisabled
@@ -67,6 +70,20 @@ class MobileBrowserAuthApi(client: OkHttpClient) : AuthApi {
         // Public flow always uses a genuine challenge. Never inherit the pilot exception.
         if (result is ApiResult.Ok && result.value) return MobileAuthPlan(true, true)
         return MobileAuthPlan(false, true, available = false)
+    }
+
+    override suspend fun passwordChangeAvailable(): Boolean {
+        val result = request("provisional/status", null) { data ->
+            data.opt("enabled") == true && data.opt("accountType") == "marketplace" && data.opt("passwordChange") == true
+        }
+        return result is ApiResult.Ok && result.value
+    }
+
+    override suspend fun changeMarketplacePassword(token: String, owner: String, current: String, next: String): ApiResult<Unit> {
+        if (!token.matches(Regex("^[a-f0-9]{64}$")) || !owner.matches(Regex("^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$"))) return ApiResult.Error(AuthError.Unauthorized)
+        return request("provisional/change-password", JSONObject().put("currentPassword", current).put("newPassword", next), token, owner) { data ->
+            require(data.opt("owner") == owner && data.opt("changed") == true && data.opt("reauthenticate") == true)
+        }
     }
 
     private fun provisionalUser(data: JSONObject): AuthUser {

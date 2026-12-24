@@ -28,7 +28,7 @@ export function createProvisionalAuthRoutes(deps:{
   routes.use("*",bodyLimit({maxSize:4096,onError:()=>reject(413,"VALIDATION_ERROR")}));
   routes.all("/:surface/:operation",async c=>{
     const {surface,operation}=c.req.param();
-    if((surface!=="web"&&surface!=="mobile")||!["status","register","login","me","logout","seller","seller-enroll"].includes(operation)
+    if((surface!=="web"&&surface!=="mobile")||!["status","register","login","me","logout","seller","seller-enroll","change-password"].includes(operation)
       ||c.req.url.includes("?"))return reject(404,"NOT_FOUND");
     if(c.req.method!==(["status","me","seller"].includes(operation)?"GET":"POST"))return reject(405,"METHOD_NOT_ALLOWED");
     if(new URL(c.req.url).origin!==inside||c.req.header("X-Velnox-Provisional-Gateway")!=="1")return reject(403,"FORBIDDEN");
@@ -53,7 +53,8 @@ export function createProvisionalAuthRoutes(deps:{
           AND has_function_privilege(to_regprocedure('velnox_marketplace_auth.my_shop(text,text)'),'EXECUTE')
           AND has_function_privilege(to_regprocedure('velnox_marketplace_auth.test_payment_balance(text,text)'),'EXECUTE')
           AND has_function_privilege(to_regprocedure('velnox_provisional_kdf.bcrypt12(text,text)'),'EXECUTE') AS ready`)).rows[0]?.ready;
-        return ready?ok({enabled:true,turnstileRequired:true,accountType:"marketplace"}):reject(503,"UNAVAILABLE");
+        const passwordChange=ready===true&&(await db.query<{ready:boolean}>(`SELECT coalesce(has_function_privilege(to_regprocedure('velnox_marketplace_auth.change_password(text,text,uuid,text,text)'),'EXECUTE'),false) AS ready`)).rows[0]?.ready===true;
+        return ready?ok({enabled:true,turnstileRequired:true,accountType:"marketplace",...(passwordChange?{passwordChange:true}:{})}):reject(503,"UNAVAILABLE");
       }
       if(operation==="status"){
         const readiness=await db.query<{ready:boolean}>(`SELECT to_regclass('velnox_provisional.accounts') IS NOT NULL
@@ -153,6 +154,28 @@ export function createProvisionalAuthRoutes(deps:{
       const submitted=surface==="mobile"?(c.req.header("Authorization")??"").match(/^Bearer ([0-9a-f]{64})$/)?.[1]??"":
         (c.req.header("Cookie")??"").split(";").map(v=>v.trim()).find(v=>v.startsWith(cookieName+"="))?.slice(cookieName.length+1)??"";
       const token=opaque.test(submitted)?submitted:"";
+      if(operation==="change-password"){
+        if(!primary||!(service instanceof PrimaryMarketplaceAccounts))return reject(503,"UNAVAILABLE");
+        if(!token)return reject(401,"UNAUTHORIZED");
+        const owner=c.req.header("X-Velnox-Password-Owner");
+        if(!/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(owner??"")
+          ||!/^application\/json(?:;|$)/i.test(c.req.header("Content-Type")??""))return reject(400,"VALIDATION_ERROR");
+        const body=await c.req.json().catch(()=>null);
+        if(!body||typeof body!=="object"||Array.isArray(body)||Object.keys(body).length!==2
+         ||typeof body.currentPassword!=="string"||!body.currentPassword||body.currentPassword.length>128
+         ||typeof body.newPassword!=="string"||body.newPassword.length>128||Array.from(body.newPassword).length<8
+         ||!/[A-Za-z]/.test(body.newPassword)||!/[0-9]/.test(body.newPassword)||body.newPassword===body.currentPassword)return reject(400,"VALIDATION_ERROR");
+        const user=await service.account(surface,token);
+        if(!user)return reject(401,"UNAUTHORIZED");
+        if(user.accountId!==owner)return reject(403,"FORBIDDEN");
+        const ip=c.req.header("CF-Connecting-IP");
+        if(!ip||!/^[0-9a-f:.]{3,45}$/i.test(ip))return reject(503,"UNAVAILABLE");
+        if(!await new SqlAuthRateLimiter(db,key).consume("login",ip,"provisional:"+user.email))return reject(429,"RATE_LIMITED");
+        const result=await service.changePassword(surface,token,owner!,body.currentPassword,body.newPassword) as {error?:string;owner?:string;changed?:boolean;reauthenticate?:boolean}|null;
+        if(result?.error){const map:Record<string,number>={UNAUTHORIZED:401,FORBIDDEN:403,INVALID_CURRENT_PASSWORD:400,VALIDATION_ERROR:400,CREDENTIAL_CHANGED:409};return reject(map[result.error]??503,map[result.error]?result.error:"UNAVAILABLE");}
+        if(result?.owner!==owner||result.changed!==true||result.reauthenticate!==true)return reject(503,"UNAVAILABLE");
+        return ok({owner,changed:true,reauthenticate:true},200,surface==="web"?{"Set-Cookie":cookie("",0)}:{});
+      }
       if(operation==="logout"){
         await service.logout(surface,token);
         return ok({},200,surface==="web"?{"Set-Cookie":cookie("",0)}:{});

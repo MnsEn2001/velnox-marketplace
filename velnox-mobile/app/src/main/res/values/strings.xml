@@ -752,4 +752,7 @@
     <string name="checkout_test_payment">Stripe Sandbox เท่านั้น ไม่ตัดเงินจริง</string>
     <string name="wishlist_product_unavailable">สินค้าไม่พร้อมใช้งาน</string>
     <string name="wishlist_view_product">ดูสินค้า</string>
+    <string name="settings_password_reauth">เมื่อบันทึกแล้วจะออกจากระบบทุกอุปกรณ์ กรุณาเข้าสู่ระบบด้วยรหัสผ่านใหม่</string>
+    <string name="settings_password_wrong_current">รหัสผ่านปัจจุบันไม่ถูกต้อง</string>
+    <string name="settings_password_unconfirmed">ยืนยันการเปลี่ยนรหัสผ่านไม่ได้ กรุณาเข้าสู่ระบบอีกครั้ง</string>
 </resources>

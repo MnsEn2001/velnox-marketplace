@@ -1,3 +1,4 @@
+import PrimaryPasswordChange from "@/components/shop/PrimaryPasswordChange";
 import { ShopFooter } from "@/components/shop/ShopFooter";
 import { ShopHeader } from "@/components/shop/ShopHeader";
 import { ProfileImageUpload } from "@/components/shop/ProfileImageUpload";
@@ -295,6 +296,7 @@ function ShopAccountOwner({expectedOwner}:{expectedOwner?:string}) {
                 {saving ? t("account.saving") : t("account.save")}
               </Button>
             </section>
+            {expectedOwner&&<PrimaryPasswordChange key={expectedOwner} owner={expectedOwner}/>}
           </>
         )}
       </main>
