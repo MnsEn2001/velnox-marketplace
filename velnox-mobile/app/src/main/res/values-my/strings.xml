@@ -752,4 +752,7 @@
     <string name="checkout_test_payment">Stripe Sandbox သာဖြစ်ပြီး အမှန်တကယ် ငွေဖြတ်မည်မဟုတ်ပါ။</string>
     <string name="wishlist_product_unavailable">ကုန်ပစ္စည်း မရရှိနိုင်ပါ</string>
     <string name="wishlist_view_product">ကုန်ပစ္စည်းကြည့်ရန်</string>
+    <string name="settings_password_reauth">သိမ်းပြီးပါက စက်အားလုံးမှ ထွက်မည်။ စကားဝှက်အသစ်ဖြင့် ပြန်ဝင်ပါ။</string>
+    <string name="settings_password_wrong_current">လက်ရှိ စကားဝှက် မှားနေသည်။</string>
+    <string name="settings_password_unconfirmed">စကားဝှက်ပြောင်းလဲမှုကို အတည်မပြုနိုင်ပါ။ ပြန်ဝင်ပါ။</string>
 </resources>

@@ -19,6 +19,30 @@ import java.util.Base64
  */
 class AuthRepositoryTest {
 
+    @Test fun passwordChangeRevokesOnlyCapturedSession() = runBlocking {
+        val store = object : SessionStore {
+            private var value:StoredSession?=null
+            override suspend fun read()=value
+            override suspend fun write(session:StoredSession){value=session}
+            override suspend fun clear(){value=null}
+        }
+        val sessions=SessionManager(store)
+        val api=FakeApi()
+        val repo=AuthRepository(api,sessions)
+        val who=AuthUser("fixture","buyer@example.invalid","Buyer","customer")
+        sessions.save(AuthSession("a".repeat(64),who,null,86400,PROVISIONAL_MOBILE_FLAVOR))
+        api.passwordChangeResult=ApiResult.Error(AuthError.InvalidCredentials)
+        assertEquals(false,repo.changeMarketplacePassword("fixture","Old12345","New12345").second)
+        assertEquals("a".repeat(64),sessions.current())
+        api.passwordChangeResult=ApiResult.Ok(Unit)
+        api.duringPasswordChange={sessions.save(AuthSession("b".repeat(64),who,null,86400,PROVISIONAL_MOBILE_FLAVOR))}
+        assertEquals(false,repo.changeMarketplacePassword("fixture","Old12345","New12345").second)
+        assertEquals("b".repeat(64),sessions.current())
+        api.duringPasswordChange=null
+        assertEquals(true,repo.changeMarketplacePassword("fixture","Old12345","New12345").second)
+        assertNull(sessions.current())
+    }
+
     private val user = AuthUser(id = "u-1", email = "a@b.co", name = "Ann", role = "customer")
 
     private class FakeApi : AuthApi {
@@ -27,6 +51,12 @@ class AuthRepositoryTest {
         var meResult: ApiResult<AuthUser> = ApiResult.Error(AuthError.Network)
         var logoutResult: ApiResult<Unit> = ApiResult.Ok(Unit)
 
+        var passwordChangeResult: ApiResult<Unit> = ApiResult.Error(AuthError.Network)
+        var duringPasswordChange: (suspend () -> Unit)? = null
+        override suspend fun changeMarketplacePassword(token: String, owner: String, current: String, next: String): ApiResult<Unit> {
+            duringPasswordChange?.invoke()
+            return passwordChangeResult
+        }
         var loginCalls = 0
         var meCalls = 0
         var logoutCalls = 0

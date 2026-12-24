@@ -16,6 +16,9 @@ interface AuthApi {
         ApiResult.Error(AuthError.ProviderUnavailable)
     suspend fun provisionalRegister(name: String, email: String, password: String, turnstileToken: String): ApiResult<Unit> =
         ApiResult.Error(AuthError.ProviderUnavailable)
+    suspend fun passwordChangeAvailable(): Boolean = false
+    suspend fun changeMarketplacePassword(token: String, owner: String, current: String, next: String): ApiResult<Unit> =
+        ApiResult.Error(AuthError.ProviderUnavailable)
     suspend fun sessionMe(token: String, backendFlavor: String?): ApiResult<AuthUser> = me(token)
     suspend fun sessionLogout(token: String, refreshToken: String?, backendFlavor: String?): ApiResult<Unit> = logout(token, refreshToken)
 

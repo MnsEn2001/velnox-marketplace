@@ -286,7 +286,7 @@ try{
   const nativePrimary=(await primaryMobile.json()).data;
   assert.equal(nativePrimary.user.accountId,primaryRecord.id);
   assert.equal((await call("mobile-auth","me",undefined,{Authorization:"Bearer "+nativePrimary.accessToken})).status,200);
-  const primaryHeaders={Cookie:primaryCookie};
+  const primaryHeaders={Cookie:primaryCookie,"X-Velnox-Commerce-Owner":primaryRecord.id};
   assert.equal((await call("auth","seller-enroll",{name:"Primary Shop",acceptSandboxOnly:true},primaryHeaders)).status,400);
   const realShopResponse=await call("auth","seller-enroll",{name:"Primary Shop",acceptPaymentTestOnly:true},primaryHeaders);
   assert.equal(realShopResponse.status,200);
@@ -339,7 +339,7 @@ try{
   assert.equal(addrResponse.status,201);
   const addr=(await addrResponse.json()).data.item;
   assert.equal((await client.query("SELECT user_id FROM public.addresses WHERE id=$1",[addr.id])).rows[0].user_id,primaryRecord.id);
-  const mobileHeaders={Authorization:"Bearer "+nativePrimary.accessToken};
+  const mobileHeaders={Authorization:"Bearer "+nativePrimary.accessToken,"X-Velnox-Commerce-Owner":primaryRecord.id};
   const nativeAddr=await commerce("mobile-auth","addresses","GET",undefined,mobileHeaders);
   assert.equal((await nativeAddr.json()).data.items[0].id,addr.id);
   assert.equal((await commerce("auth","addresses","GET",undefined,{Cookie:sellerPrimaryCookie})).status,401);

@@ -12,6 +12,40 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class MobileBrowserAuthApiTest {
+    @Test fun passwordChangeUsesExactOwnerAndBearerAndRejectsWrongEcho() = runBlocking {
+        val owner="11111111-1111-4111-8111-111111111111"
+        val token="b".repeat(64)
+        var wrong=false
+        var wrongPassword=false
+        val client=OkHttpClient.Builder().addInterceptor { chain ->
+            val r=chain.request()
+            assertEquals("https",r.url.scheme);assertEquals("velshop.pages.dev",r.url.host)
+            assertNull(r.header("Cookie"));assertNull(r.header("Origin"))
+            val payload=when(r.url.encodedPath) {
+                "/api/mobile-auth/provisional/status" -> """{"enabled":true,"accountType":"marketplace","passwordChange":true}"""
+                "/api/mobile-auth/provisional/change-password" -> {
+                    assertEquals("POST",r.method)
+                    assertEquals("Bearer $token",r.header("Authorization"))
+                    assertEquals(owner,r.header("X-Velnox-Password-Owner"))
+                    val content=JSONObject(Buffer().also { r.body?.writeTo(it) }.readUtf8())
+                    assertEquals(setOf("currentPassword","newPassword"),content.keys().asSequence().toSet())
+                    assertEquals("OldTest123",content.getString("currentPassword"))
+                    assertEquals("NewTest123",content.getString("newPassword"))
+                    """{"owner":"${if(wrong) "22222222-2222-4222-8222-222222222222" else owner}","changed":true,"reauthenticate":true}"""
+                }
+                else -> error("Unexpected route")
+            }
+            val response=if(wrongPassword) """{"success":false,"error":{"code":"INVALID_CURRENT_PASSWORD"}}""" else """{"success":true,"data":$payload}"""
+            Response.Builder().request(r).protocol(Protocol.HTTP_1_1).code(if(wrongPassword)400 else 200).message("fixture").body(response.toResponseBody("application/json".toMediaType())).build()
+        }.build()
+        val api=MobileBrowserAuthApi(client)
+        assertTrue(api.passwordChangeAvailable())
+        assertTrue(api.changeMarketplacePassword(token,owner,"OldTest123","NewTest123") is ApiResult.Ok)
+        wrong=true
+        assertEquals(ApiResult.Error(AuthError.Server),api.changeMarketplacePassword(token,owner,"OldTest123","NewTest123"))
+        wrongPassword=true
+        assertEquals(ApiResult.Error(AuthError.InvalidCredentials),api.changeMarketplacePassword(token,owner,"OldTest123","NewTest123"))
+    }
     private val account = """{"id":"buyer","email":"test@example.invalid","name":"Test","role":"customer"}"""
     private val tokens = """{"accessToken":"access","refreshToken":"refresh","expiresIn":900,"tokenType":"Bearer"}"""
     @Test fun exactOriginNoCookiesAndNativeCredentialTokenShapes() = runBlocking {

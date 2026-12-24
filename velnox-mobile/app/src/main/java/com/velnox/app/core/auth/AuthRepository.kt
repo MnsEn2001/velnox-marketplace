@@ -174,6 +174,17 @@ class AuthRepository(
         }
     }
 
+    suspend fun passwordChangeAvailable(): Boolean = api.passwordChangeAvailable()
+
+    /** Do not clear a replacement session if the account changes while awaiting the API. */
+    suspend fun changeMarketplacePassword(owner: String, current: String, next: String): Pair<ApiResult<Unit>, Boolean> {
+        val session = sessions.currentSession() ?: return ApiResult.Error(AuthError.Unauthorized) to false
+        if (session.backendFlavor != PROVISIONAL_MOBILE_FLAVOR) return ApiResult.Error(AuthError.ProviderUnavailable) to false
+        val result = api.changeMarketplacePassword(session.token, owner, current, next)
+        val clear = result is ApiResult.Ok || (result is ApiResult.Error && result.error == AuthError.Unauthorized)
+        return result to (clear && sessions.clearIfCurrent(session.token))
+    }
+
     suspend fun expireIfCurrent(expectedToken: String): Boolean = sessions.clearIfCurrent(expectedToken)
 
     /** Drop the session locally, then revoke it on the server. Never throws. */

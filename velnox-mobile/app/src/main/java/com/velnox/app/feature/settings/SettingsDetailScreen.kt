@@ -1177,120 +1177,58 @@ fun calculatePasswordStrength(password: String): PasswordStrength {
 
 @Composable
 private fun PasswordPage() {
-    var current by rememberSaveable { mutableStateOf("") }
-    var next by rememberSaveable { mutableStateOf("") }
-    var confirm by rememberSaveable { mutableStateOf("") }
-    var errorMessage by remember { mutableStateOf<String?>(null) }
-    var success by remember { mutableStateOf(false) }
+    val session = LocalSession.current
+    val owner = session.state.user?.takeIf { it.accountType == "marketplace" }?.id
+    var current by remember(owner) { mutableStateOf("") }
+    var next by remember(owner) { mutableStateOf("") }
+    var confirm by remember(owner) { mutableStateOf("") }
+    var errorMessage by remember(owner) { mutableStateOf<String?>(null) }
+    var usable by remember(owner) { mutableStateOf(false) }
+    var busy by remember(owner) { mutableStateOf(false) }
     val context = LocalContext.current
-
-    val strength = remember(next) { calculatePasswordStrength(next) }
-
+    val scope = rememberCoroutineScope()
+    LaunchedEffect(owner) { usable = owner != null && session.passwordChangeAvailable() }
     Text(
-        text = stringResource(R.string.settings_password_body),
-        style = TextXs,
-        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        text = stringResource(if (usable) R.string.settings_password_reauth else R.string.settings_password_body),
+        style = TextXs, color = MaterialTheme.colorScheme.onSurfaceVariant,
     )
+    if (!usable || owner == null) return
+    val valid = current.isNotEmpty() && current.length <= 128 && next.length in 8..128 &&
+        next.any { it in 'A'..'Z' || it in 'a'..'z' } && next.any { it in '0'..'9' } && current != next && next == confirm
     Spacer(Modifier.height(12.dp))
     SectionCard {
-        Column(
-            modifier = Modifier.padding(14.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
-            LabeledField(
-                label = stringResource(R.string.settings_password_current),
-                value = current,
-                placeholder = stringResource(R.string.settings_field_password_placeholder),
-                masked = true,
-                onValueChange = { current = it; errorMessage = null; success = false },
-            )
-            LabeledField(
-                label = stringResource(R.string.settings_password_new),
-                value = next,
-                placeholder = stringResource(R.string.settings_field_password_placeholder),
-                masked = true,
-                onValueChange = { next = it; errorMessage = null; success = false },
-            )
-
-            if (next.isNotEmpty()) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Text(
-                        text = stringResource(strength.labelRes),
-                        style = Text2xs.copy(fontWeight = FontWeight.Medium),
-                        color = when (strength) {
-                            PasswordStrength.Strong -> MaterialTheme.colorScheme.secondary
-                            PasswordStrength.Medium -> VelnoxBrand
-                            else -> MaterialTheme.colorScheme.error
-                        },
-                    )
-                }
-            }
-
-            LabeledField(
-                label = stringResource(R.string.settings_password_confirm),
-                value = confirm,
-                placeholder = stringResource(R.string.settings_field_password_placeholder),
-                masked = true,
-                onValueChange = { confirm = it; errorMessage = null; success = false },
-            )
+        Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            LabeledField(label = stringResource(R.string.settings_password_current), value = current,
+                placeholder = stringResource(R.string.settings_field_password_placeholder), masked = true,
+                onValueChange = { if (!busy) { current = it.take(128); errorMessage = null } })
+            LabeledField(label = stringResource(R.string.settings_password_new), value = next,
+                placeholder = stringResource(R.string.settings_field_password_placeholder), masked = true,
+                onValueChange = { if (!busy) { next = it.take(128); errorMessage = null } })
+            LabeledField(label = stringResource(R.string.settings_password_confirm), value = confirm,
+                placeholder = stringResource(R.string.settings_field_password_placeholder), masked = true,
+                onValueChange = { if (!busy) { confirm = it.take(128); errorMessage = null } })
         }
     }
-
     if (errorMessage != null) {
         Spacer(Modifier.height(8.dp))
-        Text(
-            text = errorMessage ?: "",
-            style = Text2xs,
-            color = MaterialTheme.colorScheme.error,
-        )
+        Text(errorMessage ?: "", style = Text2xs, color = MaterialTheme.colorScheme.error)
     }
-
     Spacer(Modifier.height(14.dp))
-    PrimaryPill(
-        label = stringResource(R.string.settings_save),
-        onClick = {
-            if (current.isBlank()) {
-                errorMessage = context.getString(R.string.settings_password_err_current)
-            } else if (next.length < 8 || !next.any { it.isDigit() } || !next.any { it.isLetter() }) {
-                errorMessage = context.getString(R.string.settings_password_err_length)
-            } else if (next != confirm) {
-                errorMessage = context.getString(R.string.settings_password_err_mismatch)
-            } else {
-                errorMessage = null
-                success = true
-                current = ""
-                next = ""
-                confirm = ""
+    PrimaryPill(label = stringResource(R.string.settings_save),enabled=valid&&!busy,onClick = {
+        if (busy||!valid) return@PrimaryPill
+        val old=current;val updated=next;busy=true;errorMessage=null
+        scope.launch {
+            val result=session.changeMarketplacePassword(owner,old,updated)
+            current="";next="";confirm="";busy=false
+            if(result is com.velnox.app.core.auth.ApiResult.Error) {
+                errorMessage=context.getString(when(result.error){
+                    com.velnox.app.core.auth.AuthError.InvalidCredentials -> R.string.settings_password_wrong_current
+                    com.velnox.app.core.auth.AuthError.RateLimited -> R.string.login_error_rate_limited
+                    else -> R.string.settings_password_unconfirmed
+                })
             }
-        },
-    )
-
-    if (success) {
-        Spacer(Modifier.height(10.dp))
-        Row(
-            modifier = Modifier
-                .clip(Squircle)
-                .background(MaterialTheme.colorScheme.secondaryContainer)
-                .padding(horizontal = 12.dp, vertical = 8.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Icon(
-                imageVector = VelnoxIcons.Check,
-                contentDescription = null,
-                tint = MaterialTheme.colorScheme.secondary,
-                modifier = Modifier.size(14.dp),
-            )
-            Spacer(Modifier.width(6.dp))
-            Text(
-                text = stringResource(R.string.settings_password_success),
-                style = Text2xs,
-                color = MaterialTheme.colorScheme.onSecondaryContainer,
-            )
         }
-    }
+    })
 }
 
 // ------------------------------------------------------------------ security

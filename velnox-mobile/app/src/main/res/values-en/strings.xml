@@ -752,4 +752,7 @@
     <string name="checkout_test_payment">Stripe Sandbox only. No real charge.</string>
     <string name="wishlist_product_unavailable">Product unavailable</string>
     <string name="wishlist_view_product">View product</string>
+    <string name="settings_password_reauth">Saving signs out all devices. Sign in again with the new password.</string>
+    <string name="settings_password_wrong_current">Current password is incorrect.</string>
+    <string name="settings_password_unconfirmed">Unable to confirm the password change. Sign in again.</string>
 </resources>
