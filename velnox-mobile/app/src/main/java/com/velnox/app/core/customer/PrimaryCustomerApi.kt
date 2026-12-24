@@ -48,7 +48,7 @@ class PrimaryCustomerApi(client: OkHttpClient, private val ownerId: () -> String
                 val json = JSONObject(res.body?.string() ?: return@withContext unavailable())
                 require(json.opt("success") == true)
                 val data = json.getJSONObject("data")
-                if(!path.startsWith("checkout/")) require(data.opt("testOnly") == (path=="shipping/test-review"))
+                if(!path.startsWith("checkout/")&&!path.startsWith("test-purchase/")) require(data.opt("testOnly") == (path=="shipping/test-review"))
                 CustomerResult.Ok(parse(data))
             }
         } catch (_: IOException) { CustomerResult.Failed(CustomerError.Network) }
@@ -189,6 +189,21 @@ class PrimaryCustomerApi(client: OkHttpClient, private val ownerId: () -> String
         catch(_:Exception){unavailable()}
     }
 
+    override suspend fun testPurchaseAvailable(token:String)=request(token,"GET","test-purchase/status",parse=PrimaryTestPurchaseCodec::available)
+    override suspend fun testPurchaseIssue(token:String,request:DeliveryPreviewRequest,requestId:String,amount:Long):CustomerResult<PrimaryTestPurchase>{
+        val body=runCatching{PrimaryTestPurchaseCodec.issueBody(request,requestId,amount)}.getOrElse{return rejected()}
+        return this.request(token,"POST","test-purchase/issue",body){PrimaryTestPurchaseCodec.batch(it,null,amount)}
+    }
+    override suspend fun testPurchaseStart(token:String,batch:String,amount:Long):CustomerResult<PrimaryTestPurchase>{
+        if(amount !in 100..99999900||amount%100!=0L)return rejected()
+        val id=runCatching{PrimaryCheckoutCodec.id(batch)}.getOrElse{return rejected()}
+        return request(token,"POST","test-purchase/start",JSONObject().put("batchId",id).put("confirmSimulation",true)){PrimaryTestPurchaseCodec.batch(it,id,amount,true)}
+    }
+    override suspend fun testPurchaseReceipt(token:String,batch:String,amount:Long):CustomerResult<PrimaryTestPurchase>{
+        if(amount !in 100..99999900||amount%100!=0L)return rejected()
+        val id=runCatching{PrimaryCheckoutCodec.id(batch)}.getOrElse{return rejected()}
+        return request(token,"POST","test-purchase/receipt",JSONObject().put("batchId",id)){PrimaryTestPurchaseCodec.batch(it,id,amount)}
+    }
     override suspend fun primaryCheckoutAvailable(token:String)=request(token,"GET","checkout/status",parse=PrimaryCheckoutCodec::available)
     override suspend fun primaryCheckoutQuote(token:String,request:DeliveryPreviewRequest):CustomerResult<PrimaryCheckoutQuote>{
         if(request.testOnly)return rejected()

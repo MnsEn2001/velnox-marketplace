@@ -19,6 +19,9 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.ui.platform.LocalContext
+import com.velnox.app.VelnoxApplication
+import java.util.UUID
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.text.font.FontWeight
 import com.velnox.app.core.catalog.PriceFormat
@@ -33,7 +36,16 @@ import com.velnox.app.ui.theme.TextXs
 
 @Composable
 fun PrimaryDeliveryPreviewScreen(cartIds: List<String>?, buyNow: CheckoutLine?, onBack:()->Unit, onManageAddresses:()->Unit, displayItems:List<CartItem> = emptyList()) {
+    val app=LocalContext.current.applicationContext as VelnoxApplication
+    val owner=app.session.state.user?.id
+    key(owner) { PrimaryDeliveryPreviewContent(cartIds,buyNow,onBack,onManageAddresses,displayItems,owner) }
+}
+@Composable
+private fun PrimaryDeliveryPreviewContent(cartIds:List<String>?,buyNow:CheckoutLine?,onBack:()->Unit,onManageAddresses:()->Unit,displayItems:List<CartItem>,owner:String?){
     val repository = rememberCustomerRepository()
+    val app=LocalContext.current.applicationContext as VelnoxApplication
+    val retryStorage=remember(app){app.getSharedPreferences("primary_test_purchase_retry",android.content.Context.MODE_PRIVATE)}
+
     val locale=LocalConfiguration.current.locales[0]
     val defaultShop=stringResource(R.string.cart_default_shop)
     val groups=displayItems.groupBy{it.storeName?.takeIf(String::isNotBlank)?:defaultShop}.map{ShopOrderGroup(it.key,it.value)}
@@ -55,7 +67,14 @@ fun PrimaryDeliveryPreviewScreen(cartIds: List<String>?, buyNow: CheckoutLine?, 
     var order by remember { mutableStateOf<PrimaryCheckoutOrder?>(null) }
     var paymentBusy by remember { mutableStateOf(false) }
     var paymentError by remember { mutableStateOf(false) }
-    val locked=pending!=null||order!=null||paymentBusy
+    var testReady by remember{mutableStateOf(false)}
+    var testConsent by remember{mutableStateOf<String?>(null)}
+    var testBatch by remember{mutableStateOf<PrimaryTestPurchase?>(null)}
+    val locked=pending!=null||order!=null||paymentBusy||testBatch!=null
+    LaunchedEffect(testDelivery,retry,owner){
+        testReady=false
+        if(testDelivery&&owner!=null)testReady=when(val r=repository.call{api,t->api.testPurchaseAvailable(t)}){is CustomerResult.Ok->r.value;else->false}
+    }
     LaunchedEffect(retry){checkoutReady=when(val result=repository.call{api,t->api.primaryCheckoutAvailable(t)}){is CustomerResult.Ok->result.value;else->false}}
     val addresses=AddressBookState.addresses.toList()
     LaunchedEffect(Unit){AddressBookState.load(repository)}
@@ -81,6 +100,10 @@ fun PrimaryDeliveryPreviewScreen(cartIds: List<String>?, buyNow: CheckoutLine?, 
     val current=finalQuote?.preview?:preview
     val review=primaryCheckoutReview(displayItems,current,busy,error)
     val validTotal=review.total
+    val testAmount=if(testDelivery&&!busy&&error==null)PrimaryTestPurchaseCodec.amount(preview?.total) else null
+    val testRequest=addressId?.let{DeliveryPreviewRequest(it,cartIds,buyNow,choices.map{e->DeliverySelection(e.key,e.value)},true)}
+    val testFingerprint=if(owner!=null&&testRequest!=null&&testAmount!=null)runCatching{PrimaryTestPurchaseCodec.fingerprint(owner,testRequest,testAmount)}.getOrNull() else null
+
     val selectedAddress=addresses.firstOrNull{it.id==addressId}
     val errorText=error?.let { code->stringResource(when(code){
         "NO_DELIVERY_OFFERS","DESTINATION_UNSUPPORTED"->R.string.delivery_no_offers
@@ -97,7 +120,64 @@ fun PrimaryDeliveryPreviewScreen(cartIds: List<String>?, buyNow: CheckoutLine?, 
                     Text(validTotal?.let{PriceFormat.format(it,"THB",locale)}?:stringResource(R.string.common_value_placeholder),style=MaterialTheme.typography.titleLarge.copy(fontWeight=FontWeight.Bold),color=VelnoxBrand)
                 }
             }
-            if(checkoutReady&&!testDelivery){
+            if(testDelivery&&(testReady||testBatch!=null)&&pending==null&&order==null){
+                Text("ขนส่งจำลอง · Stripe Sandbox · ไม่ตัดเงินจริง ไม่จัดส่งสินค้า",style=TextXs)
+                if(testBatch==null)Row(verticalAlignment=Alignment.CenterVertically){
+                    Checkbox(checked=testConsent!=null&&testConsent==testFingerprint,onCheckedChange={testConsent=if(it)testFingerprint else null},enabled=!paymentBusy&&testFingerprint!=null)
+                    Text("ยืนยันยอดชำระเงินทดสอบ",style=TextXs)
+                }
+                testBatch?.let{b->
+                    Text("รายการทดสอบ: "+when(b.status){"paid"->"ชำระเงินทดสอบสำเร็จ";"open"->"รอชำระเงิน";"processing"->"กำลังตรวจสอบ";"expired"->"หมดอายุ";"failed"->"ไม่สำเร็จ";else->"สร้างรายการแล้ว"}+" · ฿"+b.amountSatang/100,style=TextXs)
+                }
+                if(paymentError)Text("ยังไม่สามารถตรวจสอบรายการทดสอบได้ กรุณาลองรายการเดิมอีกครั้ง",style=TextXs,color=MaterialTheme.colorScheme.error)
+                if(testBatch?.status=="open"&&testReady)OutlinedButton(onClick={
+                    val prior=testBatch
+                    if(paymentBusy||prior==null||owner==null||app.session.state.user?.id!=owner)return@OutlinedButton
+                    paymentBusy=true;paymentError=false
+                    scope.launch{
+                        try{
+                            val next=repository.call{api,t->api.testPurchaseStart(t,prior.id,prior.amountSatang)}
+                            if(next is CustomerResult.Ok&&app.session.state.user?.id==owner){
+                                testBatch=next.value
+                                next.value.url?.let{runCatching{uri.openUri(it)}.onFailure{paymentError=true}}
+                            }else paymentError=true
+                        }finally{paymentBusy=false}
+                    }
+                },enabled=!paymentBusy,modifier=Modifier.fillMaxWidth()){Text("เปิดหน้าชำระเงินทดสอบเดิม")}
+                Button(onClick={
+                    if(paymentBusy||owner==null||app.session.state.user?.id!=owner)return@Button
+                    val prior=testBatch
+                    if(prior==null&&(!testReady||testConsent==null||testConsent!=testFingerprint||testAmount==null||testRequest==null))return@Button
+                    paymentBusy=true;paymentError=false
+                    scope.launch{
+                        try{
+                            if(prior!=null){
+                                val r=repository.call{api,t->api.testPurchaseReceipt(t,prior.id,prior.amountSatang)}
+                                if(app.session.state.user?.id==owner&&r is CustomerResult.Ok)testBatch=r.value else paymentError=true
+                            }else{
+                                val fingerprint=requireNotNull(testFingerprint)
+                                val amount=requireNotNull(testAmount)
+                                val request=requireNotNull(testRequest)
+                                val key="request."+fingerprint
+                                val requestId=retryStorage.getString(key,null)?:UUID.randomUUID().toString().also{
+                                    check(retryStorage.edit().putString(key,it).commit())
+                                }
+                                val outcome=repository.call{api,t->api.testPurchaseIssue(t,request,requestId,amount)}
+                                if(outcome !is CustomerResult.Ok||app.session.state.user?.id!=owner){paymentError=true;return@launch}
+                                val batch=outcome.value
+                                if(batch.status in setOf("reserved","open")){
+                                    val started=repository.call{api,t->api.testPurchaseStart(t,batch.id,amount)}
+                                    if(started !is CustomerResult.Ok||app.session.state.user?.id!=owner){paymentError=true;return@launch}
+                                    testBatch=started.value
+                                    started.value.url?.let{runCatching{uri.openUri(it)}.onFailure{paymentError=true}}
+                                }else testBatch=batch
+                            }
+                        }catch(_:Exception){paymentError=true}finally{paymentBusy=false}
+                    }
+                },enabled=!busy&&!paymentBusy&&(testBatch!=null||(testReady&&testFingerprint!=null&&testConsent==testFingerprint)),modifier=Modifier.fillMaxWidth()){
+                    Text(if(testBatch!=null)"ตรวจสอบสถานะรายการทดสอบ" else "ชำระเงินทดสอบ (ไม่จัดส่งจริง)")
+                }
+            }else if(checkoutReady&&!testDelivery){
                 Row(verticalAlignment=Alignment.CenterVertically){Checkbox(checked=consent,onCheckedChange={consent=it},enabled=!paymentBusy);Text("Stripe Sandbox เท่านั้น ไม่ตัดเงินจริง")}
                 order?.let{Text("สถานะคำสั่งซื้อ: "+it.status+" · ฿"+it.amountSatang/100)}
                 if(paymentError)Text("ยังไม่สามารถตรวจสอบรายการนี้ได้ กรุณาลองรายการเดิมอีกครั้ง",color=MaterialTheme.colorScheme.error)
@@ -147,8 +227,8 @@ fun PrimaryDeliveryPreviewScreen(cartIds: List<String>?, buyNow: CheckoutLine?, 
                 SectionCard(modifier=Modifier.fillMaxWidth()){
                     Column(Modifier.padding(14.dp),verticalArrangement=Arrangement.spacedBy(8.dp)){
                         Text(stringResource(R.string.checkout_choose_carrier),style=TextXs.copy(fontWeight=FontWeight.SemiBold))
-                        Row(verticalAlignment=Alignment.CenterVertically){Checkbox(checked=testDelivery,onCheckedChange={testDelivery=it;choices=emptyMap();shops=emptyList();preview=null;finalQuote=null;consent=false},enabled=!locked&&!busy);Text("ใช้ค่าขนส่งจำลองเพื่อทดสอบเท่านั้น",style=TextXs)}
-                        if(testDelivery)Text("ไม่มีการส่งสินค้าจริง และยังไม่เปิดชำระเงินด้วยเรตจำลอง",style=TextXs,color=MaterialTheme.colorScheme.error)
+                        Row(verticalAlignment=Alignment.CenterVertically){Checkbox(checked=testDelivery,onCheckedChange={testDelivery=it;choices=emptyMap();shops=emptyList();preview=null;finalQuote=null;consent=false;testConsent=null;paymentError=false},enabled=!locked&&!busy);Text("ใช้ค่าขนส่งจำลองเพื่อทดสอบเท่านั้น",style=TextXs)}
+                        if(testDelivery)Text(if(testReady)"ไม่มีการส่งสินค้าจริง ชำระเงินทดสอบเท่านั้น" else "ไม่มีการส่งสินค้าจริง และยังไม่เปิดชำระเงินด้วยเรตจำลอง",style=TextXs,color=MaterialTheme.colorScheme.error)
                         Text(stringResource(R.string.delivery_preview_notice),style=Text2xs,color=MaterialTheme.colorScheme.onSurfaceVariant)
                         if(busy)LinearProgressIndicator(Modifier.fillMaxWidth())
                         if(errorText!=null)Text(errorText,style=TextXs,color=MaterialTheme.colorScheme.error)
@@ -176,7 +256,7 @@ fun PrimaryDeliveryPreviewScreen(cartIds: List<String>?, buyNow: CheckoutLine?, 
                 SectionCard(modifier=Modifier.fillMaxWidth()){
                     Column(Modifier.padding(14.dp),verticalArrangement=Arrangement.spacedBy(8.dp)){
                         Text(stringResource(R.string.checkout_payment_method),style=TextXs.copy(fontWeight=FontWeight.SemiBold))
-                        Text(stringResource(if(checkoutReady&&!testDelivery)R.string.checkout_test_payment else R.string.delivery_payment_unavailable),style=TextXs,color=MaterialTheme.colorScheme.onSurfaceVariant)
+                        Text(stringResource(if((checkoutReady&&!testDelivery)||(testReady&&testDelivery))R.string.checkout_test_payment else R.string.delivery_payment_unavailable),style=TextXs,color=MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                 }
             }

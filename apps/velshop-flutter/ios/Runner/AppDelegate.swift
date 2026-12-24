@@ -2,6 +2,7 @@ import Flutter
 import UIKit
 import WebKit
 import CoreFoundation
+import CryptoKit
 
 @main
 @objc class AppDelegate: FlutterAppDelegate {
@@ -411,7 +412,7 @@ private final class QAMobileAuth: NSObject, UIImagePickerControllerDelegate, UIN
     var expectedAmount: Int?
     var expectedBatch: String?
     switch operation {
-      case "deliveryPreview", "deliveryReview", "testDeliveryReview", "checkoutQuote":
+      case "deliveryPreview", "deliveryReview", "testDeliveryReview", "checkoutQuote", "testPurchaseIssue":
         guard let address = id(args["addressId"]),
           let selections = args["selections"] as? [[String:Any]], selections.count <= 100 else { unavailable(result); return }
         var selected:[[String:String]] = []
@@ -428,14 +429,21 @@ private final class QAMobileAuth: NSObject, UIImagePickerControllerDelegate, UIN
         } else if let item=args["buyNow"] as? [String:Any] {
           guard let product=id(item["productId"]),let quantity=item["quantity"] as? Int,(1...99).contains(quantity) else { unavailable(result); return }
           var line:[String:Any]=["productId":product,"quantity":quantity]
-          if let variant=item["variantId"] { guard let v=id(variant) else { unavailable(result); return };line["variantId"]=v }
+          if let variant=item["variantId"], !(variant is NSNull) { guard let v=id(variant) else { unavailable(result); return };line["variantId"]=v }
           quote["buyNow"]=line
         } else { unavailable(result);return }
         if operation == "checkoutQuote" {
           guard self.exactBool(args["acceptPaymentTestOnly"],true) else { unavailable(result);return }
           quote["acceptPaymentTestOnly"]=true
         }
-        path=operation == "checkoutQuote" ? "checkout/quote" : operation == "deliveryReview" ? "shipping/review" : operation == "testDeliveryReview" ? "shipping/test-review" : "shipping/quote";method="POST";body=quote
+        if operation == "testPurchaseIssue" {
+          guard id(args["ownerId"]) != nil,self.exactBool(args["confirmSimulation"],true),!selected.isEmpty,
+            let amount=args["confirmedAmountSatang"] as? Int,amount>=100,amount<=99999900,amount%100==0 else {unavailable(result);return}
+          expectedAmount=amount
+          quote["selections"]=selected.sorted{($0["shopId"] ?? "") < ($1["shopId"] ?? "")}
+          quote["confirmSimulation"]=true;quote["confirmedAmountSatang"]=amount
+        }
+        path=operation == "testPurchaseIssue" ? "test-purchase/issue" : operation == "checkoutQuote" ? "checkout/quote" : operation == "deliveryReview" ? "shipping/review" : operation == "testDeliveryReview" ? "shipping/test-review" : "shipping/quote";method="POST";body=quote
       case "primaryOrders":
         guard id(args["ownerId"]) != nil else { unavailable(result);return }
         if let value=args["cursor"] { guard let cursor=id(value) else { unavailable(result);return };path="orders?cursor="+cursor }
@@ -443,6 +451,16 @@ private final class QAMobileAuth: NSObject, UIImagePickerControllerDelegate, UIN
       case "primaryOrder":
         guard id(args["ownerId"]) != nil,let order=id(args["id"]) else { unavailable(result);return }
         path="orders/"+order
+      case "testPurchaseStatus": path="test-purchase/status"
+      case "testPurchaseStart", "testPurchaseReceipt":
+        guard id(args["ownerId"]) != nil,let batch=id(args["batchId"]),let amount=args["expectedAmountSatang"] as? Int,
+          amount>=100,amount<=99999900,amount%100==0 else {unavailable(result);return}
+        expectedBatch=batch;expectedAmount=amount
+        if operation == "testPurchaseStart" {
+          guard self.exactBool(args["confirmSimulation"],true) else {unavailable(result);return}
+          path="test-purchase/start";body=["batchId":batch,"confirmSimulation":true]
+        }else{path="test-purchase/receipt";body=["batchId":batch]}
+        method="POST"
       case "checkoutStatus": path="checkout/status"
       case "checkoutStart":
         guard self.exactBool(args["acceptPaymentTestOnly"],true),let quote=id(args["quoteId"]),
@@ -490,7 +508,33 @@ private final class QAMobileAuth: NSObject, UIImagePickerControllerDelegate, UIN
       }
       let orderRead = operation == "primaryOrders" || operation == "primaryOrder"
       if orderRead && owner["id"] != id(args["ownerId"]) { self.busy=false;self.unavailable(result);return }
-      self.request("provisional/commerce/" + path, body: body, bearer: t.access, method: method) { status, data in
+      let testPurchase=path.hasPrefix("test-purchase/")
+      var requestBody=body
+      if testPurchase {
+        guard self.tokens?.access==t.access,let ownerId=id(owner["id"]),
+          operation=="testPurchaseStatus" || ownerId==id(args["ownerId"]) else {self.busy=false;self.unavailable(result);return}
+        if operation=="testPurchaseIssue" {
+          guard var input=body,let bytes=try? JSONSerialization.data(withJSONObject:["owner":ownerId,"input":input],options:[.sortedKeys]) else {self.busy=false;self.unavailable(result);return}
+          let digest=SHA256.hash(data:bytes).map{String(format:"%02x",$0)}.joined()
+          // Store only the opaque request ID in app-private storage; persist
+          // atomically before issuing an external request, fail closed on corruption.
+          do {
+            let dir=try FileManager.default.url(for:.applicationSupportDirectory,in:.userDomainMask,appropriateFor:nil,create:true).appendingPathComponent("VelnoxTestPurchase",isDirectory:true)
+            try FileManager.default.createDirectory(at:dir,withIntermediateDirectories:true)
+            let file=dir.appendingPathComponent(digest)
+            let requestId:String
+            if FileManager.default.fileExists(atPath:file.path) {
+              guard let stored=id(try String(contentsOf:file,encoding:.utf8)) else{self.busy=false;self.unavailable(result);return}
+              requestId=stored
+            }else{
+              requestId=UUID().uuidString.lowercased()
+              try Data(requestId.utf8).write(to:file,options:[.atomic,.completeFileProtectionUnlessOpen])
+            }
+            input["requestId"]=requestId;requestBody=input
+          }catch{self.busy=false;self.unavailable(result);return}
+        }
+      }
+      self.request("provisional/commerce/" + path, body: requestBody, bearer: t.access, method: method) { status, data in
         self.busy = false
         if status == 401 { self.tokens = nil }
         if (path == "shipping/quote" || path == "shipping/review" || path == "shipping/test-review") && status != 200 {
@@ -517,6 +561,32 @@ private final class QAMobileAuth: NSObject, UIImagePickerControllerDelegate, UIN
           let clean=items.compactMap(sanitize)
           guard clean.count==items.count, data["nextCursor"] is NSNull || id(data["nextCursor"]) != nil else{self.unavailable(result);return}
           result(["testOnly":false,"ownerId":ownerId,"items":clean,"nextCursor":data["nextCursor"] ?? NSNull()]);return
+        }
+        if testPurchase {
+          guard self.exactBool(data["testOnly"],true),self.exactBool(data["fulfillable"],false),
+            data["shippingEnvironment"] as? String=="simulation",data["paymentEnvironment"] as? String=="stripe_sandbox",
+            data["currency"] as? String=="THB",let ownerId=id(owner["id"]) else {self.unavailable(result);return}
+          var safe:[String:Any]=["testOnly":true,"fulfillable":false,"shippingEnvironment":"simulation","paymentEnvironment":"stripe_sandbox","currency":"THB","ownerId":ownerId]
+          if operation=="testPurchaseStatus" {
+            guard self.exactBool(data["enabled"],true) else{self.unavailable(result);return}
+            safe["enabled"]=true;result(safe);return
+          }
+          guard let batch=id(data["id"]),let amount=data["amountSatang"] as? Int,amount==expectedAmount,
+            expectedBatch==nil||batch==expectedBatch,let state=data["status"] as? String,
+            ["reserved","open","processing","paid","expired","failed"].contains(state),
+            let expires=data["expiresAt"] as? String,!expires.isEmpty else {self.unavailable(result);return}
+          safe["id"]=batch;safe["amountSatang"]=amount;safe["status"]=state;safe["expiresAt"]=expires
+          if let address=data["checkoutUrl"] as? String {
+            guard operation=="testPurchaseStart",state=="open",let url=URL(string:address),url.scheme=="https",url.host=="checkout.stripe.com",url.port==nil,url.user==nil,url.password==nil else {self.unavailable(result);return}
+            self.busy=true
+            UIApplication.shared.open(url,options:[:]){opened in
+              self.busy=false
+              if opened && self.tokens?.access==t.access{result(safe)}else{self.unavailable(result)}
+            }
+            return
+          }
+          guard data["checkoutUrl"]==nil || data["checkoutUrl"] is NSNull else {self.unavailable(result);return}
+          result(safe);return
         }
         if path == "checkout/status" {
           guard self.exactBool(data["testOnly"],true), data["paymentEnvironment"] as? String == "stripe_sandbox",

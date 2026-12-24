@@ -70,6 +70,35 @@ void main() {
             .containsKey('checkoutUrl'),
         false);
   });
+  test('test purchase is isolated, exact owner and amount', () {
+    final value = {
+      'id': id,
+      'amountSatang': 14300,
+      'testOnly': true,
+      'currency': 'THB',
+      'paymentEnvironment': 'stripe_sandbox',
+      'shippingEnvironment': 'simulation',
+      'fulfillable': false,
+      'ownerId': shop,
+      'status': 'paid',
+      'expiresAt': '2030-01-01T00:00:00Z',
+      'enabled': true
+    };
+    expect(testPurchaseReady(value), true);
+    expect(testPurchaseReady({...value, 'fulfillable': true}), false);
+    expect(verifyTestPurchase(value, shop, 14300, batch: id)['status'], 'paid');
+    expect(() => verifyTestPurchase(value, id, 14300), throwsFormatException);
+    expect(() => verifyTestPurchase(value, shop, 14400), throwsFormatException);
+    expect(
+        () => verifyTestPurchase({...value, 'fulfillable': true}, shop, 14300),
+        throwsFormatException);
+    expect(
+        () => verifyTestPurchase(
+            {...value, 'checkoutUrl': 'https://checkout.stripe.com/'},
+            shop,
+            14300),
+        throwsFormatException);
+  });
   test('rejects fabricated and payable quotes', () {
     expect(verifyDeliveryPreview(response(true), {shop: offer})['total'],
         '143.00');
@@ -144,6 +173,106 @@ void main() {
     expect(ops.where((v) => v != 'checkoutStatus').toList(),
         ['addresses', 'deliveryReview', 'deliveryReview']);
     expect(ops.where((v) => v == 'checkoutStatus').length, 1);
+  });
+  testWidgets('simulated shipping uses only isolated test purchase and receipt',
+      (tester) async {
+    final calls = <String>[];
+    final testBatch = {
+      'id': shop,
+      'amountSatang': 14300,
+      'testOnly': true,
+      'currency': 'THB',
+      'paymentEnvironment': 'stripe_sandbox',
+      'shippingEnvironment': 'simulation',
+      'fulfillable': false,
+      'ownerId': id,
+      'status': 'reserved',
+      'expiresAt': '2030-01-01T00:00:00Z'
+    };
+    messenger.setMockMethodCallHandler(MobileAuth.channel, (c) async {
+      final a = Map<String, dynamic>.from(c.arguments as Map),
+          op = a['operation'] as String;
+      calls.add(op);
+      if (op == 'addresses')
+        return {
+          'testOnly': false,
+          'items': [
+            {
+              'id': id,
+              'recipientName': 'Buyer',
+              'line1': 'Test',
+              'province': 'Bangkok'
+            }
+          ]
+        };
+      if (op == 'deliveryReview') return response(false);
+      if (op == 'checkoutStatus')
+        return {...testBatch, 'enabled': false, 'realRatesAvailable': false};
+      if (op == 'testDeliveryReview') {
+        final selected = (a['selections'] as List).isNotEmpty;
+        final result = response(selected);
+        result['testOnly'] = true;
+        result['shippingEnvironment'] = 'simulation';
+        ((result['shops'] as List).first['options'] as List).first['testOnly'] =
+            true;
+        return result;
+      }
+      if (op == 'testPurchaseStatus') return {...testBatch, 'enabled': true};
+      if (op == 'testPurchaseIssue') {
+        expect(a['ownerId'], id);
+        expect(a['confirmSimulation'], true);
+        expect(a['confirmedAmountSatang'], 14300);
+        return testBatch;
+      }
+      if (op == 'testPurchaseStart') {
+        expect(a['batchId'], shop);
+        expect(a['confirmSimulation'], true);
+        expect(a['expectedAmountSatang'], 14300);
+        return {...testBatch, 'status': 'processing'};
+      }
+      if (op == 'testPurchaseReceipt') return {...testBatch, 'status': 'paid'};
+      throw StateError(op);
+    });
+    await tester.pumpWidget(
+        const MaterialApp(home: DeliveryPreviewScreen(cartIds: [id])));
+    await tester.pumpAndSettle();
+    final toggle = find.widgetWithText(
+        CheckboxListTile, 'ใช้ค่าขนส่งจำลองเพื่อทดสอบเท่านั้น');
+    await tester.ensureVisible(toggle);
+    await tester.tap(toggle);
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(find.text('Carrier · Standard'));
+    await tester.tap(find.text('Carrier · Standard'));
+    await tester.pumpAndSettle();
+    final pay =
+        find.widgetWithText(FilledButton, 'ชำระเงินทดสอบ (ไม่จัดส่งจริง)');
+    await tester.ensureVisible(pay);
+    expect(tester.widget<FilledButton>(pay).onPressed, isNull);
+    final consent =
+        find.widgetWithText(CheckboxListTile, 'ยืนยันยอดชำระเงินทดสอบ');
+    await tester.ensureVisible(consent);
+    await tester.tap(consent);
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(pay);
+    await tester.tap(pay);
+    await tester.pumpAndSettle();
+    final receipt =
+        find.widgetWithText(FilledButton, 'ตรวจสอบสถานะรายการทดสอบ');
+    await tester.ensureVisible(receipt);
+    await tester.tap(receipt);
+    await tester.pumpAndSettle();
+    expect(
+        find.text('รายการทดสอบ: ชำระเงินทดสอบสำเร็จ · ฿143'), findsOneWidget);
+    expect(calls.where((op) => op.startsWith('testPurchase')).toList(), [
+      'testPurchaseStatus',
+      'testPurchaseIssue',
+      'testPurchaseStart',
+      'testPurchaseReceipt'
+    ]);
+    expect(
+        calls.where((op) =>
+            ['checkoutStart', 'checkoutOrder', 'checkoutQuote'].contains(op)),
+        isEmpty);
   });
   testWidgets('old live gateway fallback remains read-only and blocked',
       (tester) async {
