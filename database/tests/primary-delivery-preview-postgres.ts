@@ -18,7 +18,7 @@ const client=new pg.Client({host:"127.0.0.1",port,user:"velnox_qa",database:"pos
 await client.connect();
 try{
  for(const sql of ["0001_identity.sql","0002_marketplace_core.sql","0003_commerce_core.sql","0004_payment_ledger.sql",
- "0010_identity_verification_limits.sql","0011_buyer_shipping.sql","0024_provisional_buyer_accounts.sql","0033_primary_marketplace_accounts.sql","0039_primary_delivery_preview.sql","0050_primary_delivery_review.sql","0052_primary_test_delivery_preview.sql","0060_primary_delivery_expected_owner.sql"])
+ "0010_identity_verification_limits.sql","0011_buyer_shipping.sql","0024_provisional_buyer_accounts.sql","0033_primary_marketplace_accounts.sql","0036_primary_buyer_cart_address.sql","0039_primary_delivery_preview.sql","0050_primary_delivery_review.sql","0052_primary_test_delivery_preview.sql","0060_primary_delivery_expected_owner.sql","0066_primary_variant_selection_required.sql"])
   await client.query(readFileSync((process.env.LINEAGE==="worker"?"workers/api/migrations/":"database/clean-migrations/")+sql,"utf8"));
  const db:IDatabaseClient={async query<T>(sql:string,params?:unknown[]){
   const r=await client.query(sql,params);return {rows:r.rows as T[],rowCount:r.rowCount??0};
@@ -131,6 +131,25 @@ try{
  // Existing primary pricing engine independently agrees using the same real fixture.
  const comparison=await new BuyerShippingService(db,false).quote(a.id,selection);
  assert.equal(comparison.total,selected.total);assert.equal(comparison.discount,selected.discount);
+ // Variant-backed products must not be payable at base price or bypass variant stock.
+ const vp=randomUUID(),variant=randomUUID();
+ await client.query("INSERT INTO public.products(id,shop_id,category_id,name,slug,price,status,total_quantity) VALUES($1,$2,'00000000-0000-0000-0000-000000000001','Variant fixture',$1::uuid::text,10000,'published',4)",[vp,shop]);
+ await client.query("INSERT INTO public.product_variants(id,product_id,name,sku,price,stock) VALUES($1,$2,'Blue / M','BLUE-M',14500,4)",[variant,vp]);
+ const digest=await hashToken(a.web);
+ const add=async(v:string|null)=>(await client.query("SELECT velnox_marketplace_auth.buyer_cart_add($1,$2,'web','marketplace',$3,$4,1) data",[digest,a.id,vp,v])).rows[0].data;
+ assert.equal((await add(null)).error,"PRODUCT_UNAVAILABLE");
+ const added=await add(variant);assert.equal(added.items.find((x:any)=>x.id===added.id).priceSnapshot,145);
+ const stale=(await client.query("INSERT INTO public.cart_items(cart_id,product_id,quantity) VALUES($1,$2,1) RETURNING id",[cart,vp])).rows[0].id;
+ const listed=(await client.query("SELECT velnox_marketplace_auth.buyer_cart($1,$2,'web','marketplace') data",[digest,a.id])).rows[0].data.items;
+ assert.equal(listed.find((x:any)=>x.id===stale).eligible,false);
+ // Use the actual SQL contracts to verify the same revalidation with and without a cart.
+ const preview=async(c:string[]|null,p:string|null,v:string|null)=>(await client.query("SELECT velnox_marketplace_auth.primary_delivery_review($1,'web',$2,$3,$4,$5,$6,'[]'::jsonb) data",[digest,a.address,c,p,v,p?1:null])).rows[0].data;
+ assert.equal((await preview(null,vp,null)).error,"CART_CHANGED");
+ assert.equal((await preview([stale],null,null)).error,"CART_CHANGED");
+ assert.equal((await preview(null,vp,variant)).subtotal,"145.00");
+ assert.equal((await preview([added.id],null,null)).subtotal,"145.00");
+ assert.equal((await client.query("SELECT velnox_marketplace_auth.primary_test_delivery_preview($1,'web',$2,NULL,$3,NULL,1,'[]'::jsonb) data",[digest,a.address,vp])).rows[0].data.error,"CART_CHANGED");
+ assert.equal((await client.query("SELECT velnox_marketplace_auth.buyer_cart_remove($1,$2,'web','marketplace',$3) data",[digest,a.id,stale])).rows[0].data.items.some((x:any)=>x.id===stale),false);
  await client.query("CREATE ROLE delivery_preview_api");
  await client.query("GRANT USAGE ON SCHEMA velnox_marketplace_auth TO delivery_preview_api");
  await client.query("GRANT EXECUTE ON FUNCTION velnox_marketplace_auth.primary_delivery_preview(text,text,uuid,uuid[],uuid,uuid,int,jsonb),velnox_marketplace_auth.primary_delivery_review(text,text,uuid,uuid[],uuid,uuid,int,jsonb),velnox_marketplace_auth.primary_test_delivery_preview(text,text,uuid,uuid[],uuid,uuid,int,jsonb),velnox_marketplace_auth.primary_delivery_preview_owned(text,text,uuid,text,uuid,uuid[],uuid,uuid,int,jsonb) TO delivery_preview_api");
