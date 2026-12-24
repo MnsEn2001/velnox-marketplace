@@ -1,3 +1,4 @@
+import {cartAddMessage} from "@/lib/cart-add-result";
 import {useWishlist} from "@/lib/primary-wishlist";
 import { publicOnly } from "@velnox/shared/lib/public-catalog";
 import { ProductCard } from "@/components/shop/ProductCard";
@@ -770,12 +771,14 @@ export default function ShopProducts() {
                   });
                   navigate(`/products/${product.id}`);
                 }}
-                onAddToCart={(product) => {
+                onAddToCart={async (product) => {
+                  if(window.location.origin==="https://velshop.pages.dev"){navigate(`/products/${product.id}`);return;}
                   const available = product.inventory?.available ?? product.inventory?.quantity ?? 0;
-                  add(
+                  const result=await add(
                     { id: product.id, name: product.name, unit: product.unit, price: product.price, stock: available },
                     1,
                   );
+                  if(!result.ok){toast.error(t(cartAddMessage(result)));return;}
                   toast.success(t("cart.added"));
                 }}
                 wishlistIds={wishlistIds}

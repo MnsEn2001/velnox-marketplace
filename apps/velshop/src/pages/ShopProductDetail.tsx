@@ -1,3 +1,4 @@
+import {cartAddMessage} from "@/lib/cart-add-result";
 import {withFlatProductVariants} from "@/lib/flat-product-variants";
 import {useWishlist} from "@/lib/primary-wishlist";
 import { ShopHeader } from "@/components/shop/ShopHeader";
@@ -949,7 +950,7 @@ export default function ShopProductDetail() {
     };
   }, [product, selectedVariant, sheetQty, displayPrice, displayStock, cartImageUrl, selectedSummary]);
 
-  const handleSheetAction = useCallback((action: PendingAction) => {
+  const handleSheetAction = useCallback(async (action: PendingAction) => {
     setPendingAction(action);
     // Trigger the same validation + execution as direct buttons
     if (!product) return;
@@ -969,12 +970,13 @@ export default function ShopProductDetail() {
     if(outOfStock||sheetQty>displayStock){toast.error(t("productDetail.outOfStockDesc"));return;}
     // Execute action
     if (action === "cart") {
-      add({
+      const result=await add({
         id: product.id, name: product.name, unit: product.unit,
         price: displayPrice, stock: displayStock,
         variantId: selectedVariant?.id ?? null,
         imageUrl: cartImageUrl,
       }, sheetQty);
+      if(!result.ok){toast.error(t(cartAddMessage(result)));return;}
       fly(addBtnRef.current);
       // Close the option sheet FIRST, then confirm in the middle of the screen:
       // the customer sees the sheet collapse and the acknowledgement in one
@@ -998,7 +1000,7 @@ export default function ShopProductDetail() {
     }
   }, [product, isAuthenticated, navigate, outOfStock, optionGroups, selectedOptions,selectedVariant,displayStock, add, buyNowState, sheetQty, fly, t]);
 
-  const handleSheetConfirm = useCallback(() => {
+  const handleSheetConfirm = useCallback(async () => {
     if (!product || !pendingAction) return;
     // Validate required options
     const missing = optionGroups
@@ -1010,12 +1012,13 @@ export default function ShopProductDetail() {
     }
     if(outOfStock||sheetQty>displayStock){toast.error(t("productDetail.outOfStockDesc"));return;}
     if (pendingAction === "cart") {
-      add({
+      const result=await add({
         id: product.id, name: product.name, unit: product.unit,
         price: displayPrice, stock: displayStock,
         variantId: selectedVariant?.id ?? null,
         imageUrl: cartImageUrl,
       }, sheetQty);
+      if(!result.ok){toast.error(t(cartAddMessage(result)));return;}
       fly(addBtnRef.current);
       // The sheet must CLOSE on success — leaving it open made the add look
       // like it had not gone through. Close first, then confirm at the centre.

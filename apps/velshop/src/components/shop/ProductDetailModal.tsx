@@ -1,3 +1,4 @@
+import {cartAddMessage} from "@/lib/cart-add-result";
 import { Button } from "@velnox/shared/components/ui/button";
 import { Badge } from "@velnox/shared/components/ui/badge";
 import {
@@ -64,8 +65,8 @@ export function ProductDetailModal({ product, open, onOpenChange, onSubscribe }:
   const lowStock = !outOfStock && available <= 5;
   const categoryMeta = PRODUCT_CATEGORY_META[product.category];
 
-  const handleAdd = () => {
-    add(
+  const handleAdd = async () => {
+    const result=await add(
       {
         id: product.id,
         name: product.name,
@@ -76,6 +77,7 @@ export function ProductDetailModal({ product, open, onOpenChange, onSubscribe }:
       },
       qty,
     );
+    if(!result.ok){toast.error(t(cartAddMessage(result)));return;}
     toast.success(t("productDetail.addedToast", { qty }));
   };
 

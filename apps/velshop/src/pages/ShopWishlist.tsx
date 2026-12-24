@@ -1,3 +1,4 @@
+import {cartAddMessage} from "@/lib/cart-add-result";
 import {useWishlist,exactWishlistPrice,type WishlistRow} from "@/lib/primary-wishlist";
 import { ShopFooter } from "@/components/shop/ShopFooter";
 import { ShopHeader } from "@/components/shop/ShopHeader";
@@ -44,14 +45,14 @@ export default function ShopWishlist() {
    * - Simple products are added straight to the existing cart system.
    * - Out-of-stock products are disabled.
    */
-  const handleAdd = (row: WishlistRow) => {
+  const handleAdd = async (row: WishlistRow) => {
     if (wishlist.primary||row.hasVariants) {
       navigate(`/products/${row.productId}`);
       return;
     }
     const stock = row.availableStock ?? 0;
     if (stock <= 0) return;
-    add(
+    const result=await add(
       {
         id: row.productId,
         name: row.productName,
@@ -62,6 +63,7 @@ export default function ShopWishlist() {
       },
       1,
     );
+    if(!result.ok){toast.error(t(cartAddMessage(result)));return;}
     toast.success(t("wishlist.added"));
   };
 

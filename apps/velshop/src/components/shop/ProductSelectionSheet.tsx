@@ -1,3 +1,4 @@
+import {cartAddMessage} from "@/lib/cart-add-result";
 import { Button } from "@velnox/shared/components/ui/button";
 import {
   Dialog,
@@ -234,7 +235,7 @@ export function ProductSelectionSheet({
     return true;
   }, [needsVariant, outOfStock, t]);
 
-  const handleAddToCart = useCallback((mode: "cart" | "buy" = "cart") => {
+  const handleAddToCart = useCallback(async (mode: "cart" | "buy" = "cart") => {
     if (!validateSelection()) return;
 
     // Buy now: a DIRECT purchase. The cart is never mutated — adding then
@@ -281,7 +282,7 @@ export function ProductSelectionSheet({
       context: { qty, variant: selectedVariant?.id },
     });
 
-    add(
+    const result=await add(
       {
         id: product.id,
         name: product.name,
@@ -294,6 +295,7 @@ export function ProductSelectionSheet({
       },
       qty,
     );
+    if(!result.ok){toast.error(t(cartAddMessage(result)));return;}
 
     // Capture source position BEFORE closing sheet (DOM may unmount)
     const addToCartBtn = (document.querySelector('[data-add-to-cart]') as HTMLElement)?.getBoundingClientRect();

@@ -25,6 +25,27 @@ void main() {
     expect(() => Catalog.decode('{"success":true,"data":[]}'),
         throwsFormatException);
   });
+  test('published detail requires actual variant ID and available stock', () {
+    const id = '11111111-1111-4111-8111-111111111111';
+    const a = '22222222-2222-4222-8222-222222222222';
+    const b = '33333333-3333-4333-8333-333333333333';
+    final payload =
+        '{"success":true,"data":{"id":"$id","currency":"THB","status":"published","name":"Fixture","price":100,"inventory":{"available":2},"variants":[{"id":"$a","productId":"$id","name":"Blue","price":100,"stock":3},{"id":"$b","productId":"$id","name":"Red","price":149,"stock":0}]}}';
+    final choices = decodePurchaseChoices(payload, id);
+    expect(choices.first.variantId, a);
+    expect(choices.first.stock, 2);
+    expect(choices.last.variantId, b);
+    expect(choices.last.price, '฿149');
+    expect(choices.last.stock, 0);
+    expect(
+        () => decodePurchaseChoices(
+            payload.replaceAll('"productId":"$id"', '"productId":"$a"'), id),
+        throwsFormatException);
+    expect(
+        () => decodePurchaseChoices(
+            payload.replaceAll('"status":"published"', '"status":"draft"'), id),
+        throwsFormatException);
+  });
   testWidgets('no origin means no demo and search is off', (tester) async {
     await tester.pumpWidget(const VelShop());
     expect(find.text('ยังไม่ได้เชื่อมแค็ตตาล็อก'), findsOneWidget);

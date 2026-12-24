@@ -1,3 +1,4 @@
+import {confirmedCartAdd,cartAddReason,type CartAddFailure,type CartAddResult} from "@/lib/cart-add-result";
 import {tryRefreshToken,getAuthState} from "@velnox/shared/lib/api-client";
 import { useAuth } from "@velnox/shared/hooks/use-auth";
 import {
@@ -65,7 +66,7 @@ interface CartContextValue {
   lines: CartLine[];
   count: number;
   total: number;
-  add: (product: AddToCartProduct, qty?: number) => void;
+  add: (product: AddToCartProduct, qty?: number) => Promise<CartAddResult>;
   setQty: (productId: string, qty: number, variantId?: string | null) => void;
   remove: (productId: string, variantId?: string | null) => void;
   clear: () => void;
@@ -199,8 +200,10 @@ async function apiCartGet(owner:string): Promise<{ items: unknown[] }> {
   const d=unwrapJson(raw);if(!Array.isArray(d?.items))throw new Error("ข้อมูลตะกร้าไม่ถูกต้อง");
   return d;
 }
+class CartAddRejected extends Error {readonly reason:CartAddFailure;constructor(reason:CartAddFailure){super(reason);this.reason=reason;}}
 async function apiCartAdd(owner:string,productId: string, quantity: number, variantId?: string | null): Promise<any> {
-  const res = await cartFetch(`${cartBase()}/add`, owner, {
+  const path=`${cartBase()}/add`;
+  const res = await cartFetch(path, owner, {
     method: "POST",
     credentials: "include",
     headers: { "Content-Type": "application/json" },
@@ -210,8 +213,9 @@ async function apiCartAdd(owner:string,productId: string, quantity: number, vari
   // A rejected add must be a rejection: the guest-cart merge relies on this to
   // keep only the lines the server refused, instead of dropping them silently.
   if (!res.ok) {
-    throw new Error((raw as any)?.error?.message ?? `cart add failed (${res.status})`);
+    throw new CartAddRejected(cartAddReason(res.status,(raw as any)?.error?.code));
   }
+  if(!confirmedCartAdd(raw,productId,variantId??null,quantity,path.startsWith("/api/auth/provisional/commerce/cart")))throw new CartAddRejected("unknown");
   return unwrapJson(raw);
 }
 async function apiCartItemUpdate(owner:string,cartItemId: string, quantity: number): Promise<any> {
@@ -253,6 +257,7 @@ export function CartProvider({ children }: { children: ReactNode }) {
   const lastAccount=useRef<string|null>(null);
   const mutationTail=useRef<Promise<unknown>>(Promise.resolve());
   const sequence=useRef(0);
+  const pendingAdds=useRef(new Set<string>());
   const enqueue=useCallback((actor:string|null,operation:(owner:string)=>Promise<any>)=>{
     const task=mutationTail.current.catch(()=>{}).then(()=>{
       if(!actor||currentAccount.current!==actor)throw new Error("บัญชีเปลี่ยนแล้ว");
@@ -299,6 +304,7 @@ export function CartProvider({ children }: { children: ReactNode }) {
     // error must not survive the request that fixes it).
     setCartError(null);
 
+    let loadedSequence=sequence.current;
     const load = async () => {
       await mutationTail.current.catch(()=>{});
       if(!alive||currentAccount.current!==accountId)throw new Error("บัญชีเปลี่ยนแล้ว");
@@ -324,12 +330,13 @@ export function CartProvider({ children }: { children: ReactNode }) {
           else clearGuestCart(guestStorage);
         }
       }
+      loadedSequence=sequence.current;
       return apiCartGet(accountId);
     };
 
     load()
       .then((cart) => {
-        if (!alive||currentAccount.current!==accountId) return;
+        if (!alive||currentAccount.current!==accountId||loadedSequence!==sequence.current) return;
         setLoadedOwner(accountId);setLines(cart.items.map(toLine as (i:unknown)=>CartLine));
       })
       .catch((err) => {
@@ -381,57 +388,42 @@ export function CartProvider({ children }: { children: ReactNode }) {
     `${p.productId}::${p.variantId ?? ""}`;
 
   const add = useCallback(
-    (product: AddToCartProduct, qty = 1) => {
+    async (product: AddToCartProduct, qty = 1):Promise<CartAddResult> => {
       const price = product.price ?? 0;
       const vid = product.variantId ?? null;
-      if (price <= 0 || product.stock <= 0) return;
-      track("CART_ADD", { entityId: product.id, value: product.name, context: { qty, variantId: vid } });
-
+      if(!Number.isFinite(price)||price<=0||!Number.isSafeInteger(qty)||qty<1||qty>99||!Number.isSafeInteger(product.stock)||product.stock<qty)return {ok:false,reason:"stock"};
+      if(authLoading||loadedOwner!==accountId)return {ok:false,reason:"account"};
+      const key=lineKey({productId:product.id,variantId:vid});
       if (!isAuthenticated) {
-        setLines((prev) => {
-          const key = lineKey({ productId: product.id, variantId: vid });
-          const existing = prev.find((l) => lineKey({ productId: l.productId, variantId: l.variantId }) === key);
-          if (existing) {
-            return prev.map((l) =>
-              lineKey({ productId: l.productId, variantId: l.variantId }) === key
-                ? { ...l, qty: Math.min(l.stock, l.qty + qty) }
-                : l,
-            );
-          }
-          return [...prev, {
-            id: `guest-${++guestSeq}`, productId: product.id, variantId: vid,
-            name: product.name, unit: product.unit, price,
-            qty: Math.min(product.stock, qty), stock: product.stock,
-            imageUrl: product.imageUrl,
-          }];
+        const existing=lines.find(l=>lineKey(l)===key);
+        if((existing?.qty??0)+qty>Math.min(99,product.stock,existing?.stock??product.stock))return {ok:false,reason:"stock"};
+        setLines(prev=>{
+          const current=prev.find(l=>lineKey(l)===key);
+          return current?prev.map(l=>lineKey(l)===key?{...l,qty:Math.min(99,l.stock,product.stock,l.qty+qty)}:l):
+            [...prev,{id:`guest-${++guestSeq}`,productId:product.id,variantId:vid,name:product.name,unit:product.unit,price,qty,stock:product.stock,imageUrl:product.imageUrl}];
         });
-        return;
+        track("CART_ADD", {entityId:product.id,value:product.name,context:{qty,variantId:vid}});
+        return {ok:true,quantity:qty};
       }
-
-      setLines((prev) => {
-        const key = lineKey({ productId: product.id, variantId: vid });
-        const existing = prev.find((l) => lineKey({ productId: l.productId, variantId: l.variantId }) === key);
-        if (existing) {
-          return prev.map((l) =>
-            lineKey({ productId: l.productId, variantId: l.variantId }) === key
-              ? { ...l, qty: Math.min(l.stock, l.qty + qty) }
-              : l,
-          );
-        }
-        return [...prev, {
-          id: `guest-${++guestSeq}`, productId: product.id, variantId: vid,
-          name: product.name, unit: product.unit, price,
-          qty: Math.min(product.stock, qty), stock: product.stock,
-          imageUrl: product.imageUrl,
-        }];
-      });
-
-      const applyAdd = beginLineRequest(lineKey({ productId: product.id, variantId: vid }));
-      enqueue(accountId,owner=>apiCartAdd(owner,product.id, qty, vid))
-        .then(applyAdd)
-        .catch((err) => { console.error("[cart] add failed:", err); reload(); });
+      if(!accountId||currentAccount.current!==accountId)return {ok:false,reason:"account"};
+      const pendingKey=accountId+":"+key;
+      if(pendingAdds.current.has(pendingKey))return {ok:false,reason:"busy"};
+      pendingAdds.current.add(pendingKey);
+      const applyAdd=beginLineRequest(key);
+      try{
+        const payload=await enqueue(accountId,owner=>apiCartAdd(owner,product.id,qty,vid));
+        if(currentAccount.current!==accountId||getAuthState().user?.id!==accountId)return {ok:false,reason:"account"};
+        applyAdd(payload);
+        track("CART_ADD",{entityId:product.id,value:product.name,context:{qty,variantId:vid}});
+        return {ok:true,quantity:qty};
+      }catch(err){
+        if(currentAccount.current!==accountId||getAuthState().user?.id!==accountId)return {ok:false,reason:"account"};
+        // A timeout may still have committed. Refresh once, never auto-repeat the add.
+        reload();
+        return {ok:false,reason:err instanceof CartAddRejected?err.reason:"unknown"};
+      }finally{pendingAdds.current.delete(pendingKey);}
     },
-    [isAuthenticated, beginLineRequest, reload, track,enqueue,accountId],
+    [isAuthenticated, authLoading,loadedOwner,lines,beginLineRequest,reload,track,enqueue,accountId],
   );
 
   const setQty = useCallback(

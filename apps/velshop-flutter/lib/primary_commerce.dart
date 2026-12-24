@@ -26,6 +26,29 @@ class PrimaryCommerce {
         (testPurchase && r['fulfillable'] != false) ||
         (payment && r['paymentEnvironment'] != 'stripe_sandbox'))
       throw const FormatException('Primary commerce unavailable');
+    if (operation == 'add') {
+      final items = r['items'],
+          id = r['id'],
+          qty = r['quantity'],
+          requested = args['quantity'];
+      if (items is! List ||
+          id is! String ||
+          qty is! int ||
+          requested is! int ||
+          qty < requested ||
+          qty > 99) throw const FormatException('Cart add not confirmed');
+      final matching = items
+          .where((v) =>
+              v is Map &&
+              v['productId'] == args['productId'] &&
+              v['variantId'] == args['variantId'])
+          .toList();
+      if (matching.length != 1 || matching.single is! Map)
+        throw const FormatException('Cart add not confirmed');
+      final row = matching.single as Map;
+      if (row['id'] != id || row['quantity'] != qty || row['eligible'] != true)
+        throw const FormatException('Cart add not confirmed');
+    }
     return r;
   }
 }
