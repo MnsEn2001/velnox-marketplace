@@ -180,25 +180,27 @@ function unwrapJson(raw: any): any {
 }
 
 const cartBase = () => getAuthState().user?.accountType==="marketplace" ? "/api/auth/provisional/commerce/cart" : buyerQaCommerce ? `${AUTH_BASE}/buyer-qa/cart` : `${API_BASE}/customer/cart`;
-async function cartFetch(path:string,init:RequestInit={}){
-  const owner=buyerQaCommerce?getAuthState().user?.id:null;
+async function cartFetch(path:string,owner:string,init:RequestInit={}){
+  const isPrimary=path.startsWith("/api/auth/provisional/commerce/cart");
+  const matches=()=>getAuthState().user?.id===owner&&(!isPrimary||getAuthState().user?.accountType==="marketplace");
   const send=()=>{
-    if(buyerQaCommerce&&(!owner||getAuthState().user?.id!==owner))throw new Error("บัญชีเปลี่ยนแล้ว");
-    return fetch(path,{...init,credentials:"include",cache:"no-store",redirect:"error",signal:AbortSignal.timeout(15000)});
+    if(!owner||!matches())throw new Error("บัญชีเปลี่ยนแล้ว");
+    return fetch(path,{...init,headers:{...(init.headers||{}),...(isPrimary?{"X-Velnox-Commerce-Owner":owner}:{})},credentials:"include",cache:"no-store",redirect:"error",signal:AbortSignal.timeout(15000)});
   };
   let response=await send();
-  if(response.status===401&&buyerQaCommerce&&getAuthState().user?.id===owner&&await tryRefreshToken())response=await send();
+  if(response.status===401&&!isPrimary&&buyerQaCommerce&&matches()&&await tryRefreshToken())response=await send();
+  if(!matches())throw new Error("บัญชีเปลี่ยนแล้ว");
   return response;
 }
-async function apiCartGet(): Promise<{ items: unknown[] }> {
-  const res = await cartFetch(cartBase());
+async function apiCartGet(owner:string): Promise<{ items: unknown[] }> {
+  const res = await cartFetch(cartBase(),owner);
   if (!res.ok) throw new Error("ไม่สามารถโหลดตะกร้าจริงได้");
   const raw = await res.json();
   const d=unwrapJson(raw);if(!Array.isArray(d?.items))throw new Error("ข้อมูลตะกร้าไม่ถูกต้อง");
   return d;
 }
-async function apiCartAdd(productId: string, quantity: number, variantId?: string | null): Promise<any> {
-  const res = await cartFetch(`${cartBase()}/add`, {
+async function apiCartAdd(owner:string,productId: string, quantity: number, variantId?: string | null): Promise<any> {
+  const res = await cartFetch(`${cartBase()}/add`, owner, {
     method: "POST",
     credentials: "include",
     headers: { "Content-Type": "application/json" },
@@ -212,8 +214,8 @@ async function apiCartAdd(productId: string, quantity: number, variantId?: strin
   }
   return unwrapJson(raw);
 }
-async function apiCartItemUpdate(cartItemId: string, quantity: number): Promise<any> {
-  const res = await cartFetch(`${cartBase()}/item/${cartItemId}`, {
+async function apiCartItemUpdate(owner:string,cartItemId: string, quantity: number): Promise<any> {
+  const res = await cartFetch(`${cartBase()}/item/${cartItemId}`, owner, {
     method: "PUT",
     credentials: "include",
     headers: { "Content-Type": "application/json" },
@@ -229,8 +231,8 @@ async function apiCartItemUpdate(cartItemId: string, quantity: number): Promise<
   }
   return unwrapJson(raw);
 }
-async function apiCartItemRemove(cartItemId: string): Promise<any> {
-  const res = await cartFetch(`${cartBase()}/item/${cartItemId}`, {
+async function apiCartItemRemove(owner:string,cartItemId: string): Promise<any> {
+  const res = await cartFetch(`${cartBase()}/item/${cartItemId}`, owner, {
     method: "DELETE",
     credentials: "include",
   });
@@ -251,11 +253,10 @@ export function CartProvider({ children }: { children: ReactNode }) {
   const lastAccount=useRef<string|null>(null);
   const mutationTail=useRef<Promise<unknown>>(Promise.resolve());
   const sequence=useRef(0);
-  const enqueue=useCallback((operation:()=>Promise<any>)=>{
-    const actor=currentAccount.current;
+  const enqueue=useCallback((actor:string|null,operation:(owner:string)=>Promise<any>)=>{
     const task=mutationTail.current.catch(()=>{}).then(()=>{
       if(!actor||currentAccount.current!==actor)throw new Error("บัญชีเปลี่ยนแล้ว");
-      return operation();
+      return operation(actor);
     });mutationTail.current=task.catch(()=>{});return task;
   },[]);
   const { track } = useTracking();
@@ -308,7 +309,7 @@ export function CartProvider({ children }: { children: ReactNode }) {
           const refused: GuestCartRecord[] = [];
           for (const [index,record] of pending.entries()) {
             if(!alive||currentAccount.current!==accountId)throw new Error("บัญชีเปลี่ยนแล้ว");
-            try { await enqueue(()=>apiCartAdd(record.productId, record.qty, record.variantId)); }
+            try { await enqueue(accountId,owner=>apiCartAdd(owner,record.productId, record.qty, record.variantId)); }
             catch { refused.push(record); }
             // A confirmed add must not be duplicated if the owner signs out or
             // a navigation interrupts this merge between requests.
@@ -323,7 +324,7 @@ export function CartProvider({ children }: { children: ReactNode }) {
           else clearGuestCart(guestStorage);
         }
       }
-      return apiCartGet();
+      return apiCartGet(accountId);
     };
 
     load()
@@ -426,11 +427,11 @@ export function CartProvider({ children }: { children: ReactNode }) {
       });
 
       const applyAdd = beginLineRequest(lineKey({ productId: product.id, variantId: vid }));
-      enqueue(()=>apiCartAdd(product.id, qty, vid))
+      enqueue(accountId,owner=>apiCartAdd(owner,product.id, qty, vid))
         .then(applyAdd)
         .catch((err) => { console.error("[cart] add failed:", err); reload(); });
     },
-    [isAuthenticated, beginLineRequest, reload, track,enqueue],
+    [isAuthenticated, beginLineRequest, reload, track,enqueue,accountId],
   );
 
   const setQty = useCallback(
@@ -455,7 +456,7 @@ export function CartProvider({ children }: { children: ReactNode }) {
       if (qty <= 0) {
         track("CART_REMOVE", { entityId: line.productId, value: line.name });
         const applyRemove = beginLineRequest(key);
-        enqueue(()=>apiCartItemRemove(line.id)).then(applyRemove).catch(() => reload());
+        enqueue(accountId,owner=>apiCartItemRemove(owner,line.id)).then(applyRemove).catch(() => reload());
         return;
       }
       setLines((prev) => prev.map((l) =>
@@ -466,7 +467,7 @@ export function CartProvider({ children }: { children: ReactNode }) {
       // Reserve the slot BEFORE the request so responses are applied in the
       // order the customer clicked, not the order the network answered.
       const applyQty = beginLineRequest(key);
-      enqueue(()=>apiCartItemUpdate(line.id, qty)).then(applyQty).catch(() => reload());
+      enqueue(accountId,owner=>apiCartItemUpdate(owner,line.id, qty)).then(applyQty).catch(() => reload());
     },
     [isAuthenticated, lines, beginLineRequest, reload, track,enqueue,loadedOwner,accountId],
   );
@@ -489,7 +490,7 @@ export function CartProvider({ children }: { children: ReactNode }) {
       track("CART_REMOVE", { entityId: line.productId, value: line.name });
       setLines((prev) => prev.filter((l) => lineKey({ productId: l.productId, variantId: l.variantId }) !== key));
       const applyRemove = beginLineRequest(lineKey({ productId, variantId: vid }));
-      enqueue(()=>apiCartItemRemove(line.id)).then(applyRemove).catch(() => reload());
+      enqueue(accountId,owner=>apiCartItemRemove(owner,line.id)).then(applyRemove).catch(() => reload());
     },
     [isAuthenticated, lines, beginLineRequest, reload, track,enqueue,loadedOwner,accountId],
   );

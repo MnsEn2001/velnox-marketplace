@@ -16,6 +16,7 @@ async function main(){
    if(url.origin!==origin)return route.abort();
    const json=(data,status=200)=>route.fulfill({status,json:{success:status===200,data}});
    if(url.pathname==="/api/auth/provisional/me")return json({user:{accountType:"marketplace",accountId:u,name:"Fixture",email:"fixture@example.invalid",emailVerified:false,scope:"provisional-browse"}});
+   if(url.pathname==="/api/auth/provisional/commerce/cart"||url.pathname==="/api/auth/provisional/commerce/addresses")assert.equal(req.headers()["x-velnox-commerce-owner"],u);
    if(url.pathname==="/api/auth/provisional/commerce/cart")return json({items:[{id:item,productId:product,productName:"Fixture product",quantity:2,priceSnapshot:100.35,availableStock:10,shopId:shop,shopName:"Fixture shop"}]});
    if(url.pathname==="/api/auth/provisional/commerce/addresses")return json({items:[{id:ad,label:"Home",recipientName:"Fixture",phone:"000000000",line1:"Fixture street",postalCode:"10100",province:"Bangkok",country:"TH",isDefault:true}]});
    if(url.pathname==="/api/auth/provisional/commerce/shipping/quote"||url.pathname==="/api/auth/provisional/commerce/shipping/review"||url.pathname==="/api/auth/provisional/commerce/shipping/test-review"){

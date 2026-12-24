@@ -28,13 +28,14 @@ class PrimaryCustomerApi(client: OkHttpClient, private val ownerId: () -> String
 
     private suspend fun <T> request(token: String, method: String, path: String, body: JSONObject? = null, expectedTestOwner:String? = null,
         parse: (JSONObject) -> T): CustomerResult<T> = withContext(Dispatchers.IO) {
+        val commerceOwner=if(path=="cart"||path.startsWith("cart/")||path=="addresses"||path.startsWith("addresses/"))ownerId()?.takeIf{uuid.matches(it)} else null
         if(path.startsWith("test-purchase/")&&(expectedTestOwner==null||!uuid.matches(expectedTestOwner)||ownerId()!=expectedTestOwner))return@withContext rejected()
         if (!token.matches(tokenFormat)) return@withContext CustomerResult.Failed(CustomerError.Unauthorized)
         try {
             val request = Request.Builder().url("https://velshop.pages.dev/api/mobile-auth/provisional/commerce/$path")
                 .header("Authorization", "Bearer $token").header("Accept", "application/json")
                 .header("Cache-Control","no-store")
-                .apply{if(expectedTestOwner!=null)header("X-Velnox-Test-Purchase-Owner",expectedTestOwner)}
+                .apply{if(expectedTestOwner!=null)header("X-Velnox-Test-Purchase-Owner",expectedTestOwner);if(commerceOwner!=null)header("X-Velnox-Commerce-Owner",commerceOwner)}
                 .method(method, body?.toString()?.toRequestBody("application/json".toMediaType())).build()
             client.newCall(request).execute().use { res ->
                 if (!res.isSuccessful) {
@@ -53,7 +54,7 @@ class PrimaryCustomerApi(client: OkHttpClient, private val ownerId: () -> String
                 val data = json.getJSONObject("data")
                 if(!path.startsWith("checkout/")&&!path.startsWith("test-purchase/")) require(data.opt("testOnly") == (path=="shipping/test-review"))
                 val parsed=parse(data)
-                if(expectedTestOwner!=null&&ownerId()!=expectedTestOwner)return@withContext rejected()
+                if(expectedTestOwner!=null&&ownerId()!=expectedTestOwner||commerceOwner!=null&&ownerId()!=commerceOwner)return@withContext rejected()
                 CustomerResult.Ok(parsed)
             }
         } catch (_: IOException) { CustomerResult.Failed(CustomerError.Network) }

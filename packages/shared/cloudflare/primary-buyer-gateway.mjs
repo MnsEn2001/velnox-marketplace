@@ -31,6 +31,11 @@ export async function primaryBuyerGateway({request,env}){
    if((surface==="web"&&!imageRead||expected!==null)&&! /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(expected??""))return fail(400,"VALIDATION_ERROR");
    if(expected!==null)h.set("X-Velnox-Profile-Owner",expected);
  }
+ if(path==="cart"||path.startsWith("cart/")||path==="addresses"||path.startsWith("addresses/")){
+   const expected=request.headers.get("X-Velnox-Commerce-Owner");
+   if((surface==="web"||expected!==null)&&! /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(expected??""))return fail(400,"VALIDATION_ERROR");
+   if(expected!==null)h.set("X-Velnox-Commerce-Owner",expected);
+ }
  if(write){
    const type=request.headers.get("Content-Type")??"";
    if(!(imageWrite?images.has(type):/^application\/json(?:;|$)/i.test(type))||!request.body||Number(request.headers.get("Content-Length"))>(imageWrite?maxImage:16384))return fail(400,"VALIDATION_ERROR");

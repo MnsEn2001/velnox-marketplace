@@ -396,7 +396,7 @@ function PrimaryCheckoutPreview({owner}:{owner:string}){
 
  useEffect(()=>{
   const controller=new AbortController();setAddressError(false);setAddresses(null);
-  fetch("/api/auth/provisional/commerce/addresses",{credentials:"same-origin",cache:"no-store",redirect:"error",signal:controller.signal})
+  fetch("/api/auth/provisional/commerce/addresses",{credentials:"same-origin",cache:"no-store",redirect:"error",headers:{"X-Velnox-Commerce-Owner":owner},signal:controller.signal})
    .then(async response=>{const value=await response.json();
     if(!response.ok||value?.success!==true||!Array.isArray(value.data?.items))throw Error("Address unavailable");
     if(!controller.signal.aborted){const rows=value.data.items as AddressRow[];setAddresses(rows);setAddress(previous=>rows.some(r=>r.id===previous)?previous:(rows.find(r=>r.isDefault)??rows[0])?.id??"");}
