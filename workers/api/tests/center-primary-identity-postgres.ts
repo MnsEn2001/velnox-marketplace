@@ -168,6 +168,34 @@ try{
  assert.deepEqual([payments.orderCount,payments.paidOrderCount,payments.sandboxOrderCount,payments.sandboxPaidOrderCount,payments.unclassifiedOrderCount,payments.testPurchaseCount,payments.testPaidPurchaseCount],[1,1,1,1,1,1,1]);
  assert.equal(Object.keys(payments).length,19);
  assert(!JSON.stringify(payments).includes("fixture"));
+ // Read-only support queue is tied to the same primary MFA session and canonical order provenance.
+ assert.equal((await req("order-support","GET",undefined,{Cookie:cookie},overviewEnv)).status,503);
+ await owner.query("GRANT EXECUTE ON FUNCTION public.center_primary_order_support(text,text,uuid) TO velnox_center_primary_runtime");
+ assert.equal((await json(await req("status","GET",undefined,{},overviewEnv))).data.orderSupport,true);
+ assert.equal((await req("order-support","GET",undefined,{},overviewEnv)).status,401);
+ assert.equal((await req("order-support","GET",undefined,{Cookie:qaCookie},overviewEnv)).status,401);
+ assert.equal((await req("order-support","GET",undefined,{Cookie:cookie,"X-Velnox-Center-Actor":lead},overviewEnv)).status,403);
+ assert.equal((await req("order-support","GET",undefined,{Cookie:cookie,Origin:"https://velshop.pages.dev"},overviewEnv)).status,403);
+ assert.equal((await req("order-support","GET",undefined,{Cookie:cookie})).status,503);
+ assert.deepEqual((await json(await req("order-support","GET",undefined,{Cookie:cookie},overviewEnv))).data,{scope:"primary_marketplace",actorId:admin,hasMore:false,items:[]});
+ const supportOrder=(await owner.query("SELECT id FROM public.orders WHERE order_number='overview-fixture-sandbox'")).rows[0].id;
+ const qid=(await owner.query(`INSERT INTO public.buyer_shipping_quotes(user_id,fingerprint,breakdown,expires_at,is_test) VALUES($1,repeat('a',64),'{"contract":"primary_checkout_v1"}',now()+interval '30 minutes',false) RETURNING id`,[buyer])).rows[0].id;
+ const batchId=(await owner.query("INSERT INTO public.sandbox_checkout_batches(quote_id,user_id,amount_satang,expires_at) VALUES($1,$2,20000,now()+interval '30 minutes') RETURNING id",[qid,buyer])).rows[0].id;
+ await owner.query("INSERT INTO public.sandbox_checkout_batch_orders(batch_id,order_id) VALUES($1,$2)",[batchId,supportOrder]);
+ const caseId=(await owner.query("INSERT INTO velnox_marketplace_auth.primary_order_support_requests(order_id,kind,reason) VALUES($1,'cancel','other') RETURNING id",[supportOrder])).rows[0].id;
+ await owner.query("INSERT INTO velnox_marketplace_auth.primary_order_support_requests(order_id,kind,reason) SELECT id,'cancel','other' FROM public.orders WHERE order_number='overview-fixture-live'");
+ const listSupport=(await json(await req("order-support","GET",undefined,{Cookie:cookie},overviewEnv))).data;
+ assert.equal(listSupport.items.length,1);assert.equal(listSupport.items[0].id,caseId);assert.equal(listSupport.items[0].orderId,supportOrder);assert.equal(listSupport.items[0].shopId,realShop.shop);
+ assert.deepEqual(Object.keys(listSupport.items[0]).sort(),["id","orderId","orderNumber","shopId","shopName","kind","reason","status","createdAt","updatedAt"].sort());
+ await assert.rejects(qaPool.query("SELECT public.center_primary_order_support($1,$2,$3)",[marker,await hashToken(cookie.split("=")[1]!),admin]),{code:"42501"});
+ await assert.rejects(primaryPool.query("SELECT * FROM velnox_marketplace_auth.primary_order_support_requests"),{code:"42501"});
+ assert.equal((await primaryPool.query("SELECT public.center_primary_order_support($1,$2,$3) value",[marker,await hashToken(cookie.split("=")[1]!),lead])).rows[0].value,null);
+ await owner.query("GRANT SELECT ON velnox_marketplace_auth.primary_order_support_requests TO velnox_center_primary_runtime");
+ assert.equal((await json(await req("status","GET",undefined,{},overviewEnv))).data.orderSupport,false);
+ assert.equal((await req("order-support","GET",undefined,{Cookie:cookie},overviewEnv)).status,503);
+ await owner.query("REVOKE SELECT ON velnox_marketplace_auth.primary_order_support_requests FROM velnox_center_primary_runtime");
+ assert.equal((await owner.query("SELECT status FROM velnox_marketplace_auth.primary_order_support_requests WHERE id=$1",[caseId])).rows[0].status,"requested");
+
 
  const q=(await json(await req("product-review","GET",undefined,{Cookie:cookie}))).data;
  assert.equal(q.scope,"primary_marketplace");assert.equal(q.products.length,2);

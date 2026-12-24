@@ -2,6 +2,7 @@ import SellerQaSubmitReview from "./SellerQaSubmitReview";
 import SellerQaOrders from "./SellerQaOrders";
 import CenterQaProductReview from "./CenterQaProductReview";
 import CenterPrimaryCarrierTariffs from "./CenterPrimaryCarrierTariffs";
+import CenterPrimaryOrderSupport from "./CenterPrimaryOrderSupport";
 import CenterQaOverviewPanel from "./CenterQaOverview";
 import SellerQaDraftForm from "./SellerQaDraftForm";
 import { Button } from "@velnox/shared/components/ui/button";
@@ -54,6 +55,7 @@ export default function PortalQaAuth({ portal }: { portal: RolePortal }) {
   const [productMediaReview,setProductMediaReview]=useState(false);
   const [primaryIdentity,setPrimaryIdentity]=useState(false);
   const [primaryOverview,setPrimaryOverview]=useState(false);
+  const [orderSupport,setOrderSupport]=useState(false);
   const [carrierTariffs,setCarrierTariffs]=useState(false);
   const [centerOverviewRevision,setCenterOverviewRevision]=useState(0);
   const [loading, setLoading] = useState(true);
@@ -92,6 +94,7 @@ export default function PortalQaAuth({ portal }: { portal: RolePortal }) {
         setProductMediaReview(!seller&&available&&d?.productMediaReview===true);
         setPrimaryIdentity(!seller&&d?.identityScope==="primary_marketplace");
         setPrimaryOverview(!seller&&available&&d?.identityScope==="primary_marketplace"&&d?.primaryOverview===true);
+        setOrderSupport(!seller&&available&&d?.identityScope==="primary_marketplace"&&d?.orderSupport===true);
         setCarrierTariffs(!seller&&available&&d?.carrierTariffs===true);
         if (!available) return;
         const me = await request(portal, "me");
@@ -168,6 +171,7 @@ export default function PortalQaAuth({ portal }: { portal: RolePortal }) {
             {seller&&sellerDataOwner===session.id&&shops?.shops?.length&&products?<SellerQaDraftForm key={session.id} shops={shops.shops} th={th} onExpired={()=>{setSession(null);setSellerDataOwner(null);setShops(null);setProducts(null)}} onSaved={()=>setSellerRevision(n=>n+1)}/>:null}
             {seller&&sellerDataOwner===session.id&&shops?.shops?.length?<SellerQaOrders key={session.id} sessionId={session.id} shops={shops.shops} thai={th} onExpired={()=>{setSession(null);setSellerDataOwner(null);setShops(null);setProducts(null)}}/>:null}
             {!seller&&(!primaryIdentity||primaryOverview)&&<CenterQaOverviewPanel primary={primaryIdentity} key={session.id+":"+centerOverviewRevision} role={session.role} sessionId={session.id} thai={th} onExpired={setSession}/>}
+            {!seller&&primaryIdentity&&orderSupport&&<CenterPrimaryOrderSupport key={session.id} role={session.role} sessionId={session.id} thai={th} onExpired={setSession}/>}
             {!seller&&primaryIdentity&&carrierTariffs&&<CenterPrimaryCarrierTariffs key={session.id} role={session.role} sessionId={session.id} thai={th} onExpired={setSession}/>}
             {!seller&&centerProductReview&&<CenterQaProductReview key={session.id} primary={primaryReview} mediaReview={productMediaReview} role={session.role} sessionId={session.id} thai={th} onExpired={setSession} onChanged={()=>setCenterOverviewRevision(n=>n+1)}/>}
             {!seller&&<p className="text-xs text-slate-500">{primaryIdentity?txt("แสดงเฉพาะฟังก์ชันที่เปิดใช้งานและได้รับสิทธิ์ การจัดการระบบส่วนอื่นยังไม่เปิด","Only provisioned capabilities are available. Other management functions are not yet enabled."):txt("ยืนยันสิทธิ์และ MFA แล้ว ส่วนเมนูจัดการจะเปิดเมื่อผ่านการทดสอบ API แต่ละส่วน","Session and MFA verified. Management features await dedicated API validation.")}</p>}
