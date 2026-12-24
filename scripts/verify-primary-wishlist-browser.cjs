@@ -77,11 +77,13 @@ const row=(n)=>({productId:n,savedAt:"2026-12-24T07:30:00Z",product:n===delisted
   await page.goto(origin+route);
   const favorite=page.getByRole("button",{name:/เพิ่มในรายการโปรด|Add to wishlist/}).first();
   await favorite.waitFor({timeout:15000});
-  await page.waitForFunction(()=>document.querySelector('button[aria-pressed="true"]')!==null);
-  await favorite.click();await page.waitForFunction(()=>document.querySelector('button[aria-pressed="false"]')!==null);
-  assert(!sets.get(buyer).has(productId));
-  await favorite.click();await page.waitForFunction(()=>document.querySelector('button[aria-pressed="true"]')!==null);
-  assert(sets.get(buyer).has(productId));
+  await favorite.and(page.locator('[aria-pressed="true"]')).waitFor();
+  const removal=page.waitForResponse(r=>r.url().endsWith("/wishlist/items/state")&&r.request().method()==="POST");
+  await favorite.click();await removal;assert(!sets.get(buyer).has(productId));
+  await favorite.and(page.locator('[aria-pressed="false"]:not([disabled])')).waitFor();
+  const addition=page.waitForResponse(r=>r.url().endsWith("/wishlist/items/state")&&r.request().method()==="POST");
+  await favorite.click();await addition;assert(sets.get(buyer).has(productId));
+  await favorite.and(page.locator('[aria-pressed="true"]:not([disabled])')).waitFor();
  }
  await page.goto(origin+"/wishlist");await main.getByText("Fixture wishlist product",{exact:true}).waitFor();
  assert.equal(await main.getByText("฿123.45",{exact:true}).count()>=1,true);
