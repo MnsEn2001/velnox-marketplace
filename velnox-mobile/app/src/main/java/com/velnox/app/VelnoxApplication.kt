@@ -21,6 +21,7 @@ import com.velnox.app.core.catalog.CatalogRepository
 import com.velnox.app.core.customer.CustomerRemoteDataSource
 import com.velnox.app.core.customer.CustomerRepository
 import com.velnox.app.core.customer.PrimaryCustomerApi
+import com.velnox.app.core.network.CanonicalProductImage
 import com.velnox.app.core.network.BackendEndpointRouter
 import com.velnox.app.core.preferences.PreferencesRepository
 import com.velnox.app.core.session.SessionController
@@ -144,6 +145,7 @@ class VelnoxApplication : Application(), ImageLoaderFactory {
      */
     override fun newImageLoader(): ImageLoader {
         return ImageLoader.Builder(this)
+            .components { add(CanonicalProductImage.ImageInterceptor()) }
             .memoryCache {
                 MemoryCache.Builder(this)
                     .maxSizePercent(0.15)

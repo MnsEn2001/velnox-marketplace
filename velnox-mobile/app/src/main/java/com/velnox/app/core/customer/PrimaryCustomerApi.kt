@@ -1,5 +1,6 @@
 package com.velnox.app.core.customer
 
+import com.velnox.app.core.network.CanonicalProductImage
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import okhttp3.*
@@ -81,7 +82,7 @@ class PrimaryCustomerApi(client: OkHttpClient, private val ownerId: () -> String
             require(stock>=0 && qty in 1..99 && price.isFinite() && price>=0)
             RemoteCartItem(o.id("id"),o.id("productId"),o.stringOrNull("variantId")?.also{require(uuid.matches(it))},
                 o.getString("productName"),o.stringOrNull("variantName"),o.stringOrNull("shopName"),
-                o.stringOrNull("productImageUrl"),if(eligible) price else null,"THB",qty,if(eligible)stock else 0,
+                CanonicalProductImage.approved(o.stringOrNull("productImageUrl")),if(eligible) price else null,"THB",qty,if(eligible)stock else 0,
                 o.stringOrNull("shopId"))
         })
     }

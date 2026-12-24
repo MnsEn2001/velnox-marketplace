@@ -50,6 +50,19 @@ class PrimaryCustomerApiTest {
         assertTrue(api.cart("wrong-token") is CustomerResult.Failed)
         assertEquals(8,seen.size)
     }
+    @Test fun canonicalCartImageOnly()=runBlocking {
+        val good="https://velshop.pages.dev/api/product-media/$product"
+        val bad="https://example.invalid/private.png"
+        for (image in listOf(good,bad)) {
+            val api=PrimaryCustomerApi(OkHttpClient.Builder().addInterceptor { chain ->
+                val row="""{"id":"$line","productId":"$product","variantId":null,"quantity":1,"variantName":null,"productName":"Product","priceSnapshot":100,"availableStock":8,"shopId":"$product","shopName":"Shop","productImageUrl":"$image","eligible":true}"""
+                Response.Builder().request(chain.request()).protocol(Protocol.HTTP_1_1).code(200).message("ok")
+                    .body("""{"success":true,"data":{"items":[$row],"testOnly":false}}""".toResponseBody("application/json".toMediaType())).build()
+            }.build())
+            val cart=(api.cart(token) as CustomerResult.Ok).value
+            assertEquals(if(image==good)good else null,cart.items.single().imageUrl)
+        }
+    }
     @Test fun rejectsSandboxAndUnavailableResponses()=runBlocking {
         for ((status,data) in listOf(200 to """{"items":[],"testOnly":true}""",503 to "{}")) {
             val api=PrimaryCustomerApi(OkHttpClient.Builder().addInterceptor{chain->

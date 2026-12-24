@@ -49,6 +49,22 @@ class CatalogRemoteDataSourceTest {
             .use { it.readText() }
 
     @Test
+    fun `primary catalog rejects unapproved image paths`() = runBlocking {
+        val good = "https://velshop.pages.dev/api/product-media/11111111-1111-4111-8111-111111111111"
+        val response = """{"success":true,"data":{"items":[
+            {"id":"a","name":"Approved","price":50,"primaryImage":{"url":"$good"}},
+            {"id":"b","name":"Bad","price":50,"primaryImage":{"url":"https://example.invalid/image.png"}}
+        ],"total":2}}"""
+        val api = CatalogRemoteDataSource(baseUrl = "https://velshop.pages.dev", client = client(200,response))
+        val page = (api.products(CatalogQuery()) as CatalogResult.Ok).value
+        assertEquals(listOf(good,null),page.items.map { it.imageUrl })
+        val detailApi = CatalogRemoteDataSource(baseUrl = "https://velshop.pages.dev", client = client(200,
+            """{"success":true,"data":{"id":"a","name":"Approved","price":50,"images":[{"url":"$good","isPrimary":true},{"url":"https://example.invalid/image.png"}]}}"""))
+        val detail = (detailApi.product("a") as CatalogResult.Ok).value
+        assertEquals(listOf(good), detail.images.map { it.url })
+    }
+
+    @Test
     fun `current catalog envelope maps pagination and zero stock`() = runBlocking {
         val api = CatalogRemoteDataSource(
             baseUrl = "https://example.test",
