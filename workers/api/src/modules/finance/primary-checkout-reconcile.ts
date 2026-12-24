@@ -76,13 +76,15 @@ export class PrimaryStripeSandboxClient {
  */
 export async function verifyPrimaryStripeWebhook(raw:string,signature:string|undefined,secret:string,expectedAccount:string,now=Date.now()):Promise<VerifiedSandboxEvent|null>{
  if(expectedAccount!==ACCOUNT)fail("STRIPE_NOT_CONFIGURED");
- const event=await verifySandboxWebhook(raw,signature,secret,now);
- const signed=JSON.parse(raw);
- if((signed.account!==undefined&&signed.account!==expectedAccount)||(signed.context!==undefined&&signed.context!==expectedAccount))fail("WEBHOOK_REJECTED",400);
- if(!event)return null;
- const meta=signed.data?.object?.metadata;
- if(meta?.checkout_contract!==CONTRACT||meta?.stripe_account_id!==expectedAccount)fail("WEBHOOK_REJECTED",400);
- // Async failures must really be terminal Checkout notifications, not an open session.
- if(event.type==="checkout.session.async_payment_failed"&&signed.data?.object?.status!=="complete")fail("WEBHOOK_REJECTED",400);
- return event;
+ // Account-level Stripe webhooks also receive unrelated Checkout events.
+ // Only AFTER raw signature, timestamp and test envelope verification may
+ // a signed non-Velnox event be acknowledged as ignored, never reconciled.
+ return verifySandboxWebhook(raw,signature,secret,now,signed=>{
+  if((signed.account!==undefined&&signed.account!==expectedAccount)||(signed.context!==undefined&&signed.context!==expectedAccount))fail("WEBHOOK_REJECTED",400);
+  const meta=signed.data?.object?.metadata;
+  if(meta?.checkout_contract!==CONTRACT)return false;
+  if(meta?.stripe_account_id!==expectedAccount)fail("WEBHOOK_REJECTED",400);
+  if(signed.type==="checkout.session.async_payment_failed"&&signed.data?.object?.status!=="complete")fail("WEBHOOK_REJECTED",400);
+  return true;
+ });
 }

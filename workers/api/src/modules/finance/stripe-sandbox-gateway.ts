@@ -67,7 +67,7 @@ const hex=(x:string)=>Uint8Array.from(x.match(/../g)!.map(v=>Number.parseInt(v,1
  * The returned object must still match the persisted session/batch/amount.
  * Secret never falls back to a placeholder; raw request data isn't logged.
  */
-export async function verifySandboxWebhook(raw:string,signature:string|undefined,secret:string,now=Date.now()):Promise<VerifiedSandboxEvent|null>{
+export async function verifySandboxWebhook(raw:string,signature:string|undefined,secret:string,now=Date.now(),acceptEvent?:(event:Record<string,any>)=>boolean):Promise<VerifiedSandboxEvent|null>{
  if(!/^whsec_[A-Za-z0-9]{16,}$/.test(secret)||!signature||signature.length>4096||!raw||new TextEncoder().encode(raw).length>65536)
   fail("WEBHOOK_REJECTED","Webhook rejected.",400);
  const parts=signature!.split(",").map(p=>p.trim());
@@ -80,7 +80,7 @@ export async function verifySandboxWebhook(raw:string,signature:string|undefined
  if(!checked.some(Boolean))fail("WEBHOOK_REJECTED","Webhook rejected.",400);
  let e:any;try{e=JSON.parse(raw);}catch{fail("WEBHOOK_REJECTED","Webhook rejected.",400);}
  if(!e||e.object!=="event"||e.livemode!==false||!EVENT.test(e.id))fail("WEBHOOK_REJECTED","Webhook rejected.",400);
- if(!EVENTS.includes(e.type))return null;
+ if(!EVENTS.includes(e.type)||acceptEvent&&!acceptEvent(e))return null;
  const s=e.data?.object;
  if(!s||s.object!=="checkout.session"||s.livemode!==false||s.mode!=="payment"||!SESSION.test(s.id)||!UUID.test(s.metadata?.checkout_batch_id)||
   s.client_reference_id!==s.metadata.checkout_batch_id||s.currency!=="thb"||!Number.isSafeInteger(s.amount_total)||s.amount_total<=0||s.amount_total>99999999||
