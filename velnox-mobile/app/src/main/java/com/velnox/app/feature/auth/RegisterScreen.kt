@@ -6,6 +6,8 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -15,6 +17,8 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -77,6 +81,13 @@ fun RegisterScreen(
 
     var passwordVisible by rememberSaveable { mutableStateOf(false) }
     var consent by rememberSaveable { mutableStateOf(false) }
+    var showPolicy by rememberSaveable { mutableStateOf<String?>(null) }
+    showPolicy?.let { policy ->
+        AlertDialog(onDismissRequest={showPolicy=null},
+            title={Text(stringResource(if(policy=="terms") R.string.settings_terms_title else R.string.settings_privacy_title))},
+            text={Text(stringResource(if(policy=="terms") R.string.settings_terms_body else R.string.settings_privacy_body),modifier=Modifier.verticalScroll(rememberScrollState()))},
+            confirmButton={TextButton(onClick={showPolicy=null}){Text(stringResource(R.string.common_back))}})
+    }
 
     var attempted by rememberSaveable { mutableStateOf(false) }
     var nameTouched by rememberSaveable { mutableStateOf(false) }
@@ -243,6 +254,10 @@ fun RegisterScreen(
                 enabled = !isSubmitting,
                 label = stringResource(R.string.register_consent),
             )
+            Row(modifier=Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.Center){
+                TextButton(modifier=Modifier.weight(1f),enabled=!isSubmitting,onClick={showPolicy="terms"}){Text(stringResource(R.string.settings_terms_title),style=TextXs)}
+                TextButton(modifier=Modifier.weight(1f),enabled=!isSubmitting,onClick={showPolicy="privacy"}){Text(stringResource(R.string.settings_privacy_title),style=TextXs)}
+            }
 
             if (attempted && validationError != null) {
                 Text(
