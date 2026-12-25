@@ -3,8 +3,6 @@
 package com.velnox.app.feature.settings
 
 import android.content.Context
-import android.content.Intent
-import android.net.Uri
 import androidx.compose.animation.AnimatedVisibility
 import com.velnox.app.ui.components.velnoxClickable
 
@@ -61,6 +59,9 @@ import androidx.compose.ui.unit.dp
 import com.velnox.app.R
 import com.velnox.app.BuildConfig
 import com.velnox.app.VelnoxApplication
+import com.velnox.app.core.customer.CustomerSupportAction
+import com.velnox.app.core.customer.CustomerSupportTicket
+import com.velnox.app.core.customer.CustomerError
 import com.velnox.app.core.customer.CustomerResult
 import com.velnox.app.core.customer.LoadStatus
 import com.velnox.app.core.customer.ProfileUpdate
@@ -71,7 +72,6 @@ import com.velnox.app.core.preferences.LocalPreferences
 import com.velnox.app.core.preferences.ThemeMode
 import com.velnox.app.core.session.LocalSession
 import com.velnox.app.core.session.SessionState
-import com.velnox.app.feature.messages.MessagesState
 import com.velnox.app.feature.profile.AddressBookState
 import com.velnox.app.feature.profile.AddressFormValidator
 import com.velnox.app.feature.profile.AddressTags
@@ -133,7 +133,7 @@ fun SettingsDetailScreen(
             SettingsPage.Password -> PasswordPage()
             SettingsPage.Security -> SecurityPage()
             SettingsPage.HelpCenter -> HelpCenterPage()
-            SettingsPage.ContactSupport -> ContactSupportPage(onOpenSupportChat = onOpenSupportChat)
+            SettingsPage.ContactSupport -> ContactSupportPage()
             SettingsPage.Terms -> TextPage(
                 body = stringResource(R.string.settings_terms_body),
                 icon = VelnoxIcons.FileText,
@@ -1481,69 +1481,64 @@ private fun HelpCenterPage() {
 // ------------------------------------------------------------ contact support
 
 @Composable
-private fun ContactSupportPage(onOpenSupportChat: ((String) -> Unit)? = null) {
-    val context = LocalContext.current
-    val repository = rememberCustomerRepository()
-    val scope = rememberCoroutineScope()
-    var openingChat by remember { mutableStateOf(false) }
-    var chatError by remember { mutableStateOf<String?>(null) }
-
-    Text(
-        text = stringResource(R.string.settings_contact_body),
-        style = TextXs,
-        color = MaterialTheme.colorScheme.onSurfaceVariant,
-    )
-    Spacer(Modifier.height(12.dp))
-    SectionCard {
-        SettingRow(
-            icon = VelnoxIcons.FileText,
-            title = stringResource(R.string.settings_contact_email),
-            value = "support@velnox.app",
-            onClick = {
-                val intent = Intent(Intent.ACTION_SENDTO).apply {
-                    data = Uri.parse("mailto:support@velnox.app")
-                    putExtra(Intent.EXTRA_SUBJECT, "Velnox Customer Support Inquiry")
-                }
-                runCatching { context.startActivity(intent) }
-            },
-        )
-        CardDivider()
-        SettingRow(
-            icon = VelnoxIcons.MessageCircle,
-            title = stringResource(R.string.settings_contact_chat),
-            value = if (openingChat) stringResource(R.string.customer_loading) else stringResource(R.string.messages_contact_support),
-            onClick = {
-                if (!openingChat) {
-                    openingChat = true
-                    chatError = null
-                    scope.launch {
-                        when (val res = MessagesState.openSupportConversation(repository)) {
-                            is CustomerResult.Ok -> onOpenSupportChat?.invoke(res.value.id)
-                            is CustomerResult.Failed -> chatError = res.userMessage(context)
-                        }
-                        openingChat = false
-                    }
-                }
-            },
-        )
-        CardDivider()
-        SettingRow(
-            icon = VelnoxIcons.Headphones,
-            title = stringResource(R.string.settings_contact_phone),
-            value = "02-000-0000",
-            onClick = {
-                val intent = Intent(Intent.ACTION_DIAL, Uri.parse("tel:020000000"))
-                runCatching { context.startActivity(intent) }
-            },
-        )
-    }
-    if (chatError != null) {
+private fun ContactSupportPage() {
+    val owner=LocalSession.current.state.user?.takeIf{it.accountType=="marketplace"}?.id
+    if(owner==null){Text(stringResource(R.string.support_sign_in),style=TextXs);return}
+    key(owner){
+        val context=LocalContext.current
+        val repository=rememberCustomerRepository()
+        val scope=rememberCoroutineScope()
+        var tickets by remember{mutableStateOf<List<CustomerSupportTicket>?>(null)}
+        var category by remember{mutableStateOf("account")}
+        var description by remember{mutableStateOf("")}
+        var retry by remember{mutableStateOf<Pair<String,String>?>(null)}
+        var busy by remember{mutableStateOf(false)}
+        var error by remember{mutableStateOf<String?>(null)}
+        val categories=linkedMapOf("account" to R.string.support_category_account,"shopping" to R.string.support_category_shopping,"payment" to R.string.support_category_payment,"delivery" to R.string.support_category_delivery,"other" to R.string.support_category_other)
+        val states=mapOf("open" to R.string.support_state_open,"acknowledged" to R.string.support_state_acknowledged,"withdrawn" to R.string.support_state_withdrawn,"closed" to R.string.support_state_closed)
+        suspend fun load(action:CustomerSupportAction?=null){
+            if(busy)return
+            busy=true;error=null
+            try{when(val r=repository.call{api,token->api.primaryCustomerSupport(token,owner,action)}){
+                is CustomerResult.Ok->{tickets=r.value;if(action?.action=="submit"){description="";retry=null}}
+                is CustomerResult.Failed->{if(r.error==CustomerError.Unauthorized)tickets=null
+                    error=if(r.message=="RATE_LIMITED")context.getString(R.string.support_limit) else r.userMessage(context)}
+            }}finally{busy=false}
+        }
+        LaunchedEffect(owner){load()}
+        Text(stringResource(R.string.support_explanation),style=TextXs,color=MaterialTheme.colorScheme.onSurfaceVariant)
+        Spacer(Modifier.height(12.dp))
+        SectionCard(title=stringResource(R.string.support_category)){
+            categories.forEach{(id,label)->ChoiceRow(label=stringResource(label),selected=category==id,onClick={if(!busy)category=id})}
+        }
+        Spacer(Modifier.height(12.dp))
+        LabeledField(label=stringResource(R.string.support_description),value=description,placeholder=stringResource(R.string.support_description),enabled=!busy,onValueChange={if(it.length<=500)description=it})
+        Text(stringResource(R.string.support_privacy_note),style=Text2xs,color=MaterialTheme.colorScheme.onSurfaceVariant)
         Spacer(Modifier.height(10.dp))
-        Text(
-            text = chatError.orEmpty(),
-            style = Text2xs,
-            color = MaterialTheme.colorScheme.error,
-        )
+        val text=description.trim()
+        val valid=text.codePointCount(0,text.length) in 10..500&&text.none{it.code<32||it.code in 127..159}
+        PrimaryPill(label=stringResource(R.string.support_submit),enabled=tickets!=null&&!busy&&valid,modifier=Modifier.fillMaxWidth(),onClick={
+            val fingerprint=category+"\n"+text
+            val request=retry?.takeIf{it.first==fingerprint}?: (fingerprint to java.util.UUID.randomUUID().toString()).also{retry=it}
+            scope.launch{load(CustomerSupportAction("submit",clientId=request.second,category=category,description=text))}
+        })
+        Spacer(Modifier.height(12.dp))
+        SectionCard(title=stringResource(R.string.support_my_tickets)){
+            Column(Modifier.padding(14.dp),verticalArrangement=Arrangement.spacedBy(10.dp)){
+                TextButton(enabled=!busy,onClick={scope.launch{load()}}){Text(stringResource(R.string.support_refresh))}
+                if(busy&&tickets==null)Text(stringResource(R.string.customer_loading),style=TextXs)
+                else if(tickets?.isEmpty()==true)Text(stringResource(R.string.support_empty),style=TextXs)
+                error?.let{Text(it,style=TextXs,color=MaterialTheme.colorScheme.error)}
+                tickets.orEmpty().forEach{ticket->
+                    CardDivider()
+                    Text(stringResource(categories.getValue(ticket.category))+" · "+stringResource(states.getValue(ticket.state)),fontWeight=FontWeight.Medium,style=TextXs)
+                    Text(ticket.description,style=TextXs)
+                    Text(ticket.id.take(8)+" · "+java.text.DateFormat.getDateTimeInstance().format(java.util.Date.from(java.time.Instant.parse(ticket.updatedAt))),style=Text2xs,color=MaterialTheme.colorScheme.onSurfaceVariant)
+                    ticket.response?.let{Text(stringResource(R.string.support_reply),fontWeight=FontWeight.Medium,style=Text2xs);Text(it,style=TextXs)}
+                    if(ticket.state in setOf("open","acknowledged"))TextButton(enabled=!busy,onClick={scope.launch{load(CustomerSupportAction("withdraw",ticketId=ticket.id))}}){Text(stringResource(R.string.support_withdraw))}
+                }
+            }
+        }
     }
 }
 

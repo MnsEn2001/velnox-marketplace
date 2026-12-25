@@ -765,4 +765,25 @@
     <string name="settings_security_revoked_count">Signed out %1$d other sessions</string>
     <string name="settings_security_actual_note">Only unexpired sessions are counted. Device names are not collected.</string>
     <string name="settings_security_current_expiry">Current session expires: %1$s</string>
+    <string name="support_sign_in">Sign in to submit a support ticket</string>
+    <string name="support_explanation">Submit and track support tickets in your account. This is not live chat.</string>
+    <string name="support_category">Category</string>
+    <string name="support_category_account">Account</string>
+    <string name="support_category_shopping">Shopping</string>
+    <string name="support_category_payment">Payment</string>
+    <string name="support_category_delivery">Delivery</string>
+    <string name="support_category_other">Other</string>
+    <string name="support_state_open">Submitted</string>
+    <string name="support_state_acknowledged">Acknowledged</string>
+    <string name="support_state_withdrawn">Withdrawn</string>
+    <string name="support_state_closed">Closed</string>
+    <string name="support_description">Describe the issue</string>
+    <string name="support_privacy_note">10–500 characters. Do not include passwords, card data or unnecessary personal information.</string>
+    <string name="support_submit">Submit ticket</string>
+    <string name="support_my_tickets">My tickets (latest 30)</string>
+    <string name="support_refresh">Refresh</string>
+    <string name="support_empty">No tickets yet</string>
+    <string name="support_reply">Support reply</string>
+    <string name="support_withdraw">Withdraw ticket</string>
+    <string name="support_limit">Up to five submissions per day and three open tickets</string>
 </resources>

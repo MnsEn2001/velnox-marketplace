@@ -1,3 +1,4 @@
+import 'primary_customer_support.dart';
 import 'dart:io';
 import 'package:flutter/material.dart';
 import 'mobile_auth.dart';
@@ -423,6 +424,14 @@ class _MobileAccountButtonState extends State<MobileAccountButton> {
                             PrimarySessionsScreen(ownerId: signedUser['id']!)));
                   },
                   child: const Text('ความปลอดภัยบัญชี')),
+              TextButton(
+                  onPressed: () {
+                    Navigator.pop(dialog, false);
+                    Navigator.of(context).push(MaterialPageRoute(
+                        builder: (_) => PrimaryCustomerSupportScreen(
+                            ownerId: signedUser['id']!)));
+                  },
+                  child: const Text('ติดต่อฝ่ายช่วยเหลือ')),
               TextButton(
                   onPressed: () {
                     Navigator.pop(dialog, false);

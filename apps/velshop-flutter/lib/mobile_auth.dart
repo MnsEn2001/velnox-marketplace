@@ -13,6 +13,10 @@ class MobileAuth {
           'register', {'name': name, 'email': email, 'password': password}) ??
       false;
   Future<Map<String, String>?> account() => _user('account');
+  Future<Map<String, dynamic>?> customerSupport(String owner,
+          [Map<String, String>? action]) =>
+      channel.invokeMapMethod<String, dynamic>(
+          'customerSupport', {'owner': owner, ...?action});
   Future<bool> sessionManagementAvailable() async =>
       await channel.invokeMethod<bool>('sessionManagementAvailable') == true;
   Future<Map<String, dynamic>?> manageSessions(String owner,

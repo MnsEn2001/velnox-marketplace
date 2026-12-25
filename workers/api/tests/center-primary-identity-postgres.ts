@@ -1,5 +1,9 @@
 // Disposable loopback PostgreSQL only. No external email, live account or cloud credentials.
 import assert from "node:assert/strict";
+import {Hono} from "hono";
+import {createPrimaryCustomerSupportRoutes} from "../src/routes/primary-customer-support.js";
+// @ts-ignore actual Pages gateway
+import {primaryCustomerSupportGateway} from "../../../packages/shared/cloudflare/primary-customer-support-gateway.mjs";
 import {readdirSync,readFileSync} from "node:fs";
 import {createRequire} from "node:module";
 import {hashPassword,hashToken} from "../src/core/security/password.js";
@@ -168,6 +172,78 @@ try{
  assert.deepEqual([payments.orderCount,payments.paidOrderCount,payments.sandboxOrderCount,payments.sandboxPaidOrderCount,payments.unclassifiedOrderCount,payments.testPurchaseCount,payments.testPaidPurchaseCount],[1,1,1,1,1,1,1]);
  assert.equal(Object.keys(payments).length,19);
  assert(!JSON.stringify(payments).includes("fixture"));
+ // Generic support uses disposable scoped buyer and actual authenticated MFA Center roles.
+ await owner.query("CREATE ROLE support_buyer_fixture LOGIN NOINHERIT; GRANT USAGE ON SCHEMA velnox_marketplace_auth TO support_buyer_fixture; GRANT EXECUTE ON FUNCTION velnox_marketplace_auth.customer_support(text,text,uuid,text,uuid,uuid,text,text) TO support_buyer_fixture; GRANT EXECUTE ON FUNCTION public.center_primary_customer_support(text,text,uuid,text,uuid,text) TO velnox_center_primary_runtime");
+ const supportPool=new Pool({host:"127.0.0.1",port,user:"support_buyer_fixture",database:"postgres",ssl:false});pools.push(supportPool);
+ const supportPassword="$velnox-bcrypt12-hmac-v1$$2a$12$"+".".repeat(53);
+ const supportBuyer=async(name:string)=>{
+  const id=(await owner.query("SELECT velnox_marketplace_auth.register_buyer($1,'Support fixture',$2) id",[name,supportPassword])).rows[0].id;
+  const token=crypto.randomUUID().replaceAll("-","").repeat(2),mobile=crypto.randomUUID().replaceAll("-","").repeat(2),digest=await hashToken(token);
+  assert((await owner.query("SELECT velnox_marketplace_auth.issue_session($1,$2,$3,'web') ok",[id,supportPassword,digest])).rows[0].ok);
+  assert((await owner.query("SELECT velnox_marketplace_auth.issue_session($1,$2,$3,'mobile') ok",[id,supportPassword,await hashToken(mobile)])).rows[0].ok);
+  return {id,digest,token,mobile};
+ };
+ const supportA=await supportBuyer("support-fixture@store.velnox.live"),supportB=await supportBuyer("support-other@store.velnox.live");
+ const buyerTicket=async(digest:string,id:string,action:string,ticket:string|null=null,client:string|null=null,category:string|null=null,desc:string|null=null)=>
+  (await supportPool.query("SELECT velnox_marketplace_auth.customer_support($1,'web',$2,$3,$4,$5,$6,$7) value",[digest,id,action,ticket,client,category,desc])).rows[0].value;
+ const staffDigest=await hashToken(cookie.split("=")[1]!);
+ const staffTicket=async(actor:string,action:string,ticket:string|null=null,response:string|null=null)=>
+  (await primaryPool.query("SELECT public.center_primary_customer_support($1,$2,$3,$4,$5,$6) value",[marker,staffDigest,actor,action,ticket,response])).rows[0].value;
+ const requestId=crypto.randomUUID(),ticketText="Fixture account issue only";
+ assert.equal((await buyerTicket(supportA.digest,supportB.id,"list")).error,"FORBIDDEN");
+ assert.equal((await buyerTicket("0".repeat(64),supportA.id,"list")).error,"UNAUTHORIZED");
+ const first=await buyerTicket(supportA.digest,supportA.id,"submit",null,requestId,"account",ticketText);
+ const ticketId=first.items[0].id;assert.equal(first.items[0].state,"open");
+ assert.equal((await buyerTicket(supportA.digest,supportA.id,"submit",null,requestId,"account",ticketText)).items.length,1);
+ assert.equal((await buyerTicket(supportA.digest,supportA.id,"submit",null,requestId,"shopping",ticketText)).error,"REQUEST_CHANGED");
+ assert.equal((await buyerTicket(supportB.digest,supportB.id,"withdraw",ticketId)).error,"NOT_FOUND");
+ assert.deepEqual((await buyerTicket(supportB.digest,supportB.id,"list")).items,[]);
+ const supportQueue=await staffTicket(admin,"list");assert.equal(supportQueue.items[0].id,ticketId);
+ assert(!JSON.stringify(supportQueue).includes(ticketText));assert(!JSON.stringify(supportQueue).includes(supportA.id));
+ assert.equal(await staffTicket(lead,"detail",ticketId),null);
+ assert.equal((await staffTicket(admin,"detail",ticketId)).ticket.description,ticketText);
+ assert.equal((await staffTicket(admin,"acknowledge",ticketId,"Investigating this request")).ticket.state,"acknowledged");
+ assert.equal((await buyerTicket(supportA.digest,supportA.id,"list")).items[0].response,"Investigating this request");
+ assert.equal((await staffTicket(admin,"close",ticketId,"Response recorded")).ticket.state,"closed");
+ assert.equal((await buyerTicket(supportA.digest,supportA.id,"withdraw",ticketId)).error,"REQUEST_CHANGED");
+ for(let i=0;i<3;i++)assert.equal((await buyerTicket(supportA.digest,supportA.id,"submit",null,crypto.randomUUID(),"other","Fixture support request "+i)).items[0].state,"open");
+ assert.equal((await buyerTicket(supportA.digest,supportA.id,"submit",null,crypto.randomUUID(),"account","Fixture fourth active request")).error,"RATE_LIMITED");
+ const openItem=(await buyerTicket(supportA.digest,supportA.id,"list")).items.find((item:any)=>item.state==="open");
+ assert.equal((await buyerTicket(supportA.digest,supportA.id,"withdraw",openItem.id)).items.find((item:any)=>item.id===openItem.id).state,"withdrawn");
+ assert.equal((await staffTicket(admin,"close",openItem.id,"Cannot change withdrawn")).error,"REQUEST_CHANGED");
+ await assert.rejects(supportPool.query("SELECT * FROM velnox_marketplace_auth.primary_customer_support"),{code:"42501"});
+ await assert.rejects(primaryPool.query("SELECT * FROM velnox_marketplace_auth.primary_customer_support"),{code:"42501"});
+ await assert.rejects(qaPool.query("SELECT public.center_primary_customer_support($1,$2,$3,'list',NULL,NULL)",[marker,staffDigest,admin]),{code:"42501"});
+ // Exercise the actual Pages gateways and worker routes too.
+ const supportApp=new Hono();supportApp.route("/api/primary-customer-support",createPrimaryCustomerSupportRoutes({database:()=>adapter(supportPool)}));
+ const shopOrigin="https://velshop.pages.dev";
+ const buyerCall=(surface:"auth"|"mobile-auth",method:string,body?:unknown,headers:Record<string,string>={})=>primaryCustomerSupportGateway({request:new Request(shopOrigin+"/api/"+surface+"/provisional/customer-support",{method,headers:{...(body?{"Content-Type":"application/json"}:{}),...(method==="POST"&&surface==="auth"?{Origin:shopOrigin}:{}),...headers},...(body?{body:JSON.stringify(body)}:{})}),env:{VELNOX_API:{fetch:(r:Request)=>supportApp.fetch(r,{AUTH_PRIMARY_MARKETPLACE_ENABLED:"1",AUTH_PROVISIONAL_DATABASE_URL:"fixture"})}}});
+ const bh={Cookie:"velnox_provisional="+supportB.token,"X-Velnox-Support-Owner":supportB.id};
+ const mh={Authorization:"Bearer "+supportB.mobile,"X-Velnox-Support-Owner":supportB.id};
+ assert.equal((await buyerCall("auth","GET")).status,401);
+ assert.equal((await buyerCall("auth","GET",undefined,{...bh,Origin:"https://evil.invalid"})).status,403);
+ assert.equal((await buyerCall("auth","GET",undefined,{...bh,"X-Velnox-Support-Owner":supportA.id})).status,403);
+ assert.equal((await buyerCall("mobile-auth","GET",undefined,{...mh,Cookie:"x=1"})).status,403);
+ assert.equal((await buyerCall("mobile-auth","GET",undefined,{...mh,Authorization:"Bearer "+"0".repeat(64)})).status,401);
+ const bd={action:"submit",clientId:crypto.randomUUID(),category:"shopping",description:"Fixture through public gateway"};
+ assert.equal((await buyerCall("auth","POST",{...bd,password:"extra"},bh)).status,400);
+ const result=await buyerCall("auth","POST",bd,bh);assert.equal(result.status,200);
+ const publicTicket=(await json(result)).data.items[0];assert(publicTicket.id);assert.equal(publicTicket.description,bd.description);
+ assert.equal((await json(await buyerCall("mobile-auth","GET",undefined,mh))).data.items[0].id,publicTicket.id);
+ assert.equal((await json(await req("status","GET",undefined,{},overviewEnv))).data.customerSupport,true);
+ assert.equal((await req("customer-support","GET",undefined,{},overviewEnv)).status,401);
+ assert.equal((await req("customer-support","GET",undefined,{Cookie:qaCookie},overviewEnv)).status,401);
+ assert.equal((await req("customer-support","GET",undefined,{Cookie:cookie,"X-Velnox-Center-Actor":lead},overviewEnv)).status,403);
+ const queueResult=await req("customer-support","GET",undefined,{Cookie:cookie},overviewEnv);assert.equal(queueResult.status,200);
+ const queueData=(await json(queueResult)).data;assert(queueData.items.some((i:any)=>i.id===publicTicket.id));assert(!JSON.stringify(queueData).includes(bd.description));assert(!JSON.stringify(queueData).includes(supportB.id));
+ assert.equal((await req("customer-support/action","POST",{action:"detail",ticketId:publicTicket.id,extra:true},{Cookie:cookie},overviewEnv)).status,400);
+ const detail=await req("customer-support/action","POST",{action:"detail",ticketId:publicTicket.id},{Cookie:cookie},overviewEnv);assert.equal(detail.status,200);assert.equal((await json(detail)).data.ticket.description,bd.description);
+ const ack=await req("customer-support/action","POST",{action:"acknowledge",ticketId:publicTicket.id,response:"Checked by fixture operator"},{Cookie:cookie},overviewEnv);assert.equal(ack.status,200);
+ const supportResponse=(await json(await buyerCall("mobile-auth","GET",undefined,mh))).data.items[0];assert.equal(supportResponse.state,"acknowledged");assert.equal(supportResponse.response,"Checked by fixture operator");
+ assert.equal((await buyerCall("mobile-auth","POST",{action:"withdraw",ticketId:publicTicket.id},mh)).status,200);
+ assert.equal((await req("customer-support/action","POST",{action:"close",ticketId:publicTicket.id,response:"No accidental close"},{Cookie:cookie},overviewEnv)).status,409);
+ assert.deepEqual((await owner.query("SELECT action FROM velnox_marketplace_auth.primary_customer_support_events WHERE ticket_id=$1 ORDER BY happened_at",[publicTicket.id])).rows.map((x:any)=>x.action),["submit","acknowledge","withdraw"]);
+ console.log("PASS primary customer support: real web/mobile and Center gateway, restricted buyer + MFA staff, idempotency, owner fence, bounded open tickets, audit state");
  // Read-only support queue is tied to the same primary MFA session and canonical order provenance.
  assert.equal((await req("order-support","GET",undefined,{Cookie:cookie},overviewEnv)).status,503);
  await owner.query("GRANT EXECUTE ON FUNCTION public.center_primary_order_support(text,text,uuid) TO velnox_center_primary_runtime");

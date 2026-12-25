@@ -128,6 +128,8 @@ interface CustomerApi {
     suspend fun primaryChatStart(token:String,owner:String,shop:String):CustomerResult<PrimaryChatThread> = CustomerResult.Failed(CustomerError.Server)
     suspend fun primaryChatSend(token:String,owner:String,thread:String,clientId:String,body:String):CustomerResult<PrimaryChatText> = CustomerResult.Failed(CustomerError.Server)
 
+    suspend fun primaryCustomerSupport(token:String,owner:String,action:CustomerSupportAction?=null):CustomerResult<List<CustomerSupportTicket>> = CustomerResult.Failed(CustomerError.Server)
+
     // ---- conversations
     /** `GET /api/customer/conversations` */
     suspend fun conversations(token: String): CustomerResult<List<CustomerConversation>>
