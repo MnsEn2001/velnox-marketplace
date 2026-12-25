@@ -23,14 +23,16 @@ fun TrackPersonalizedProductView(productId:String?){
     val owner=LocalSession.current.state.user?.takeIf{it.accountType=="marketplace"}?.id
     val repository=rememberCustomerRepository();val lifecycle=LocalLifecycleOwner.current.lifecycle
     LaunchedEffect(owner,productId,lifecycle){
-        if(owner==null||productId==null)return@LaunchedEffect
-        var sent=false
-        lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED){
-            if(sent)return@repeatOnLifecycle
-            val current=repository.call{a,t->a.primaryPersonalization(t,owner)}
-            if(current is CustomerResult.Ok&&current.value.enabled){
-                val r=repository.call{a,t->a.primaryPersonalization(t,owner,"view",productId)}
-                if(r is CustomerResult.Ok&&r.value.enabled)sent=true
+        if(owner!=null&&productId!=null){
+            var sent=false
+            lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED){
+                if(!sent){
+                    val current=repository.call{a,t->a.primaryPersonalization(t,owner)}
+                    if(current is CustomerResult.Ok&&current.value.enabled){
+                        val r=repository.call{a,t->a.primaryPersonalization(t,owner,"view",productId)}
+                        if(r is CustomerResult.Ok&&r.value.enabled)sent=true
+                    }
+                }
             }
         }
     }
@@ -38,8 +40,7 @@ fun TrackPersonalizedProductView(productId:String?){
 @Composable
 fun PersonalizationSettingsPage(){
     val owner=LocalSession.current.state.user?.takeIf{it.accountType=="marketplace"}?.id
-    if(owner==null){Text(stringResource(R.string.personalization_sign_in),style=TextXs);return}
-    key(owner){
+    if(owner==null){Text(stringResource(R.string.personalization_sign_in),style=TextXs)}else key(owner){
         val repository=rememberCustomerRepository();val scope=rememberCoroutineScope();val lifecycle=LocalLifecycleOwner.current.lifecycle
         var data by remember{mutableStateOf<PersonalizationData?>(null)}
         var busy by remember{mutableStateOf(false)}
@@ -81,8 +82,8 @@ fun PersonalizationSettingsPage(){
 }
 @Composable
 fun PersonalizedProducts(onOpenProduct:(String)->Unit){
-    val owner=LocalSession.current.state.user?.takeIf{it.accountType=="marketplace"}?.id?:return
-    key(owner){
+    val owner=LocalSession.current.state.user?.takeIf{it.accountType=="marketplace"}?.id
+    if(owner!=null)key(owner){
         val repository=rememberCustomerRepository();val lifecycle=LocalLifecycleOwner.current.lifecycle
         var data by remember{mutableStateOf<PersonalizationData?>(null)}
         LaunchedEffect(owner,lifecycle){lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED){
@@ -93,8 +94,8 @@ fun PersonalizedProducts(onOpenProduct:(String)->Unit){
             kotlinx.coroutines.awaitCancellation()
             }finally{data=null}
         }}
-        val current=data?:return@key
-        if(!current.enabled||current.recommendations.isEmpty())return@key
+        val current=data
+        if(current!=null&&current.enabled&&current.recommendations.isNotEmpty()){
         Column(Modifier.fillMaxWidth().padding(horizontal=16.dp,vertical=8.dp),verticalArrangement=Arrangement.spacedBy(8.dp)){
             Text(stringResource(R.string.personalization_recommendations),style=MaterialTheme.typography.titleMedium)
             current.recommendations.take(6).forEach{p->
@@ -105,6 +106,7 @@ fun PersonalizedProducts(onOpenProduct:(String)->Unit){
                     }
                 }
             }
+        }
         }
     }
 }
