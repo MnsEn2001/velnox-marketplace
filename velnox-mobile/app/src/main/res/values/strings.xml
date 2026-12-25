@@ -25,16 +25,16 @@
     <!-- ═════════════════════════════ market ═════════════════════════════ -->
     <string name="market_title">ตลาด</string>
     <string name="market_search_placeholder">ค้นหาสินค้า หมวดหมู่ ร้านค้า...</string>
-    <string name="market_featured_title">สินค้าแนะนำ</string>
+    <string name="market_featured_title">สินค้าใหม่พร้อมส่ง</string>
     <string name="market_all_categories">ทั้งหมด</string>
     <string name="market_all_products">สินค้าทั้งหมด</string>
     <string name="market_filter_button">ตัวกรอง</string>
     <string name="market_sort_button">เรียงตาม</string>
-    <string name="market_sort_relevance">ความเกี่ยวข้อง</string>
+    <string name="market_sort_relevance">ค่าเริ่มต้น</string>
     <string name="market_sort_price_asc">ราคา: ต่ำไปสูง</string>
     <string name="market_sort_price_desc">ราคา: สูงไปต่ำ</string>
     <string name="market_sort_newest">สินค้าใหม่ล่าสุด</string>
-    <string name="market_sort_popular">ยอดนิยม</string>
+    <string name="market_sort_popular">จำนวนรีวิวมากที่สุด</string>
     <string name="market_filter_title">ตัวกรองสินค้า</string>
     <string name="market_filter_price_range">ช่วงราคา (บาท)</string>
     <string name="market_filter_min_price">ต่ำสุด</string>
@@ -610,8 +610,8 @@
     <string name="search_filter_verified_only">ร้านค้ายืนยันตัวตนแล้วเท่านั้น</string>
     <string name="search_filter_reset">รีเซ็ต</string>
     <string name="search_filter_apply">นำตัวกรองไปใช้</string>
-    <string name="search_sort_relevance">ความเกี่ยวข้อง</string>
-    <string name="search_sort_top_sales">ขายดีที่สุด</string>
+    <string name="search_sort_relevance">ใหม่ล่าสุด</string>
+    <string name="search_sort_top_sales">จำนวนรีวิวมากที่สุด</string>
     <string name="search_sort_price_low_high">ราคา: ต่ำไปสูง</string>
     <string name="search_sort_price_high_low">ราคา: สูงไปต่ำ</string>
     <string name="search_sort_rating">คะแนนรีวิวสูงสุด</string>
@@ -803,4 +803,6 @@
     <string name="personalization_recent">การดูล่าสุด</string>
     <string name="personalization_empty">ยังไม่มีประวัติการดู</string>
     <string name="personalization_recommendations">สินค้าตามความสนใจ</string>
+    <string name="search_load_failed">โหลดผลค้นหาไม่สำเร็จ กรุณาลองอีกครั้ง</string>
+    <string name="search_load_more">แสดงสินค้าเพิ่มเติม</string>
 </resources>

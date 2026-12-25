@@ -273,7 +273,8 @@ private fun VelnoxNavHost(
     DisposableEffect(cart) { onDispose { if(BuildConfig.PRIMARY_MARKETPLACE_MODE)cart.clear() } }
     val notifications = remember(cartOwner) { NotificationsState(ownerId=cartOwner,primary=BuildConfig.PRIMARY_MARKETPLACE_MODE) }
     DisposableEffect(notifications){onDispose{if(BuildConfig.PRIMARY_MARKETPLACE_MODE)notifications.clearAll()}}
-    val searchState = remember { SearchState() }
+    val searchState = remember(sessionState.user?.id,sessionState.user?.accountType) { SearchState() }
+    DisposableEffect(searchState) { onDispose { searchState.clearHistory() } }
     val tabStateHolder = rememberSaveableStateHolder()
 
     // Server-backed customer data follows the session: loaded when an account is
@@ -880,11 +881,9 @@ private fun VelnoxNavHost(
                             },
                         )
 
-                        "search" -> SearchScreen(
-                            onBack = ::popOverlay,
-                            onOpenProduct = ::openProduct,
-                            searchState = searchState,
-                        )
+                        "search" -> androidx.compose.runtime.key(searchState) {
+                            SearchScreen(onBack = ::popOverlay, onOpenProduct = ::openProduct, searchState = searchState)
+                        }
 
                         else -> {
                             if (overlay.startsWith("category:")) {

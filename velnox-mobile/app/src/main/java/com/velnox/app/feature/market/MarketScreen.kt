@@ -90,6 +90,7 @@ import com.velnox.app.ui.theme.SquircleXs
 import com.velnox.app.ui.theme.Text2xs
 import com.velnox.app.ui.theme.TextXs
 import com.velnox.app.ui.theme.VelnoxBrand
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
@@ -155,6 +156,8 @@ data class MarketFilterState(
             shopId = shopId?.takeIf { it.isNotBlank() },
             offset = offset,
             limit = limit,
+            inStockOnly = inStockOnly,
+            discountOnly = discountOnly,
         )
 
     companion object {
@@ -188,7 +191,7 @@ fun List<CatalogProduct>.sortedByMode(sort: MarketSort): List<CatalogProduct> = 
     MarketSort.PriceAsc -> this.sortedWith(compareBy { it.displayPrice ?: Double.MAX_VALUE })
     MarketSort.PriceDesc -> this.sortedWith(compareByDescending { it.displayPrice ?: 0.0 })
     MarketSort.Newest -> this
-    MarketSort.Popular -> this.sortedWith(compareByDescending { it.soldCount })
+    MarketSort.Popular -> this.sortedWith(compareByDescending { it.reviewCount })
 }
 
 @Composable
@@ -219,6 +222,7 @@ fun MarketScreen(
 
     var products by remember { mutableStateOf<List<CatalogProduct>>(emptyList()) }
     var hasMore by remember { mutableStateOf(false) }
+    var nextOffset by remember { mutableStateOf(0) }
     var isLoading by remember { mutableStateOf(true) }
     var isLoadingMore by remember { mutableStateOf(false) }
     var isError by remember { mutableStateOf(false) }
@@ -255,7 +259,7 @@ fun MarketScreen(
 
     // Load featured products when on default discovery view
     LaunchedEffect(Unit) {
-        when (val result = catalog.products(CatalogQuery(limit = FEATURED_LIMIT, sortBy = "popular"))) {
+        when (val result = catalog.products(CatalogQuery(limit = FEATURED_LIMIT, sortBy = "newest", inStockOnly = true))) {
             is CatalogResult.Ok -> featuredProducts = result.value.items
             is CatalogResult.Failed -> {}
         }
@@ -265,6 +269,10 @@ fun MarketScreen(
     LaunchedEffect(debouncedQuery, sort, filterState, reloadKey) {
         isLoading = true
         isError = false
+        isLoadingMore = false
+        nextOffset = 0
+        products = emptyList()
+        hasMore = false
         if (listState.firstVisibleItemIndex > 0) {
             listState.scrollToItem(0)
         }
@@ -276,10 +284,13 @@ fun MarketScreen(
             limit = CatalogQuery.PAGE_SIZE,
         )
 
-        when (val result = catalog.products(requestQuery)) {
+        val result = catalog.products(requestQuery)
+        kotlinx.coroutines.currentCoroutineContext().ensureActive()
+        when (result) {
             is CatalogResult.Ok -> {
-                val filtered = result.value.items.filter { filterState.matches(it) }
-                products = filtered.sortedByMode(sort)
+                val filtered = if (com.velnox.app.BuildConfig.PRIMARY_MARKETPLACE_MODE) result.value.items else result.value.items.filter { filterState.matches(it) }
+                products = if (com.velnox.app.BuildConfig.PRIMARY_MARKETPLACE_MODE) filtered else filtered.sortedByMode(sort)
+                nextOffset = result.value.items.size
                 hasMore = result.value.hasMore
                 isLoading = false
             }
@@ -295,23 +306,27 @@ fun MarketScreen(
         derivedStateOf {
             val totalItems = listState.layoutInfo.totalItemsCount
             val lastVisible = listState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0
-            !isLoading && !isLoadingMore && hasMore && totalItems > 0 && lastVisible >= totalItems - 4
+            !isLoading && hasMore && totalItems > 0 && lastVisible >= totalItems - 4
         }
     }
 
-    LaunchedEffect(shouldLoadMore) {
-        if (!shouldLoadMore) return@LaunchedEffect
+    LaunchedEffect(shouldLoadMore, nextOffset, debouncedQuery, sort, filterState, reloadKey) {
+        if (!shouldLoadMore || isLoading || isLoadingMore) return@LaunchedEffect
         isLoadingMore = true
         val nextQuery = filterState.toQuery(
             search = debouncedQuery,
             sort = sort,
-            offset = products.size,
+            offset = nextOffset,
             limit = CatalogQuery.PAGE_SIZE,
         )
-        when (val result = catalog.products(nextQuery)) {
+        val result = catalog.products(nextQuery)
+        kotlinx.coroutines.currentCoroutineContext().ensureActive()
+        when (result) {
             is CatalogResult.Ok -> {
-                val filtered = result.value.items.filter { filterState.matches(it) }
-                products = (products + filtered).distinctBy { it.id }.sortedByMode(sort)
+                val filtered = if (com.velnox.app.BuildConfig.PRIMARY_MARKETPLACE_MODE) result.value.items else result.value.items.filter { filterState.matches(it) }
+                val combined = (products + filtered).distinctBy { it.id }
+                products = if (com.velnox.app.BuildConfig.PRIMARY_MARKETPLACE_MODE) combined else combined.sortedByMode(sort)
+                nextOffset += result.value.items.size
                 hasMore = result.value.hasMore
             }
             is CatalogResult.Failed -> {}

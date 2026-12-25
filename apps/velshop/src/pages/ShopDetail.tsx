@@ -149,7 +149,7 @@ export default function ShopDetail() {
     .sort((a, b) => {
       if (sortBy === "price_asc") return a.price - b.price;
       if (sortBy === "price_desc") return b.price - a.price;
-      if (sortBy === "popular") return (b.soldCount ?? 0) - (a.soldCount ?? 0);
+      if (sortBy === "popular") return (b.reviewCount ?? 0) - (a.reviewCount ?? 0) || b.createdAt - a.createdAt;
       if (sortBy === "rating") return (b.rating ?? 0) - (a.rating ?? 0);
       return b.createdAt - a.createdAt; // newest
     });

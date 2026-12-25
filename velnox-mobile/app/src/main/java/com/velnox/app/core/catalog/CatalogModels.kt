@@ -209,6 +209,8 @@ data class CatalogQuery(
     val shopId: String? = null,
     val offset: Int = 0,
     val limit: Int = PAGE_SIZE,
+    val inStockOnly: Boolean = false,
+    val discountOnly: Boolean = false,
 ) {
     fun cacheKey(): String = buildString {
         append(offset).append(':').append(limit)
@@ -219,6 +221,8 @@ data class CatalogQuery(
         maxPrice?.let { append(":max=").append(it) }
         sortBy?.let { append(":sort=").append(it) }
         shopId?.let { append(":sh=").append(it) }
+        if (inStockOnly) append(":inStock=1")
+        if (discountOnly) append(":onSale=1")
     }
 
     companion object {
