@@ -2,90 +2,67 @@
 import { fileURLToPath } from "node:url";
 import { dirname, join } from "node:path";
 import { Migrator } from "./src/migrator.ts";
+import { databaseConnectionOptions } from "./src/connection-options.mjs";
 
-const __filename = fileURLToPath(import.meta.url);
-const __dirname = dirname(__filename);
-const MIGRATIONS_DIR = join(__dirname, "migrations");
+const MIGRATIONS_DIR = join(dirname(fileURLToPath(import.meta.url)), "migrations");
 
 async function main() {
   const command = process.argv[2] ?? "status";
-  const databaseUrl = process.env.DATABASE_URL;
-
-  if (!databaseUrl || command === "check-files") {
-    console.log("ℹ️  Inspecting local migration files in database/migrations/:\n");
+  if (!["status","up","check","check-files"].includes(command)) throw new Error("Unknown migration command");
+  if (command === "check-files") {
     const files = await Migrator.readMigrationFiles(MIGRATIONS_DIR);
-    console.log(`Found ${files.length} migration file(s):`);
-    for (const f of files) {
-      console.log(` - ${f.name} (SHA-256: ${f.checksum.slice(0, 16)}...)`);
-    }
-    if (!databaseUrl) {
-      console.log("\n💡 Note: Set DATABASE_URL to run 'status', 'up', or 'check' against a database.");
-    }
+    if (!files.length) throw new Error("No legacy migration files");
+    console.log("Legacy migration files (not the primary marketplace):");
+    for (const f of files) console.log(`${f.name} ${f.checksum}`);
     return;
   }
-
-  let pg: any;
+  if (!process.env.DATABASE_URL) throw new Error("DATABASE_URL required");
+  if (command === "up" && process.env.VELNOX_LEGACY_MIGRATION_CONFIRM !== "1")
+    throw new Error("Legacy migration is disabled unless explicitly confirmed");
+  const imported = await import("pg");
+  const pg = imported.default ?? imported;
+  const db = new pg.Client(databaseConnectionOptions(process.env.DATABASE_URL));
+  let tx=false,locked=false;
   try {
-    const imported = await import("pg");
-    pg = imported.default ?? imported;
-  } catch {
-    console.error("❌ 'pg' driver is not installed in the current environment.");
-    console.error("   To run migrations against PostgreSQL, ensure 'pg' or '@neondatabase/serverless' is installed.");
-    process.exit(1);
-  }
-
-  const pool = new pg.Pool({
-    connectionString: databaseUrl,
-    ssl: databaseUrl?.includes("localhost") ? false : { rejectUnauthorized: false },
-  });
-
-  try {
-    if (command === "status") {
-      console.log("🔍 Checking migration status against database...\n");
-      const plan = await Migrator.planMigrations(MIGRATIONS_DIR, pool);
-      console.log(`Applied migrations (${plan.applied.length}):`);
-      for (const m of plan.applied) {
-        console.log(`  ✅ [${m.id}] ${m.name} (${m.execution_time_ms}ms) - ${m.executed_at}`);
-      }
-
-      console.log(`\nPending migrations (${plan.pending.length}):`);
-      for (const m of plan.pending) {
-        console.log(`  ⏳ ${m.name} (SHA-256: ${m.checksum.slice(0, 16)}...)`);
-      }
-
-      if (plan.pending.length === 0) {
-        console.log("\n✨ Database schema is completely up to date!");
-      }
-    } else if (command === "up") {
-      console.log("🚀 Applying pending migrations...\n");
-      const result = await Migrator.applyMigrations(MIGRATIONS_DIR, pool);
-      if (result.appliedCount === 0) {
-        console.log("✨ No pending migrations to apply.");
-      } else {
-        console.log(`\n🎉 Successfully applied ${result.appliedCount} migration(s) in ${result.totalExecutionTimeMs}ms:`);
-        for (const name of result.appliedMigrations) {
-          console.log(`  - ${name}`);
-        }
-      }
-    } else if (command === "check") {
-      console.log("🔎 Dry-run check for schema drift and pending migrations...\n");
-      const plan = await Migrator.planMigrations(MIGRATIONS_DIR, pool);
-      console.log(`Applied: ${plan.applied.length}, Pending: ${plan.pending.length}`);
-      if (plan.pending.length > 0) {
-        console.log("Pending migrations exist. Run 'migrate up' to apply.");
-      } else {
-        console.log("✨ Schema checksums verified. Up to date.");
-      }
+    await db.connect();
+    // The split primary lineage has a different historical baseline. Never apply
+    // the legacy CLI to it or any untracked nonempty application database.
+    if (command==="up") {
+      await db.query("SELECT pg_advisory_lock(87721431)");
+      locked=true;
     } else {
-      console.log(`Unknown command: ${command}. Use 'status', 'up', or 'check'.`);
-      process.exitCode = 1;
+      await db.query("BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY");
+      tx=true;
+    }
+    await db.query("SET search_path TO public");
+    const {rows:[state]} = await db.query(`SELECT
+      to_regnamespace('velnox_marketplace_auth') IS NOT NULL OR
+      to_regclass('public.velnox_original_storefront_products') IS NOT NULL OR
+      to_regclass('public.velnox_marketplace_public_catalog') IS NOT NULL AS split,
+      to_regclass('public._velnox_migrations') IS NOT NULL AS ledger,
+      EXISTS(SELECT 1 FROM pg_catalog.pg_class c JOIN pg_catalog.pg_namespace n ON n.oid=c.relnamespace
+        WHERE n.nspname='public' AND c.relkind IN ('r','p','v','m','f') AND c.relname<>'_velnox_migrations') AS nonempty`);
+    if (state.split || (state.nonempty && !state.ledger))
+      throw new Error("Primary or untracked database: legacy migration refused; use the documented primary lineage");
+    const plan = await Migrator.planMigrations(MIGRATIONS_DIR, db);
+    // An empty ledger on a populated database also cannot prove ownership.
+    if (state.nonempty && plan.applied.length===0) throw new Error("Untracked schema: legacy migration refused");
+    if (command==="up") {
+      const result=await Migrator.applyMigrations(MIGRATIONS_DIR, db);
+      console.log(`Legacy migrations applied: ${result.appliedCount}`);
+    } else {
+      console.log(`Legacy migration ledger: applied=${plan.applied.length}, pending=${plan.pending.length}`);
+      for(const f of plan.pending) console.log(`Pending: ${f.name}`);
+      if(command==="check" && plan.pending.length) process.exitCode=1;
     }
   } finally {
-    await pool.end();
+    if(tx) await db.query("ROLLBACK").catch(()=>{});
+    if(locked) await db.query("SELECT pg_advisory_unlock(87721431)").catch(()=>{});
+    await db.end();
   }
 }
-
-main().catch((err) => {
-  console.error("❌ Migration error:", err);
-  process.exit(1);
+main().catch(error=>{
+  const message = typeof error.message==="string" && /^(Unknown migration command|No legacy migration files|DATABASE_URL required|Legacy migration is disabled|Primary or untracked database|Untracked schema|Unexpected migration ledger entry)/.test(error.message) ? error.message : "Database migration failed; check the connection, permissions and migration ledger";
+  console.error(message);
+  process.exitCode=1;
 });
