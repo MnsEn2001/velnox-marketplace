@@ -8,11 +8,11 @@ import com.velnox.app.R
  * Supported sorting options for search results.
  */
 enum class SearchSortOption(val apiKey: String?, @StringRes val labelRes: Int) {
-    RELEVANCE(null, R.string.search_sort_relevance),
-    TOP_SALES("soldCount:desc", R.string.search_sort_top_sales),
-    PRICE_LOW_HIGH("price:asc", R.string.search_sort_price_low_high),
-    PRICE_HIGH_LOW("price:desc", R.string.search_sort_price_high_low),
-    RATING("rating:desc", R.string.search_sort_rating),
+    RELEVANCE("newest", R.string.search_sort_relevance),
+    TOP_SALES("popular", R.string.search_sort_top_sales),
+    PRICE_LOW_HIGH("price_asc", R.string.search_sort_price_low_high),
+    PRICE_HIGH_LOW("price_desc", R.string.search_sort_price_high_low),
+    RATING("rating", R.string.search_sort_rating),
 }
 
 /**
@@ -47,10 +47,10 @@ data class SearchFilter(
 }
 
 /**
- * State holder for recent search queries and discovery trends.
+ * Session-local recent search queries. No preloaded or shared history.
  */
 class SearchState(
-    initialHistory: List<String> = defaultHistory(),
+    initialHistory: List<String> = emptyList(),
 ) {
     private val _history = mutableStateListOf<String>().apply {
         addAll(initialHistory)
@@ -77,22 +77,4 @@ class SearchState(
         _history.clear()
     }
 
-    companion object {
-        fun defaultHistory(): List<String> = listOf(
-            "Wireless Headphones",
-            "Mechanical Keyboard",
-            "Coffee Tumbler",
-            "Cotton T-Shirt",
-        )
-
-        val trendingSearches: List<String> = listOf(
-            "Noise Cancelling",
-            "Smart Watch",
-            "Gaming Mouse",
-            "Hoodie Oversized",
-            "Espresso Mug",
-            "USB-C Hub",
-            "Backpack Waterproof",
-        )
-    }
 }

@@ -184,6 +184,12 @@ class CatalogRemoteDataSourceTest {
     }
 
     @Test
+    fun `catalog cache separates stock and discount filters`() {
+        val base = CatalogQuery(search = "test")
+        assertEquals(4, setOf(base.cacheKey(),base.copy(inStockOnly=true).cacheKey(),base.copy(discountOnly=true).cacheKey(),base.copy(inStockOnly=true,discountOnly=true).cacheKey()).size)
+    }
+
+    @Test
     fun `filters and sorting become query parameters`() = runBlocking {
         val api = CatalogRemoteDataSource(
             baseUrl = "https://example.test",
@@ -198,6 +204,8 @@ class CatalogRemoteDataSourceTest {
                 maxPrice = 300.0,
                 sortBy = "price_asc",
                 shopId = "shop-123",
+                inStockOnly = true,
+                discountOnly = true,
             ),
         )
 
@@ -208,6 +216,8 @@ class CatalogRemoteDataSourceTest {
         assertTrue(url, url.contains("maxPrice=300.0"))
         assertTrue(url, url.contains("sortBy=price_asc"))
         assertTrue(url, url.contains("shopId=shop-123"))
+        assertTrue(url, url.contains("inStock=1"))
+        assertTrue(url, url.contains("onSale=1"))
     }
 
     @Test

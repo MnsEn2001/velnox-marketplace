@@ -55,8 +55,6 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -95,8 +93,7 @@ import com.velnox.app.ui.theme.SquircleSm
 import com.velnox.app.ui.theme.Text2xs
 import com.velnox.app.ui.theme.TextXs
 import com.velnox.app.ui.theme.VelnoxBrand
-import kotlinx.coroutines.delay
-import kotlinx.coroutines.launch
+import kotlinx.coroutines.ensureActive
 
 @Composable
 fun SearchScreen(
@@ -109,17 +106,20 @@ fun SearchScreen(
     val catalog = (LocalContext.current.applicationContext as VelnoxApplication).catalog
     val focusManager = LocalFocusManager.current
     val focusRequester = remember { FocusRequester() }
-    val scope = rememberCoroutineScope()
 
-    var query by rememberSaveable { mutableStateOf(initialQuery) }
-    var submittedQuery by rememberSaveable { mutableStateOf(initialQuery) }
+    var query by remember(searchState) { mutableStateOf(initialQuery) }
+    var submittedQuery by remember(searchState) { mutableStateOf(initialQuery) }
     var filter by remember { mutableStateOf(SearchFilter()) }
     var showFilterSheet by remember { mutableStateOf(false) }
 
     var categories by remember { mutableStateOf<List<CatalogCategory>>(emptyList()) }
     var results by remember { mutableStateOf<List<CatalogProduct>>(emptyList()) }
     var isLoading by remember { mutableStateOf(false) }
-    var hasSearched by rememberSaveable { mutableStateOf(initialQuery.isNotBlank()) }
+    var hasSearched by remember(searchState) { mutableStateOf(initialQuery.isNotBlank()) }
+    var requestRevision by remember { mutableStateOf(0) }
+    var offset by remember { mutableStateOf(0) }
+    var hasMore by remember { mutableStateOf(false) }
+    var isError by remember { mutableStateOf(false) }
 
     // Fetch categories for filtering
     LaunchedEffect(Unit) {
@@ -132,41 +132,44 @@ fun SearchScreen(
         }
     }
 
-    // Perform Search on submitted query or filter changes
+    // One cancellable request per submitted query/filter/page. Never publish stale results.
     fun performSearch(targetQuery: String, targetFilter: SearchFilter = filter) {
-        val trimmed = targetQuery.trim()
+        val trimmed = targetQuery.trim().take(80)
         submittedQuery = trimmed
+        filter = targetFilter
         hasSearched = true
-        if (trimmed.isNotBlank()) {
-            searchState.addQuery(trimmed)
-        }
+        if (trimmed.isNotBlank()) searchState.addQuery(trimmed)
+        offset = 0
+        results = emptyList()
+        hasMore = false
+        isError = false
         isLoading = true
-        scope.launch {
-            val res = catalog.products(
-                CatalogQuery(
-                    search = trimmed.takeIf { it.isNotBlank() },
-                    category = targetFilter.categorySlug,
-                    minPrice = targetFilter.minPrice,
-                    maxPrice = targetFilter.maxPrice,
-                    sortBy = targetFilter.sortOption.apiKey,
-                    limit = 60,
-                ),
-            )
-            isLoading = false
-            if (res is CatalogResult.Ok) {
-                var items = res.value.items
-                if (targetFilter.inStockOnly) {
-                    items = items.filter { it.inStock != false }
-                }
-                results = items
-            }
-        }
+        requestRevision++
     }
 
-    // Trigger initial search if query provided
-    LaunchedEffect(submittedQuery, filter) {
+    LaunchedEffect(hasSearched, submittedQuery, filter, requestRevision, offset) {
         if (hasSearched) {
-            performSearch(submittedQuery, filter)
+            isLoading = true
+            isError = false
+            val res = catalog.products(CatalogQuery(
+                search = submittedQuery.takeIf { it.isNotBlank() },
+                category = filter.categorySlug,
+                minPrice = filter.minPrice,
+                maxPrice = filter.maxPrice,
+                sortBy = filter.sortOption.apiKey,
+                inStockOnly = filter.inStockOnly,
+                offset = offset,
+                limit = CatalogQuery.PAGE_SIZE,
+            ))
+            kotlinx.coroutines.currentCoroutineContext().ensureActive()
+            if (res is CatalogResult.Ok) {
+                val items = if (filter.inStockOnly) res.value.items.filter { it.inStock == true } else res.value.items
+                results = (if (offset == 0) items else results + items).distinctBy { it.id }
+                hasMore = res.value.hasMore
+            } else {
+                isError = true
+            }
+            isLoading = false
         }
     }
 
@@ -179,14 +182,18 @@ fun SearchScreen(
         SearchTopBar(
             query = query,
             onQueryChange = {
-                query = it
-                if (it.isBlank()) {
-                    hasSearched = false
-                }
+                query = it.take(80)
+                hasSearched = false
+                results = emptyList()
+                isError = false
+                isLoading = false
             },
             onClearQuery = {
                 query = ""
                 hasSearched = false
+                results = emptyList()
+                isError = false
+                isLoading = false
             },
             onSearch = {
                 focusManager.clearFocus()
@@ -201,7 +208,7 @@ fun SearchScreen(
         HorizontalDivider(color = MaterialTheme.colorScheme.outline)
 
         if (!hasSearched && query.isBlank()) {
-            // Mode 1: Recent searches and trending queries
+            // Mode 1: Recent searches and real categories
             SearchDiscoveryContent(
                 searchState = searchState,
                 categories = categories,
@@ -233,12 +240,16 @@ fun SearchScreen(
                 query = submittedQuery,
                 results = results,
                 isLoading = isLoading,
+                isError = isError,
+                hasMore = hasMore,
+                onRetry = { isLoading = true; isError = false; requestRevision++ },
+                onLoadMore = { if (!isLoading && hasMore) { isLoading = true; offset += CatalogQuery.PAGE_SIZE } },
                 filter = filter,
                 onUpdateSort = { newSort ->
-                    filter = filter.copy(sortOption = newSort)
+                    performSearch(submittedQuery, filter.copy(sortOption = newSort))
                 },
                 onClearFilter = {
-                    filter = SearchFilter()
+                    performSearch(submittedQuery, SearchFilter())
                 },
                 onOpenProduct = onOpenProduct,
             )
@@ -251,11 +262,11 @@ fun SearchScreen(
             categories = categories,
             onDismiss = { showFilterSheet = false },
             onApply = { newFilter ->
-                filter = newFilter
+                performSearch(query, newFilter)
                 showFilterSheet = false
             },
             onReset = {
-                filter = SearchFilter()
+                if (hasSearched) performSearch(submittedQuery, SearchFilter()) else filter = SearchFilter()
             },
         )
     }
@@ -481,66 +492,6 @@ private fun SearchDiscoveryContent(
             Spacer(Modifier.height(VelnoxSpacing.xl))
         }
 
-        // Trending searches
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            modifier = Modifier.fillMaxWidth(),
-        ) {
-            Icon(
-                imageVector = VelnoxIcons.Sparkles,
-                contentDescription = null,
-                tint = Color(0xFFD97706),
-                modifier = Modifier.size(18.dp),
-            )
-            Spacer(Modifier.width(VelnoxSpacing.xs))
-            Text(
-                text = stringResource(R.string.search_trending_title),
-                style = MaterialTheme.typography.titleSmall,
-                fontWeight = FontWeight.Bold,
-                color = MaterialTheme.colorScheme.onSurface,
-            )
-        }
-
-        Spacer(Modifier.height(VelnoxSpacing.sm))
-
-        FlowRow(
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
-            modifier = Modifier.fillMaxWidth(),
-        ) {
-            SearchState.trendingSearches.forEachIndexed { index, trend ->
-                Row(
-                    modifier = Modifier
-                        .clip(Squircle)
-                        .background(
-                            if (index < 2) Color(0xFFFEF3C7) else MaterialTheme.colorScheme.surface
-                        )
-                        .border(
-                            1.dp,
-                            if (index < 2) Color(0xFFFDE68A) else MaterialTheme.colorScheme.outline,
-                            Squircle,
-                        )
-                        .velnoxClickable(role = Role.Button, onClick = { onSelectQuery(trend) })
-                        .padding(horizontal = 12.dp, vertical = 7.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    if (index < 2) {
-                        Text(
-                            text = "🔥",
-                            style = Text2xs,
-                        )
-                        Spacer(Modifier.width(4.dp))
-                    }
-                    Text(
-                        text = trend,
-                        style = TextXs,
-                        fontWeight = if (index < 2) FontWeight.SemiBold else FontWeight.Normal,
-                        color = if (index < 2) Color(0xFF92400E) else MaterialTheme.colorScheme.onSurface,
-                    )
-                }
-            }
-        }
-
         if (categories.isNotEmpty()) {
             Spacer(Modifier.height(VelnoxSpacing.xl))
 
@@ -587,12 +538,10 @@ private fun SearchSuggestionsContent(
 ) {
     val q = query.trim().lowercase()
 
-    val suggestions = remember(q) {
+    val suggestions = remember(q, searchState.history.toList(), categories) {
         val list = mutableListOf<String>()
         // From history
         searchState.history.forEach { if (it.lowercase().contains(q)) list.add(it) }
-        // From trending
-        SearchState.trendingSearches.forEach { if (it.lowercase().contains(q) && !list.contains(it)) list.add(it) }
         // From category names
         categories.forEach {
             val name = it.displayName ?: it.name
@@ -646,6 +595,10 @@ private fun SearchResultsContent(
     query: String,
     results: List<CatalogProduct>,
     isLoading: Boolean,
+    isError: Boolean,
+    hasMore: Boolean,
+    onRetry: () -> Unit,
+    onLoadMore: () -> Unit,
     filter: SearchFilter,
     onUpdateSort: (SearchSortOption) -> Unit,
     onClearFilter: () -> Unit,
@@ -688,7 +641,7 @@ private fun SearchResultsContent(
 
         HorizontalDivider(color = MaterialTheme.colorScheme.outline)
 
-        if (isLoading) {
+        if (isLoading && results.isEmpty()) {
             Box(
                 modifier = Modifier
                     .fillMaxSize()
@@ -699,6 +652,13 @@ private fun SearchResultsContent(
                     color = VelnoxBrand,
                     strokeWidth = 2.dp,
                 )
+            }
+        } else if (isError && results.isEmpty()) {
+            Box(Modifier.fillMaxSize().padding(PageGutter), contentAlignment = Alignment.Center) {
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    Text(stringResource(R.string.search_load_failed))
+                    TextButton(onClick = onRetry) { Text(stringResource(R.string.common_retry)) }
+                }
             }
         } else if (results.isEmpty()) {
             Box(
@@ -790,6 +750,15 @@ private fun SearchResultsContent(
                             // Empty spacer to balance incomplete rows
                             for (i in 0 until (columns - rowItems.size)) {
                                 Spacer(Modifier.weight(1f))
+                            }
+                        }
+                    }
+                    if (isError || isLoading || hasMore) {
+                        item(key = "search-more") {
+                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Center) {
+                                if (isLoading) CircularProgressIndicator(modifier = Modifier.size(24.dp))
+                                else if (isError) TextButton(onClick = onRetry) { Text(stringResource(R.string.common_retry)) }
+                                else TextButton(onClick = onLoadMore) { Text(stringResource(R.string.search_load_more)) }
                             }
                         }
                     }

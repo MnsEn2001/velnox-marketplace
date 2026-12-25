@@ -25,16 +25,16 @@
     <!-- ═════════════════════════════ market ═════════════════════════════ -->
     <string name="market_title">Market</string>
     <string name="market_search_placeholder">Search products, categories, shops…</string>
-    <string name="market_featured_title">Featured Products</string>
+    <string name="market_featured_title">New in-stock products</string>
     <string name="market_all_categories">All</string>
     <string name="market_all_products">All Products</string>
     <string name="market_filter_button">Filters</string>
     <string name="market_sort_button">Sort by</string>
-    <string name="market_sort_relevance">Relevance</string>
+    <string name="market_sort_relevance">Default</string>
     <string name="market_sort_price_asc">Price: Low to High</string>
     <string name="market_sort_price_desc">Price: High to Low</string>
     <string name="market_sort_newest">Newest</string>
-    <string name="market_sort_popular">Popular</string>
+    <string name="market_sort_popular">Most reviews</string>
     <string name="market_filter_title">Filter Products</string>
     <string name="market_filter_price_range">Price Range (THB)</string>
     <string name="market_filter_min_price">Min</string>
@@ -610,8 +610,8 @@
     <string name="search_filter_verified_only">Verified Stores Only</string>
     <string name="search_filter_reset">Reset</string>
     <string name="search_filter_apply">Apply Filters</string>
-    <string name="search_sort_relevance">Relevance</string>
-    <string name="search_sort_top_sales">Top Sales</string>
+    <string name="search_sort_relevance">Newest</string>
+    <string name="search_sort_top_sales">Most reviews</string>
     <string name="search_sort_price_low_high">Price: Low to High</string>
     <string name="search_sort_price_high_low">Price: High to Low</string>
     <string name="search_sort_rating">Highest Rating</string>
@@ -803,4 +803,6 @@
     <string name="personalization_recent">Recent views</string>
     <string name="personalization_empty">No recent views</string>
     <string name="personalization_recommendations">Personalized products</string>
+    <string name="search_load_failed">Could not load search results. Please try again.</string>
+    <string name="search_load_more">Show more products</string>
 </resources>

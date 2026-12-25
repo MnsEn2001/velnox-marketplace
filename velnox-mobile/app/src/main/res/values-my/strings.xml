@@ -25,16 +25,16 @@
     <!-- ═════════════════════════════ market ═════════════════════════════ -->
     <string name="market_title">စျေးကွက်</string>
     <string name="market_search_placeholder">ကုန်ပစ္စည်း၊ ကဏ္ဍ၊ ဆိုင်များကို ရှာဖွေပါ…</string>
-    <string name="market_featured_title">အကြံပြုထားသော ပစ္စည်းများ</string>
+    <string name="market_featured_title">အသစ်ရောက်ရှိပြီး လက်ကျန်ရှိသော ပစ္စည်းများ</string>
     <string name="market_all_categories">အားလုံး</string>
     <string name="market_all_products">ကုန်ပစ္စည်းအားလုံး</string>
     <string name="market_filter_button">စစ်ထုတ်ရန်</string>
     <string name="market_sort_button">စီစစ်ရန်</string>
-    <string name="market_sort_relevance">ပုံမှန် အကြံပြုချက်</string>
+    <string name="market_sort_relevance">မူလအစီအစဉ်</string>
     <string name="market_sort_price_asc">စျေးနှုန်း: အနိမ့်မှ အမြင့်</string>
     <string name="market_sort_price_desc">စျေးနှုန်း: အမြင့်မှ အနိမ့်</string>
     <string name="market_sort_newest">အသစ်ရောက်ရှိလာသော ပစ္စည်းများ</string>
-    <string name="market_sort_popular">လူကြိုက်အများဆုံး</string>
+    <string name="market_sort_popular">သုံးသပ်ချက် အများဆုံး</string>
     <string name="market_filter_title">ကုန်ပစ္စည်း စစ်ထုတ်မှုများ</string>
     <string name="market_filter_price_range">စျေးနှုန်းအပိုင်းအခြား (ဘတ်)</string>
     <string name="market_filter_min_price">အနည်းဆုံး</string>
@@ -610,8 +610,8 @@
     <string name="search_filter_verified_only">အသိအမှတ်ပြု ဆိုင်များသာ</string>
     <string name="search_filter_reset">ပြန်လည်စတင်မည်</string>
     <string name="search_filter_apply">စစ်ထုတ်မှု အသုံးပြုမည်</string>
-    <string name="search_sort_relevance">ကိုက်ညီမှု</string>
-    <string name="search_sort_top_sales">အရောင်းရဆုံး</string>
+    <string name="search_sort_relevance">အသစ်ဆုံး</string>
+    <string name="search_sort_top_sales">သုံးသပ်ချက် အများဆုံး</string>
     <string name="search_sort_price_low_high">ဈေးနှုန်း: အနိမ့်မှ အမြင့်</string>
     <string name="search_sort_price_high_low">ဈေးနှုန်း: အမြင့်မှ အနိမ့်</string>
     <string name="search_sort_rating">အဆင့်သတ်မှတ်ချက် အမြင့်ဆုံး</string>
@@ -765,4 +765,6 @@
     <string name="settings_security_revoked_count">အခြားဆက်ရှင် %1$d ခု ပိတ်ပြီးပါပြီ။</string>
     <string name="settings_security_actual_note">သက်တမ်းမကုန်သေးသော ဆက်ရှင်များကိုသာ ရေတွက်သည်။</string>
     <string name="settings_security_current_expiry">လက်ရှိဆက်ရှင် သက်တမ်းကုန်ချိန်: %1$s</string>
+    <string name="search_load_failed">ရှာဖွေမှုရလဒ် မရရှိပါ။ ထပ်စမ်းပါ။</string>
+    <string name="search_load_more">ကုန်ပစ္စည်းများ ထပ်ကြည့်ရန်</string>
 </resources>

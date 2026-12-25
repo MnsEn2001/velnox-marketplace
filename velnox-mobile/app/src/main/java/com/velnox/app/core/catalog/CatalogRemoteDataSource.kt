@@ -88,6 +88,8 @@ class CatalogRemoteDataSource(
                     query.maxPrice?.let { append("&maxPrice=").append(it) }
                     query.sortBy?.takeIf { it.isNotBlank() }?.let { append("&sort=").append(encode(it)) }
                     query.shopId?.takeIf { it.isNotBlank() }?.let { append("&shopId=").append(encode(it)) }
+                    if (query.inStockOnly) append("&inStock=1")
+                    if (query.discountOnly) append("&onSale=1")
                 }
             } else {
                 buildString {
@@ -99,6 +101,8 @@ class CatalogRemoteDataSource(
                     query.maxPrice?.let { append("&maxPrice=").append(it) }
                     query.sortBy?.takeIf { it.isNotBlank() }?.let { append("&sortBy=").append(encode(it)) }
                     query.shopId?.takeIf { it.isNotBlank() }?.let { append("&shopId=").append(encode(it)) }
+                    if (query.inStockOnly) append("&inStock=1")
+                    if (query.discountOnly) append("&onSale=1")
                 }
             }
 
@@ -114,6 +118,8 @@ class CatalogRemoteDataSource(
                     query.maxPrice?.let { append("&maxPrice=").append(it) }
                     query.sortBy?.takeIf { it.isNotBlank() }?.let { append("&sortBy=").append(encode(it)) }
                     query.shopId?.takeIf { it.isNotBlank() }?.let { append("&shopId=").append(encode(it)) }
+                    if (query.inStockOnly) append("&inStock=1")
+                    if (query.discountOnly) append("&onSale=1")
                 }
                 raw = get(host, legacyPath)
             }

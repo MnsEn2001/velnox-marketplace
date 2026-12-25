@@ -156,7 +156,7 @@ export function CategoryStrip({
             className="flex gap-2 overflow-x-auto scrollbar-hide pb-2 -mx-4 px-4"
             onScroll={checkScroll}
             role="tablist"
-            aria-label={t("categoryStrip.ariaLabel")}
+            aria-label={t("thaimartUi.categoryStrip.ariaLabel")}
           >
             {showAll && (
               <button

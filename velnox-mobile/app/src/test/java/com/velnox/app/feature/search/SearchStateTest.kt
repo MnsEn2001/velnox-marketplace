@@ -8,10 +8,21 @@ import org.junit.Test
 class SearchStateTest {
 
     @Test
-    fun `initial state has default search history`() {
+    fun `new session has no fabricated search history`() {
         val state = SearchState()
-        assertTrue(state.history.isNotEmpty())
-        assertEquals(SearchState.defaultHistory(), state.history.toList())
+        assertTrue(state.history.isEmpty())
+    }
+
+    @Test
+    fun `new states do not share search history`() {
+        val first = SearchState()
+        first.addQuery("private search")
+        assertTrue(SearchState().history.isEmpty())
+    }
+
+    @Test
+    fun `canonical search sort keys match catalog contract`() {
+        assertEquals(listOf("newest","popular","price_asc","price_desc","rating"), SearchSortOption.values().map { it.apiKey })
     }
 
     @Test

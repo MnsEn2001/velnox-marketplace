@@ -196,8 +196,8 @@ export default function ShopHome() {
     return Array.from(counts.entries()).sort((a, b) => b[1] - a[1]).slice(0, 6);
   }, [products]);
 
-  const popularProducts = useMemo(
-    () => [...products].sort((a, b) => (b.soldCount ?? 0) - (a.soldCount ?? 0) || b.createdAt - a.createdAt).slice(0, 8),
+  const recentProducts = useMemo(
+    () => products.filter(p => (p.inventory?.available ?? p.inventory?.quantity ?? 0) > 0).sort((a,b) => b.createdAt-a.createdAt).slice(0,8),
     [products],
   );
 
@@ -355,18 +355,18 @@ export default function ShopHome() {
       {/* Promo Strip — optional home_strip placement below category strip */}
       {stripBanners.length > 0 && <HomePromoStrip banners={stripBanners} />}
 
-      {/* Single Featured Rail — Popular products (best sellers) */}
-      {!publicOnly && !productsData.loading && popularProducts.length > 0 && (
+      {/* Single Featured Rail — recent in-stock products; no fabricated demand */}
+      {!publicOnly && !productsData.loading && recentProducts.length > 0 && (
         <HorizontalRail
           icon={TrendingUp}
-          title={t("home.trendingTitle")}
-          description={t("home.trendingDesc")}
-          viewAllHref="/products?sort=popular"
+          title={t("home.newTitle")}
+          description={t("home.newDesc")}
+          viewAllHref="/products?sort=newest&inStock=1"
           viewAllLabel={t("common.viewAll")}
         >
-          {popularProducts.slice(0, 10).map((product) => (
+          {recentProducts.slice(0, 10).map((product) => (
             <RailCard key={product.id}>
-              <ProductCard product={product} onOpen={(p) => openProduct(p, "home-trending")} onAdd={handleAdd} wishlisted={wishlistIds.has(product.id)} onWishlist={handleWishlist} wishToggling={wishTogglingId === product.id} wishlistDisabled={wishlist.loading||!!wishlist.busyId||(isAuthenticated&&wishlist.rows!==null&&!wishlist.writable)} wishlistUnknown={isAuthenticated&&!wishlist.rows} />
+              <ProductCard product={product} onOpen={(p) => openProduct(p, "home-new")} onAdd={handleAdd} wishlisted={wishlistIds.has(product.id)} onWishlist={handleWishlist} wishToggling={wishTogglingId === product.id} wishlistDisabled={wishlist.loading||!!wishlist.busyId||(isAuthenticated&&wishlist.rows!==null&&!wishlist.writable)} wishlistUnknown={isAuthenticated&&!wishlist.rows} />
             </RailCard>
           ))}
         </HorizontalRail>

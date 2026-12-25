@@ -130,9 +130,9 @@ class MarketFilterTest {
     @Test
     fun `sorting orders products correctly`() {
         val items = listOf(
-            sample(id = "mid", price = 100.0, soldCount = 5),
-            sample(id = "low", price = 20.0, soldCount = 20),
-            sample(id = "high", price = 500.0, soldCount = 1),
+            sample(id = "mid", price = 100.0, soldCount = 5).copy(reviewCount=5),
+            sample(id = "low", price = 20.0, soldCount = 20).copy(reviewCount=1),
+            sample(id = "high", price = 500.0, soldCount = 1).copy(reviewCount=20),
         )
 
         val asc = items.sortedByMode(MarketSort.PriceAsc)
@@ -142,7 +142,7 @@ class MarketFilterTest {
         assertEquals(listOf("high", "mid", "low"), desc.map { it.id })
 
         val popular = items.sortedByMode(MarketSort.Popular)
-        assertEquals(listOf("low", "mid", "high"), popular.map { it.id })
+        assertEquals(listOf("high", "mid", "low"), popular.map { it.id })
     }
 
     @Test
@@ -172,6 +172,8 @@ class MarketFilterTest {
             categorySlug = "tools",
             minPrice = 15.0,
             maxPrice = 85.0,
+            inStockOnly = true,
+            discountOnly = true,
             shopId = "shop-9",
         )
 
@@ -190,6 +192,8 @@ class MarketFilterTest {
         assertEquals("shop-9", query.shopId)
         assertEquals(10, query.offset)
         assertEquals(20, query.limit)
+        assertTrue(query.inStockOnly)
+        assertTrue(query.discountOnly)
     }
 
     @Test
