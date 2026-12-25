@@ -1235,120 +1235,60 @@ private fun PasswordPage() {
 
 @Composable
 private fun SecurityPage() {
-    var twoFactorEnabled by rememberSaveable { mutableStateOf(false) }
-    var otherSessionsActive by rememberSaveable { mutableStateOf(true) }
-    var showLogoutNotice by remember { mutableStateOf(false) }
-
-    SectionCard(title = stringResource(R.string.settings_security_two_factor)) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 14.dp, vertical = 10.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = stringResource(R.string.settings_security_two_factor),
-                    style = TextXs.copy(fontWeight = FontWeight.SemiBold),
-                    color = MaterialTheme.colorScheme.onSurface,
-                )
-                Spacer(Modifier.height(2.dp))
-                Text(
-                    text = stringResource(R.string.settings_security_two_factor_body),
-                    style = Text2xs,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
+    val session=LocalSession.current
+    val owner=session.state.user?.takeIf{it.accountType=="marketplace"}?.id
+    var summary by remember(owner){mutableStateOf<com.velnox.app.core.auth.MarketplaceSessionSummary?>(null)}
+    var current by remember(owner){mutableStateOf("")}
+    var busy by remember(owner){mutableStateOf(false)}
+    var message by remember(owner){mutableStateOf<String?>(null)}
+    val context=LocalContext.current
+    val scope=rememberCoroutineScope()
+    LaunchedEffect(owner){
+        if(owner!=null&&session.sessionManagementAvailable()){
+            when(val result=session.manageMarketplaceSessions(owner)){
+                is com.velnox.app.core.auth.ApiResult.Ok->summary=result.value
+                is com.velnox.app.core.auth.ApiResult.Error->message=context.getString(R.string.settings_security_unavailable)
             }
-            Spacer(Modifier.width(10.dp))
-            Switch(
-                checked = twoFactorEnabled,
-                onCheckedChange = { twoFactorEnabled = it },
-                colors = SwitchDefaults.colors(
-                    checkedThumbColor = MaterialTheme.colorScheme.onSecondary,
-                    checkedTrackColor = MaterialTheme.colorScheme.secondary,
-                ),
-            )
         }
     }
-
+    SectionCard(title=stringResource(R.string.settings_security_two_factor)){
+        Text(stringResource(R.string.settings_security_mfa_unavailable),modifier=Modifier.padding(14.dp),style=TextXs,color=MaterialTheme.colorScheme.onSurfaceVariant)
+    }
     Spacer(Modifier.height(12.dp))
-
-    SectionCard(title = stringResource(R.string.settings_security_sessions_active_title)) {
-        SettingRow(
-            icon = VelnoxIcons.Laptop,
-            title = "Velnox Mobile (Android)",
-            subtitle = stringResource(R.string.settings_security_session_current),
-            value = "Online",
-            showChevron = false,
-            onClick = {},
-        )
-        if (otherSessionsActive) {
-            CardDivider()
-            SettingRow(
-                icon = VelnoxIcons.Laptop,
-                title = "Chrome (Windows 11)",
-                subtitle = stringResource(R.string.settings_security_session_other),
-                showChevron = false,
-                onClick = {},
-            )
-            CardDivider()
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .heightIn(min = 44.dp)
-                    .velnoxClickable(role = Role.Button) {
-                        otherSessionsActive = false
-                        showLogoutNotice = true
-                    }
-                    .padding(horizontal = 14.dp, vertical = 8.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Icon(
-                    imageVector = VelnoxIcons.LogOut,
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.error,
-                    modifier = Modifier.size(14.dp),
-                )
-                Spacer(Modifier.width(8.dp))
-                Text(
-                    text = stringResource(R.string.settings_security_logout_others),
-                    style = TextXs.copy(fontWeight = FontWeight.Medium),
-                    color = MaterialTheme.colorScheme.error,
-                )
+    SectionCard(title=stringResource(R.string.settings_security_sessions_active_title)){
+        val data=summary
+        if(data==null){Text(stringResource(R.string.settings_security_unavailable),modifier=Modifier.padding(14.dp),style=TextXs)}
+        else {
+            Column(Modifier.padding(14.dp),verticalArrangement=Arrangement.spacedBy(10.dp)){
+                Text(stringResource(R.string.settings_security_current_mobile),style=TextXs)
+                Text(stringResource(R.string.settings_security_current_expiry,java.text.DateFormat.getDateTimeInstance().format(java.util.Date.from(java.time.Instant.parse(data.currentExpiresAt)))),style=Text2xs)
+                Text(stringResource(R.string.settings_security_web_count,data.webCount),style=TextXs)
+                Text(stringResource(R.string.settings_security_mobile_count,data.mobileCount),style=TextXs)
+                Text(stringResource(R.string.settings_security_seller_count,data.sellerCount),style=TextXs)
+                Text(stringResource(R.string.settings_security_other_count,data.otherCount),style=TextXs)
+                if(data.otherCount>0&&owner!=null){
+                    LabeledField(label=stringResource(R.string.settings_password_current),value=current,placeholder=stringResource(R.string.settings_field_password_placeholder),masked=true,onValueChange={if(!busy)current=it.take(128)})
+                    PrimaryPill(label=stringResource(R.string.settings_security_logout_others),enabled=current.isNotEmpty()&&!busy,onClick={
+                        if(busy)return@PrimaryPill
+                        val password=current;busy=true;message=null
+                        scope.launch{
+                            when(val result=session.manageMarketplaceSessions(owner,password)){
+                                is com.velnox.app.core.auth.ApiResult.Ok->{summary=result.value;message=context.getString(R.string.settings_security_revoked_count,result.value.revokedCount?:0)}
+                                is com.velnox.app.core.auth.ApiResult.Error->{if(result.error!=com.velnox.app.core.auth.AuthError.InvalidCredentials&&result.error!=com.velnox.app.core.auth.AuthError.RateLimited)summary=null;message=context.getString(when(result.error){
+                                    com.velnox.app.core.auth.AuthError.InvalidCredentials->R.string.settings_password_wrong_current
+                                    com.velnox.app.core.auth.AuthError.RateLimited->R.string.login_error_rate_limited
+                                    else->R.string.settings_password_unconfirmed
+                                })}
+                            }
+                            current="";busy=false
+                        }
+                    })
+                }
+                Text(stringResource(R.string.settings_security_actual_note),style=Text2xs,color=MaterialTheme.colorScheme.onSurfaceVariant)
             }
         }
     }
-
-    if (showLogoutNotice) {
-        Spacer(Modifier.height(10.dp))
-        Row(
-            modifier = Modifier
-                .clip(Squircle)
-                .background(MaterialTheme.colorScheme.secondaryContainer)
-                .padding(horizontal = 12.dp, vertical = 8.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Icon(
-                imageVector = VelnoxIcons.Check,
-                contentDescription = null,
-                tint = MaterialTheme.colorScheme.secondary,
-                modifier = Modifier.size(14.dp),
-            )
-            Spacer(Modifier.width(6.dp))
-            Text(
-                text = stringResource(R.string.settings_security_logged_out_others),
-                style = Text2xs,
-                color = MaterialTheme.colorScheme.onSecondaryContainer,
-            )
-        }
-    }
-
-    Spacer(Modifier.height(10.dp))
-    Text(
-        text = stringResource(R.string.settings_security_demo),
-        style = Text2xs,
-        color = MaterialTheme.colorScheme.onSurfaceVariant,
-    )
+    message?.let{Spacer(Modifier.height(8.dp));Text(it,style=TextXs)}
 }
 
 // --------------------------------------------------------------- help center

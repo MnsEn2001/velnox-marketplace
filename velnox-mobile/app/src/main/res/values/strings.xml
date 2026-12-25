@@ -755,4 +755,14 @@
     <string name="settings_password_reauth">เมื่อบันทึกแล้วจะออกจากระบบทุกอุปกรณ์ กรุณาเข้าสู่ระบบด้วยรหัสผ่านใหม่</string>
     <string name="settings_password_wrong_current">รหัสผ่านปัจจุบันไม่ถูกต้อง</string>
     <string name="settings_password_unconfirmed">ยืนยันการเปลี่ยนรหัสผ่านไม่ได้ กรุณาเข้าสู่ระบบอีกครั้ง</string>
+    <string name="settings_security_mfa_unavailable">ยังไม่เปิดใช้การยืนยันสองขั้นตอนสำหรับบัญชีลูกค้า</string>
+    <string name="settings_security_unavailable">ยังไม่สามารถอ่านเซสชันจริงได้</string>
+    <string name="settings_security_current_mobile">เซสชันปัจจุบัน: แอปมือถือ</string>
+    <string name="settings_security_web_count">เว็บผู้ซื้อ: %1$d เซสชัน</string>
+    <string name="settings_security_mobile_count">มือถือ: %1$d เซสชัน</string>
+    <string name="settings_security_seller_count">เว็บผู้ขาย: %1$d เซสชัน</string>
+    <string name="settings_security_other_count">เซสชันอื่นทั้งหมด: %1$d</string>
+    <string name="settings_security_revoked_count">ออกจากเซสชันอื่นแล้ว %1$d รายการ</string>
+    <string name="settings_security_actual_note">นับเฉพาะเซสชันที่ยังไม่หมดอายุ ไม่ระบุชื่ออุปกรณ์ที่ระบบไม่ได้เก็บไว้</string>
+    <string name="settings_security_current_expiry">เซสชันนี้หมดอายุ: %1$s</string>
 </resources>

@@ -28,9 +28,9 @@ export function createProvisionalAuthRoutes(deps:{
   routes.use("*",bodyLimit({maxSize:4096,onError:()=>reject(413,"VALIDATION_ERROR")}));
   routes.all("/:surface/:operation",async c=>{
     const {surface,operation}=c.req.param();
-    if((surface!=="web"&&surface!=="mobile")||!["status","register","login","me","logout","seller","seller-enroll","change-password"].includes(operation)
+    if((surface!=="web"&&surface!=="mobile")||!["status","register","login","me","logout","seller","seller-enroll","change-password","session-summary","revoke-other-sessions"].includes(operation)
       ||c.req.url.includes("?"))return reject(404,"NOT_FOUND");
-    if(c.req.method!==(["status","me","seller"].includes(operation)?"GET":"POST"))return reject(405,"METHOD_NOT_ALLOWED");
+    if(c.req.method!==(["status","me","seller","session-summary"].includes(operation)?"GET":"POST"))return reject(405,"METHOD_NOT_ALLOWED");
     if(new URL(c.req.url).origin!==inside||c.req.header("X-Velnox-Provisional-Gateway")!=="1")return reject(403,"FORBIDDEN");
     if(surface==="web"?c.req.header("Origin")!==canonical||!!c.req.header("Authorization"):!!c.req.header("Origin")||!!c.req.header("Cookie"))return reject(403,"FORBIDDEN");
     const env=c.env,key=env.AUTH_RATE_LIMIT_KEY;
@@ -54,7 +54,8 @@ export function createProvisionalAuthRoutes(deps:{
           AND has_function_privilege(to_regprocedure('velnox_marketplace_auth.test_payment_balance(text,text)'),'EXECUTE')
           AND has_function_privilege(to_regprocedure('velnox_provisional_kdf.bcrypt12(text,text)'),'EXECUTE') AS ready`)).rows[0]?.ready;
         const passwordChange=ready===true&&(await db.query<{ready:boolean}>(`SELECT coalesce(has_function_privilege(to_regprocedure('velnox_marketplace_auth.change_password(text,text,uuid,text,text)'),'EXECUTE'),false) AS ready`)).rows[0]?.ready===true;
-        return ready?ok({enabled:true,turnstileRequired:true,accountType:"marketplace",...(passwordChange?{passwordChange:true}:{})}):reject(503,"UNAVAILABLE");
+        const sessionManagement=ready===true&&(await db.query<{ready:boolean}>(`SELECT coalesce(has_function_privilege(to_regprocedure('velnox_marketplace_auth.manage_sessions(text,text,uuid,text,text)'),'EXECUTE'),false) AS ready`)).rows[0]?.ready===true;
+        return ready?ok({enabled:true,turnstileRequired:true,accountType:"marketplace",...(passwordChange?{passwordChange:true}:{}),...(sessionManagement?{sessionManagement:true}:{})}):reject(503,"UNAVAILABLE");
       }
       if(operation==="status"){
         const readiness=await db.query<{ready:boolean}>(`SELECT to_regclass('velnox_provisional.accounts') IS NOT NULL
@@ -154,6 +155,34 @@ export function createProvisionalAuthRoutes(deps:{
       const submitted=surface==="mobile"?(c.req.header("Authorization")??"").match(/^Bearer ([0-9a-f]{64})$/)?.[1]??"":
         (c.req.header("Cookie")??"").split(";").map(v=>v.trim()).find(v=>v.startsWith(cookieName+"="))?.slice(cookieName.length+1)??"";
       const token=opaque.test(submitted)?submitted:"";
+      if(operation==="session-summary"||operation==="revoke-other-sessions"){
+        if(!primary||!(service instanceof PrimaryMarketplaceAccounts))return reject(503,"UNAVAILABLE");
+        if(!token)return reject(401,"UNAUTHORIZED");
+        const owner=c.req.header("X-Velnox-Session-Owner");
+        if(!/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(owner??""))return reject(400,"VALIDATION_ERROR");
+        const revoke=operation==="revoke-other-sessions";
+        let currentPassword:string|undefined;
+        if(revoke){
+          if(!/^application\/json(?:;|$)/i.test(c.req.header("Content-Type")??""))return reject(400,"VALIDATION_ERROR");
+          const input=await c.req.json().catch(()=>null);
+          if(!input||typeof input!=="object"||Array.isArray(input)||Object.keys(input).length!==1||typeof input.currentPassword!=="string"||!input.currentPassword||input.currentPassword.length>128)return reject(400,"VALIDATION_ERROR");
+          currentPassword=input.currentPassword;
+        }
+        const account=await service.account(surface,token);
+        if(!account)return reject(401,"UNAUTHORIZED");
+        if(account.accountId!==owner)return reject(403,"FORBIDDEN");
+        if(revoke){
+          const ip=c.req.header("CF-Connecting-IP");
+          if(!ip||!/^[0-9a-f:.]{3,45}$/i.test(ip))return reject(503,"UNAVAILABLE");
+          if(!await new SqlAuthRateLimiter(db,key).consume("login",ip,"provisional:"+account.email))return reject(429,"RATE_LIMITED");
+        }
+        const result=await service.manageSessions(surface,token,owner!,revoke?"revoke-others":"read",currentPassword) as Record<string,unknown>|null;
+        if(typeof result?.error==="string"){const map:Record<string,number>={UNAUTHORIZED:401,FORBIDDEN:403,INVALID_CURRENT_PASSWORD:400,VALIDATION_ERROR:400,CREDENTIAL_CHANGED:409};return reject(map[result.error]??503,map[result.error]?result.error:"UNAVAILABLE");}
+        const keys=["webCount","mobileCount","sellerCount","otherCount",...(revoke?["revokedCount"]:[])];
+        if(!result||result.owner!==owner||result.currentSurface!==surface||typeof result.currentExpiresAt!=="string"||!Number.isFinite(Date.parse(result.currentExpiresAt))||
+           keys.some(k=>!Number.isSafeInteger(result[k])||Number(result[k])<0)||Number(result.webCount)+Number(result.mobileCount)+Number(result.sellerCount)!==Number(result.otherCount)+1)return reject(503,"UNAVAILABLE");
+        return ok({owner,currentSurface:surface,currentExpiresAt:result.currentExpiresAt,...Object.fromEntries(keys.map(k=>[k,result[k]]))});
+      }
       if(operation==="change-password"){
         if(!primary||!(service instanceof PrimaryMarketplaceAccounts))return reject(503,"UNAVAILABLE");
         if(!token)return reject(401,"UNAUTHORIZED");

@@ -174,6 +174,16 @@ class AuthRepository(
         }
     }
 
+    suspend fun sessionManagementAvailable(): Boolean = api.sessionManagementAvailable()
+    suspend fun manageMarketplaceSessions(owner:String,currentPassword:String?):Pair<ApiResult<MarketplaceSessionSummary>,Boolean>{
+        val session=sessions.currentSession()?:return ApiResult.Error(AuthError.Unauthorized) to false
+        if(session.backendFlavor!=PROVISIONAL_MOBILE_FLAVOR)return ApiResult.Error(AuthError.ProviderUnavailable) to false
+        val result=api.manageMarketplaceSessions(session.token,owner,currentPassword)
+        if(result is ApiResult.Error&&result.error==AuthError.Unauthorized)return result to sessions.clearIfCurrent(session.token)
+        if(sessions.current()!=session.token)return ApiResult.Error(AuthError.AccountDisabled) to false
+        return result to false
+    }
+
     suspend fun passwordChangeAvailable(): Boolean = api.passwordChangeAvailable()
 
     /** Do not clear a replacement session if the account changes while awaiting the API. */

@@ -39,6 +39,20 @@ export class PrimaryMarketplaceAccounts {
     const result=(await this.db.query<{data:unknown}>("SELECT velnox_marketplace_auth.change_password($1,$2,$3,$4,$5) AS data",[await hashToken(token),surface,expectedOwner,row.password_hash,next])).rows[0]?.data;
     return result;
   }
+  async manageSessions(surface:"web"|"mobile",token:string,owner:string,action:"read"|"revoke-others",currentPassword?:string){
+    const account=await this.account(surface,token);
+    if(!account)return {error:"UNAUTHORIZED"};
+    if(account.accountId!==owner)return {error:"FORBIDDEN"};
+    let hash:string|null=null;
+    if(action==="revoke-others"){
+      if(!currentPassword)return {error:"VALIDATION_ERROR"};
+      const row=(await this.db.query<{user_id:string;password_hash:string}>("SELECT * FROM velnox_marketplace_auth.password_lookup($1)",[account.email])).rows[0];
+      const verified=await this.passwords.verifyPassword(currentPassword,row?.password_hash??this.dummy);
+      if(!row||row.user_id!==owner||!verified)return {error:"INVALID_CURRENT_PASSWORD"};
+      hash=row.password_hash;
+    }
+    return (await this.db.query<{data:unknown}>("SELECT velnox_marketplace_auth.manage_sessions($1,$2,$3,$4,$5) AS data",[await hashToken(token),surface,owner,action,hash])).rows[0]?.data;
+  }
   async logout(surface:ProvisionalSurface,token:string){
     if(/^[a-f0-9]{64}$/.test(token))await this.db.query("SELECT velnox_marketplace_auth.revoke_session($1,$2)",[await hashToken(token),surface]);
   }

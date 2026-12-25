@@ -26,7 +26,7 @@ try{
  velnox_marketplace_auth.password_lookup(text),velnox_marketplace_auth.issue_session(uuid,text,text,text),
  velnox_marketplace_auth.principal(text,text),velnox_marketplace_auth.revoke_session(text,text),
  velnox_marketplace_auth.enroll_shop(text,text),velnox_marketplace_auth.my_shop(text,text),
- velnox_marketplace_auth.test_payment_balance(text,text),velnox_marketplace_auth.change_password(text,text,uuid,text,text)
+ velnox_marketplace_auth.test_payment_balance(text,text),velnox_marketplace_auth.change_password(text,text,uuid,text,text),velnox_marketplace_auth.manage_sessions(text,text,uuid,text,text)
  TO velnox_password_fixture`);
  runtime=new Pool({...config,user:"velnox_password_fixture"});
  const db:IDatabaseClient={async query<T>(sql:string,params?:unknown[]){const r=await runtime.query(sql,params);return{rows:r.rows as T[],rowCount:r.rowCount??0};},async transaction(){throw Error("Unexpected multi-statement transaction");}};
@@ -35,10 +35,11 @@ try{
  const service=new PrimaryMarketplaceAccounts(db,provisionalPasswordHasher(env,db),provisionalKdfReadiness(env).dummy);
  const origin="https://velshop.pages.dev",old="FixtureOld123",next="FixtureNew456";
  const call=(surface:"auth"|"mobile-auth",operation:string,body?:unknown,headers:Record<string,string>={})=>provisionalAuthGateway({request:new Request(origin+"/api/"+surface+"/provisional/"+operation,{
- method:["status","me"].includes(operation)?"GET":"POST",headers:{"CF-Connecting-IP":"192.0.2.51",...(surface==="auth"?{Origin:origin}:{}),...(body?{"Content-Type":"application/json"}:{}),...headers},
+ method:["status","me","session-summary"].includes(operation)?"GET":"POST",headers:{"CF-Connecting-IP":"192.0.2.51",...(surface==="auth"?{Origin:origin}:{}),...(body?{"Content-Type":"application/json"}:{}),...headers},
  ...(body===undefined?{}:{body:JSON.stringify(body)})}),env:{VELNOX_API:{fetch:(r:Request)=>app.fetch(r,env)}}});
  const json=async(r:Response)=>await r.json() as any;
  assert.equal((await json(await call("auth","status"))).data.passwordChange,true);
+ assert.equal((await json(await call("auth","status"))).data.sessionManagement,true);
  const make=async(email:string)=>{
   await service.register({email,name:"Local fixture",password:old});
   const web=(await service.login("web",email,old))!,mob=(await service.login("mobile",email,old))!;
@@ -74,6 +75,29 @@ try{
  const c=await make("limit-password-fixture@store.velnox.live"),cH={Authorization:"Bearer "+c.mob,"X-Velnox-Password-Owner":c.id};
  for(let i=0;i<8;i++)assert.equal((await call("mobile-auth","change-password",{...body,currentPassword:"Wrong123"},cH)).status,400);
  assert.equal((await call("mobile-auth","change-password",body,cH)).status,429);assert(await service.account("mobile",c.mob));
+ const d=await make("sessions-fixture@store.velnox.live"),e=await make("other-sessions-fixture@store.velnox.live");
+ const dH={Cookie:"velnox_provisional="+d.web,"X-Velnox-Session-Owner":d.id};
+ const dMobile={Authorization:"Bearer "+d.mob,"X-Velnox-Session-Owner":d.id};
+ assert.equal((await call("auth","session-summary")).status,401);
+ assert.equal((await call("auth","session-summary",undefined,{...dH,"X-Velnox-Session-Owner":e.id})).status,403);
+ assert.equal((await call("auth","session-summary",undefined,{...dH,Origin:"https://velseller.pages.dev"})).status,403);
+ const summary=(await json(await call("auth","session-summary",undefined,dH))).data;
+ assert.deepEqual(Object.keys(summary).sort(),["owner","currentSurface","currentExpiresAt","webCount","mobileCount","sellerCount","otherCount"].sort());
+ assert.equal(summary.owner,d.id);assert.equal(summary.currentSurface,"web");assert.equal(summary.webCount,1);assert.equal(summary.mobileCount,1);assert.equal(summary.sellerCount,1);assert.equal(summary.otherCount,2);
+ const mSummary=(await json(await call("mobile-auth","session-summary",undefined,dMobile))).data;
+ assert.equal(mSummary.currentSurface,"mobile");assert.equal(mSummary.otherCount,2);
+ assert.equal((await call("auth","revoke-other-sessions",{currentPassword:"Wrong123"},dH)).status,400);
+ assert(await service.account("mobile",d.mob));assert(await service.account("seller-web",d.seller));
+ assert.equal((await call("auth","revoke-other-sessions",{currentPassword:old},{...dH,"X-Velnox-Session-Owner":e.id})).status,403);
+ const revoked=await call("auth","revoke-other-sessions",{currentPassword:old},dH);assert.equal(revoked.status,200);
+ const result=(await json(revoked)).data;assert.equal(result.revokedCount,2);assert.equal(result.otherCount,0);
+ assert(await service.account("web",d.web));assert.equal(await service.account("mobile",d.mob),null);assert.equal(await service.account("seller-web",d.seller),null);
+ assert(await service.account("web",e.web));assert(await service.account("mobile",e.mob));assert(await service.account("seller-web",e.seller));
+ const repeated=(await json(await call("auth","revoke-other-sessions",{currentPassword:old},dH))).data;assert.equal(repeated.revokedCount,0);
+ assert.equal((await call("auth","session-summary",undefined,{...dH,Cookie:"velnox_provisional="+d.mob})).status,401);
+ assert.equal((await call("mobile-auth","revoke-other-sessions",{currentPassword:old},{Authorization:"Bearer "+c.mob,"X-Velnox-Session-Owner":c.id})).status,429);
+ assert(await service.account("web",c.web));assert(await service.account("seller-web",c.seller));assert(await service.account("mobile",c.mob));
+ console.log("PASS session summary and current-password revoke other sessions only: exact owner, no fake devices, cross-surface and other account intact");
  await assert.rejects(runtime.query("SELECT * FROM velnox_marketplace_auth.credentials"),/permission denied/);
  await assert.rejects(runtime.query("SELECT * FROM velnox_marketplace_auth.sessions"),/permission denied/);
  console.log("PASS primary password change: actual bcrypt12, route gateway rate limit, owner fence, simultaneous issuance, atomic all-surface revocation and new login ("+lineage+")");

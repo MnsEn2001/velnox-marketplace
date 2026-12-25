@@ -755,4 +755,14 @@
     <string name="settings_password_reauth">သိမ်းပြီးပါက စက်အားလုံးမှ ထွက်မည်။ စကားဝှက်အသစ်ဖြင့် ပြန်ဝင်ပါ။</string>
     <string name="settings_password_wrong_current">လက်ရှိ စကားဝှက် မှားနေသည်။</string>
     <string name="settings_password_unconfirmed">စကားဝှက်ပြောင်းလဲမှုကို အတည်မပြုနိုင်ပါ။ ပြန်ဝင်ပါ။</string>
+    <string name="settings_security_mfa_unavailable">ဖောက်သည်အကောင့်အတွက် နှစ်ဆင့်အတည်ပြုခြင်း မရရှိသေးပါ။</string>
+    <string name="settings_security_unavailable">ဆက်ရှင်အချက်အလက် မရရှိသေးပါ။</string>
+    <string name="settings_security_current_mobile">လက်ရှိဆက်ရှင်: မိုဘိုင်း</string>
+    <string name="settings_security_web_count">ဝယ်သူဝက်ဘ်: %1$d</string>
+    <string name="settings_security_mobile_count">မိုဘိုင်း: %1$d</string>
+    <string name="settings_security_seller_count">ရောင်းသူဝက်ဘ်: %1$d</string>
+    <string name="settings_security_other_count">အခြားဆက်ရှင်: %1$d</string>
+    <string name="settings_security_revoked_count">အခြားဆက်ရှင် %1$d ခု ပိတ်ပြီးပါပြီ။</string>
+    <string name="settings_security_actual_note">သက်တမ်းမကုန်သေးသော ဆက်ရှင်များကိုသာ ရေတွက်သည်။</string>
+    <string name="settings_security_current_expiry">လက်ရှိဆက်ရှင် သက်တမ်းကုန်ချိန်: %1$s</string>
 </resources>

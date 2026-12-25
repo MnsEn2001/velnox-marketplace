@@ -755,4 +755,14 @@
     <string name="settings_password_reauth">Saving signs out all devices. Sign in again with the new password.</string>
     <string name="settings_password_wrong_current">Current password is incorrect.</string>
     <string name="settings_password_unconfirmed">Unable to confirm the password change. Sign in again.</string>
+    <string name="settings_security_mfa_unavailable">Two-factor authentication is not yet available for customer accounts.</string>
+    <string name="settings_security_unavailable">Session information is unavailable.</string>
+    <string name="settings_security_current_mobile">Current session: mobile app</string>
+    <string name="settings_security_web_count">Buyer web: %1$d sessions</string>
+    <string name="settings_security_mobile_count">Mobile: %1$d sessions</string>
+    <string name="settings_security_seller_count">Seller web: %1$d sessions</string>
+    <string name="settings_security_other_count">Other sessions: %1$d</string>
+    <string name="settings_security_revoked_count">Signed out %1$d other sessions</string>
+    <string name="settings_security_actual_note">Only unexpired sessions are counted. Device names are not collected.</string>
+    <string name="settings_security_current_expiry">Current session expires: %1$s</string>
 </resources>
