@@ -9,8 +9,20 @@ import {
 import { FinanceService } from "../modules/finance/finance-service.js";
 import { getOrderService } from "./orders.js";
 import type { Bindings, Variables } from "../types.js";
+import { isLocalIdentity } from "../core/security/identity-policy.js";
 
 export const paymentRoutes = new Hono<{ Bindings: Bindings; Variables: Variables }>();
+
+// These legacy handlers contain local-only payment fixtures (including fake
+// paid status, sample checkout URLs and a fixed webhook secret). They cannot
+// be made live by a routing or flag change. The primary authenticated
+// checkout and signed reconciliation live in independent route modules.
+paymentRoutes.use("*", async (c,next)=>{
+  if(!isLocalIdentity(c.env)){
+    return c.json({success:false,error:{code:"LEGACY_PAYMENTS_DISABLED",message:"Legacy payment fixtures are not available."}},503,{"Cache-Control":"no-store"});
+  }
+  return next();
+});
 
 let financeServiceInstance: FinanceService | null = null;
 
