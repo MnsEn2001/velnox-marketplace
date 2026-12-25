@@ -1,0 +1,15 @@
+export type SupportCategory="account"|"shopping"|"payment"|"delivery"|"other";
+export type SupportState="open"|"acknowledged"|"withdrawn"|"closed";
+export type SupportTicketSummary={id:string;category:SupportCategory;state:SupportState;createdAt:string;updatedAt:string};
+export type SupportTicket=SupportTicketSummary&{description:string;response:string|null};
+export type BuyerSupport={owner:string;items:SupportTicket[]};
+export type CenterSupportQueue={actorId:string;scope:"primary_marketplace";items:SupportTicketSummary[]};
+export type CenterSupportDetail={actorId:string;scope:"primary_marketplace";ticket:SupportTicket};
+export type BuyerSupportAction={action:"submit";clientId:string;category:SupportCategory;description:string}|{action:"withdraw";ticketId:string};
+export type CenterSupportAction={action:"detail";ticketId:string;response?:never}|{action:"acknowledge"|"close";ticketId:string;response:string};
+export function safeCustomerSupportBody(v:unknown):BuyerSupportAction|null;
+export function safeCenterSupportBody(v:unknown):CenterSupportAction|null;
+export function safeCustomerSupport(v:unknown,owner:string|null|undefined):BuyerSupport|null;
+export function safeCenterSupport(v:unknown,actor:string|null|undefined,id?:null):CenterSupportQueue|null;
+export function safeCenterSupport(v:unknown,actor:string|null|undefined,id:string):CenterSupportDetail|null;
+export function safeCenterSupport(v:unknown,actor:string|null|undefined,id:string|null):CenterSupportQueue|CenterSupportDetail|null;

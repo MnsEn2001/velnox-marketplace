@@ -1,3 +1,4 @@
+import CustomerSupportPanel from "@velnox/shared/pages/CustomerSupportPanel";
 import { ShopFooter } from "@/components/shop/ShopFooter";
 import { ShopHeader } from "@/components/shop/ShopHeader";
 import { useLanguage } from "@/lib/i18n";
@@ -14,7 +15,6 @@ import {
   CreditCard,
   Headphones,
   LifeBuoy,
-  Mail,
   MessageCircle,
   Package,
   RefreshCw,
@@ -41,14 +41,7 @@ interface HelpCategory {
   articles: HelpArticle[];
 }
 
-/**
- * VelShop Help Center — real support destination for the profile/footer.
- *
- * Content is static help copy (localized), while every action is real:
- * "Chat with Velnox Support" opens the existing customer chat system (/chat),
- * email support is config-driven via VITE_SUPPORT_EMAIL (hidden when unset),
- * and article links point to real pages (orders, wishlist, help, ...).
- */
+/** Original Help Center: localized article search and real owned support tickets. */
 const CATEGORIES: HelpCategory[] = [
   {
     id: "orders",
@@ -102,10 +95,9 @@ const CATEGORIES: HelpCategory[] = [
 ];
 
 export default function ShopHelp() {
-  const { t } = useLanguage();
+  const { t, lang } = useLanguage();
   const [query, setQuery] = useState("");
 
-  const supportEmail = (import.meta.env as Record<string, string | undefined>).VITE_SUPPORT_EMAIL;
 
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -203,24 +195,10 @@ export default function ShopHelp() {
             </span>
             <div className="min-w-0 flex-1">
               <h2 className="text-sm font-bold text-slate-900">{t("help.contactTitle")}</h2>
-              <p className="mt-0.5 text-xs leading-5 text-slate-400">{t("help.contactDesc")}</p>
+              <p className="mt-0.5 text-xs leading-5 text-slate-400">{lang==="th"?"ส่งคำร้องและติดตามคำตอบจากระบบฝ่ายช่วยเหลือ":"Submit and track a support ticket."}</p>
             </div>
           </div>
           <div className="mt-4 flex flex-wrap gap-2.5">
-            <Button className="gap-1.5 bg-slate-900 text-white hover:bg-slate-800" asChild>
-              <Link to="/chat?support=1">
-                <MessageCircle className="size-4" />
-                {t("help.chatSupport")}
-              </Link>
-            </Button>
-            {supportEmail && (
-              <Button variant="outline" className="gap-1.5 border-slate-200 text-slate-700" asChild>
-                <a href={`mailto:${supportEmail}`}>
-                  <Mail className="size-4" />
-                  {t("help.emailSupport")}
-                </a>
-              </Button>
-            )}
             <Button variant="outline" className="gap-1.5 border-slate-200 text-slate-700" asChild>
               <Link to="/orders">
                 <BadgePercent className="size-4" />
@@ -228,11 +206,12 @@ export default function ShopHelp() {
               </Link>
             </Button>
           </div>
+          <CustomerSupportPanel/>
         </section>
 
         <p className="mt-6 flex items-center justify-center gap-1.5 text-center text-xs text-slate-400">
           <MessageCircle className="size-3.5 text-brand" />
-          {t("help.supportNote")}
+          {lang==="th"?"คำร้องจะถูกบันทึกในบัญชีของคุณ ไม่ใช่แชทสด":"Tickets are saved to your account; this is not live chat."}
         </p>
       </main>
 

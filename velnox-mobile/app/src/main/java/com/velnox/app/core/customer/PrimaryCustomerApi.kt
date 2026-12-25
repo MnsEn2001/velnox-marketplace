@@ -15,6 +15,8 @@ class PrimaryCustomerApi(client: OkHttpClient, private val accountOwnerProvider:
     private val client = client.newBuilder().cookieJar(CookieJar.NO_COOKIES)
         .followRedirects(false).followSslRedirects(false).retryOnConnectionFailure(false).build()
     private val chat = PrimaryChatRemote(this.client,ownerId)
+    private val support=CustomerSupportRemote(this.client,ownerId)
+    override suspend fun primaryCustomerSupport(token:String,owner:String,action:CustomerSupportAction?)=support.tickets(token,owner,action)
     private val primaryWishlistRemote = PrimaryWishlistRemote(this.client,ownerId)
     override suspend fun primaryWishlist(token:String,owner:String,cursor:String?)=primaryWishlistRemote.page(token,owner,cursor)
     override suspend fun primaryWishlistSet(token:String,owner:String,productId:String,saved:Boolean)=primaryWishlistRemote.set(token,owner,productId,saved)

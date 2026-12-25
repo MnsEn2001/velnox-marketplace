@@ -1,3 +1,4 @@
+import {isPrimaryCustomerSupportRequest,primaryCustomerSupportGateway} from "../../../../../packages/shared/cloudflare/primary-customer-support-gateway.mjs";
 import {isPrimaryOrderSupportRequest,primaryOrderSupportGateway} from "../../../../../packages/shared/cloudflare/primary-order-support-gateway.mjs";
 import {primaryTestPurchaseGateway} from "../../../../../packages/shared/cloudflare/primary-test-purchase-gateway.mjs";
 import {isPrimaryWishlistRequest,primaryWishlistGateway} from "../../../../../packages/shared/cloudflare/primary-wishlist-gateway.mjs";
@@ -8,7 +9,7 @@ import {primaryBuyerGateway} from "../../../../../packages/shared/cloudflare/pri
 import {provisionalSandboxGateway} from "../../../../../packages/shared/cloudflare/provisional-sandbox-gateway.mjs";
 import {provisionalAuthGateway} from "../../../../../packages/shared/cloudflare/provisional-auth-gateway.mjs";
 import {mobileAuthGateway} from "../../../../../packages/shared/cloudflare/mobile-auth-gateway.mjs";
-export const onRequest = context => isPrimaryOrderSupportRequest(context.request) ? primaryOrderSupportGateway(context) : isPrimaryWishlistRequest(context.request)
+export const onRequest = context => isPrimaryCustomerSupportRequest(context.request) ? primaryCustomerSupportGateway(context) : isPrimaryOrderSupportRequest(context.request) ? primaryOrderSupportGateway(context) : isPrimaryWishlistRequest(context.request)
   ? primaryWishlistGateway(context) : isPrimaryChatRequest(context.request)
   ? primaryChatGateway(context) : isPrimaryOrderRequest(context.request)
   ? primaryOrderGateway(context) : new URL(context.request.url).pathname.startsWith("/api/mobile-auth/provisional/commerce/checkout/")

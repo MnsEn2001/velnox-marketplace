@@ -1,3 +1,4 @@
+import {CenterCustomerSupportPanel} from "./CustomerSupportPanel";
 import SellerQaSubmitReview from "./SellerQaSubmitReview";
 import SellerQaOrders from "./SellerQaOrders";
 import CenterQaProductReview from "./CenterQaProductReview";
@@ -56,6 +57,7 @@ export default function PortalQaAuth({ portal }: { portal: RolePortal }) {
   const [primaryIdentity,setPrimaryIdentity]=useState(false);
   const [primaryOverview,setPrimaryOverview]=useState(false);
   const [orderSupport,setOrderSupport]=useState(false);
+  const [customerSupport,setCustomerSupport]=useState(false);
   const [carrierTariffs,setCarrierTariffs]=useState(false);
   const [centerOverviewRevision,setCenterOverviewRevision]=useState(0);
   const [loading, setLoading] = useState(true);
@@ -95,6 +97,7 @@ export default function PortalQaAuth({ portal }: { portal: RolePortal }) {
         setPrimaryIdentity(!seller&&d?.identityScope==="primary_marketplace");
         setPrimaryOverview(!seller&&available&&d?.identityScope==="primary_marketplace"&&d?.primaryOverview===true);
         setOrderSupport(!seller&&available&&d?.identityScope==="primary_marketplace"&&d?.orderSupport===true);
+        setCustomerSupport(!seller&&available&&d?.identityScope==="primary_marketplace"&&d?.customerSupport===true);
         setCarrierTariffs(!seller&&available&&d?.carrierTariffs===true);
         if (!available) return;
         const me = await request(portal, "me");
@@ -171,6 +174,7 @@ export default function PortalQaAuth({ portal }: { portal: RolePortal }) {
             {seller&&sellerDataOwner===session.id&&shops?.shops?.length&&products?<SellerQaDraftForm key={session.id} shops={shops.shops} th={th} onExpired={()=>{setSession(null);setSellerDataOwner(null);setShops(null);setProducts(null)}} onSaved={()=>setSellerRevision(n=>n+1)}/>:null}
             {seller&&sellerDataOwner===session.id&&shops?.shops?.length?<SellerQaOrders key={session.id} sessionId={session.id} shops={shops.shops} thai={th} onExpired={()=>{setSession(null);setSellerDataOwner(null);setShops(null);setProducts(null)}}/>:null}
             {!seller&&(!primaryIdentity||primaryOverview)&&<CenterQaOverviewPanel primary={primaryIdentity} key={session.id+":"+centerOverviewRevision} role={session.role} sessionId={session.id} thai={th} onExpired={setSession}/>}
+            {!seller&&primaryIdentity&&customerSupport&&<CenterCustomerSupportPanel key={session.id} role={session.role} sessionId={session.id} thai={th} onExpired={setSession}/>}
             {!seller&&primaryIdentity&&orderSupport&&<CenterPrimaryOrderSupport key={session.id} role={session.role} sessionId={session.id} thai={th} onExpired={setSession}/>}
             {!seller&&primaryIdentity&&carrierTariffs&&<CenterPrimaryCarrierTariffs key={session.id} role={session.role} sessionId={session.id} thai={th} onExpired={setSession}/>}
             {!seller&&centerProductReview&&<CenterQaProductReview key={session.id} primary={primaryReview} mediaReview={productMediaReview} role={session.role} sessionId={session.id} thai={th} onExpired={setSession} onChanged={()=>setCenterOverviewRevision(n=>n+1)}/>}

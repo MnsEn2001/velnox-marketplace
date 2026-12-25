@@ -75,6 +75,9 @@ private final class QAMobileAuth: NSObject, UIImagePickerControllerDelegate, UIN
     case "login", "register":
       guard let args = call.arguments as? [String: String] else { unavailable(result); return }
       authenticate(call.method, args: args, result: result)
+    case "customerSupport":
+      guard let args=call.arguments as? [String:String] else {unavailable(result);return}
+      customerSupport(args,result:result)
     case "sessionManagementAvailable":
       request("provisional/status",body:nil,bearer:nil){status,data in
         result(status==200 && self.exactBool(data?["enabled"],true) && data?["accountType"] as? String=="marketplace" && self.exactBool(data?["sessionManagement"],true))
@@ -128,6 +131,49 @@ private final class QAMobileAuth: NSObject, UIImagePickerControllerDelegate, UIN
         result(nil)
       }
     default: result(FlutterMethodNotImplemented)
+    }
+  }
+
+  private func customerSupport(_ args:[String:String],result:@escaping FlutterResult){
+    func validId(_ v:String)->Bool {v.range(of:"^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$",options:.regularExpression) != nil}
+    func plain(_ v:String,min:Int,max:Int)->Bool {
+      v==v.trimmingCharacters(in:.whitespacesAndNewlines) && (min...max).contains(v.unicodeScalars.count) &&
+        !v.unicodeScalars.contains(where:{$0.value<32 || (127...159).contains($0.value)})
+    }
+    let categories=["account","shopping","payment","delivery","other"],states=["open","acknowledged","withdrawn","closed"]
+    guard !busy,let token=tokens,token.provisional,token.expiresAt>Date(),let owner=args["owner"],validId(owner) else{unavailable(result);return}
+    var body:[String:Any]?=nil
+    if let action=args["action"]{
+      if action=="submit",args.count==5,let client=args["clientId"],validId(client),let category=args["category"],categories.contains(category),let description=args["description"],plain(description,min:10,max:500){
+        body=["action":action,"clientId":client,"category":category,"description":description]
+      }else if action=="withdraw",args.count==3,let ticket=args["ticketId"],validId(ticket){
+        body=["action":action,"ticketId":ticket]
+      }else{unavailable(result);return}
+    }else if args.count != 1 {unavailable(result);return}
+    busy=true
+    request("provisional/me",body:nil,bearer:token.access){status,data in
+      guard self.tokens?.access==token.access,status==200,self.parseProvisionalUser(data?["user"] as? [String:Any])?["id"]==owner else{
+        self.busy=false;if status==401 && self.tokens?.access==token.access{self.tokens=nil}
+        result(FlutterError(code:"ACCOUNT_CHANGED",message:nil,details:nil));return
+      }
+      self.request("provisional/customer-support",body:body,bearer:token.access,supportOwner:owner){status,data in
+        self.busy=false
+        guard self.tokens?.access==token.access else {result(FlutterError(code:"ACCOUNT_CHANGED",message:nil,details:nil));return}
+        if status==401||status==403{result(FlutterError(code:"ACCOUNT_CHANGED",message:nil,details:nil));return}
+        if status != 200 {result(FlutterError(code:status==429 ? "RATE_LIMITED":status==409 ? "CONFLICT":"UNAVAILABLE",message:nil,details:nil));return}
+        guard let d=data,d["owner"] as? String==owner,let items=d["items"] as? [[String:Any]],items.count<=30 else {self.unavailable(result);return}
+        var ids=Set<String>(),safe=[[String:Any]]()
+        for row in items {
+          guard let id=row["id"] as? String,validId(id),ids.insert(id).inserted,let category=row["category"] as? String,categories.contains(category),
+            let description=row["description"] as? String,plain(description,min:10,max:500),let state=row["state"] as? String,states.contains(state),
+            let created=row["createdAt"] as? String,created.count<=40,let updated=row["updatedAt"] as? String,updated.count<=40,
+            let response=row["response"] else {self.unavailable(result);return}
+          if let text=response as? String {if !plain(text,min:1,max:500)||state=="open"{self.unavailable(result);return}}
+          else if !(response is NSNull)||state=="acknowledged"||state=="closed"{self.unavailable(result);return}
+          safe.append(["id":id,"category":category,"description":description,"state":state,"response":response,"createdAt":created,"updatedAt":updated])
+        }
+        result(["owner":owner,"items":safe])
+      }
     }
   }
 
@@ -831,7 +877,7 @@ private final class QAMobileAuth: NSObject, UIImagePickerControllerDelegate, UIN
     return Tokens(access: access, refresh: refresh, provisional: false, expiresAt: Date().addingTimeInterval(Double(expires)))
   }
 
-  @discardableResult private func request(_ route: String, body: [String: Any]?, bearer: String?, method: String? = nil, wishlistOwner:String? = nil, testPurchaseOwner:String? = nil, chatOwner:String? = nil, profileOwner:String? = nil, commerceOwner:String? = nil, passwordOwner:String? = nil, sessionOwner:String? = nil, completion: @escaping (Int, [String: Any]?) -> Void) -> URLSessionDataTask? {
+  @discardableResult private func request(_ route: String, body: [String: Any]?, bearer: String?, method: String? = nil, wishlistOwner:String? = nil, testPurchaseOwner:String? = nil, chatOwner:String? = nil, profileOwner:String? = nil, commerceOwner:String? = nil, passwordOwner:String? = nil, sessionOwner:String? = nil, supportOwner:String? = nil, completion: @escaping (Int, [String: Any]?) -> Void) -> URLSessionDataTask? {
     var request = URLRequest(url: URL(string: "https://velshop.pages.dev/api/mobile-auth/" + route)!)
     request.setValue("application/json", forHTTPHeaderField: "Accept")
     request.setValue("no-store", forHTTPHeaderField: "Cache-Control")
@@ -841,6 +887,7 @@ private final class QAMobileAuth: NSObject, UIImagePickerControllerDelegate, UIN
     if let owner=profileOwner {request.setValue(owner,forHTTPHeaderField:"X-Velnox-Profile-Owner")}
     if let owner=passwordOwner {request.setValue(owner,forHTTPHeaderField:"X-Velnox-Password-Owner")}
     if let owner=sessionOwner {request.setValue(owner,forHTTPHeaderField:"X-Velnox-Session-Owner")}
+    if let owner=supportOwner {request.setValue(owner,forHTTPHeaderField:"X-Velnox-Support-Owner")}
     if let owner=chatOwner { request.setValue(owner,forHTTPHeaderField:"X-Velnox-Chat-Owner") }
     if let owner=wishlistOwner { request.setValue(owner,forHTTPHeaderField:"X-Velnox-Wishlist-Owner") }
     request.httpMethod = method ?? (route == "provisional/logout" ? "POST" : body == nil ? "GET" : "POST")
@@ -856,7 +903,7 @@ private final class QAMobileAuth: NSObject, UIImagePickerControllerDelegate, UIN
         let failure=json["error"] as? [String:Any], let code=failure["code"] as? String {
         completion(status,["errorCode":code]); return
       }
-      guard error == nil, (status == 200 || status == 201 || status == 202), let bytes = bytes, bytes.count <= (route.hasPrefix("provisional/commerce/orders") ? 4 * 1024 * 1024 : (route.hasPrefix("provisional/commerce/chat/")||route.hasPrefix("provisional/commerce/wishlist/")) ? 1024 * 1024 : 64 * 1024),
+      guard error == nil, (status == 200 || status == 201 || status == 202), let bytes = bytes, bytes.count <= (route.hasPrefix("provisional/commerce/orders") ? 4 * 1024 * 1024 : (route.hasPrefix("provisional/commerce/chat/")||route.hasPrefix("provisional/commerce/wishlist/")) ? 1024 * 1024 : route=="provisional/customer-support" ? 256 * 1024 : 64 * 1024),
         let json = (try? JSONSerialization.jsonObject(with: bytes)) as? [String: Any],
         json["success"] as? Bool == true else { completion(status, nil); return }
       completion(status, json["data"] as? [String: Any] ?? [:])
