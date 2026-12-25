@@ -6,6 +6,8 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import kotlinx.coroutines.launch
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import com.velnox.app.R
@@ -70,7 +72,7 @@ fun PrimaryOrdersReadScreen(owner:String,onOpenOrder:(String)->Unit,onBrowseProd
 }
 
 @Composable
-fun PrimaryOrderDetailReadScreen(owner:String,orderId:String,onBack:()->Unit){
+fun PrimaryOrderDetailReadScreen(owner:String,orderId:String,onBack:()->Unit,onOpenCart:()->Unit){
     key(owner,orderId){
         val api=rememberCustomerRepository()
         var row by remember{mutableStateOf<PrimaryOrderRead?>(null)}
@@ -107,8 +109,35 @@ fun PrimaryOrderDetailReadScreen(owner:String,orderId:String,onBack:()->Unit){
                     }}}
                     item{Text("ค่าจัดส่ง: "+satangText(value.shippingSatang));Text("ส่วนลด: "+satangText(value.discountSatang));Text("ยอดรวม: "+satangText(value.totalSatang),style=MaterialTheme.typography.titleLarge)}
                     item{PrimaryOrderSupportCard(owner,value.id)}
+                    if(value.status in setOf("paid","processing","shipped","delivered","cancelled","refunded"))item{PrimaryReorderCard(owner,value.id,onOpenCart)}
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun PrimaryReorderCard(owner:String,order:String,onOpenCart:()->Unit){
+    key(owner,order){
+        val repo=rememberCustomerRepository();val scope=rememberCoroutineScope();val context=LocalContext.current
+        val request=remember{java.util.UUID.randomUUID().toString()}
+        var busy by remember{mutableStateOf(false)};var error by remember{mutableStateOf<String?>(null)};var receipt by remember{mutableStateOf<ReorderReceipt?>(null)}
+        OutlinedCard(Modifier.fillMaxWidth()){Column(Modifier.padding(14.dp),verticalArrangement=Arrangement.spacedBy(8.dp)){
+            Text(stringResource(R.string.orders_buy_again),style=MaterialTheme.typography.titleMedium)
+            Text(stringResource(R.string.reorder_note),style=MaterialTheme.typography.bodySmall)
+            if(receipt!=null){
+                val value=receipt!!
+                Text(if(value.alreadyApplied)stringResource(R.string.reorder_already_applied)else stringResource(R.string.reorder_added,value.addedUnits))
+                Button(onClick=onOpenCart){Text(stringResource(R.string.reorder_view_cart))}
+            }else Button(enabled=!busy,onClick={
+                if(!busy){busy=true;error=null;scope.launch{
+                    try{when(val r=repo.call{a,t->a.primaryReorder(t,owner,order,request)}){
+                        is CustomerResult.Ok->receipt=r.value
+                        is CustomerResult.Failed->error=if(r.message in setOf("PRODUCT_UNAVAILABLE","STOCK_UNAVAILABLE","CART_CHANGED","CART_LIMIT"))context.getString(R.string.reorder_unavailable)else r.userMessage(context)
+                    }}finally{busy=false}
+                }}
+            }){Text(stringResource(if(busy)R.string.orders_reordering else R.string.orders_buy_again))}
+            error?.let{Text(it,color=MaterialTheme.colorScheme.error,style=MaterialTheme.typography.bodySmall)}
+        }}
     }
 }

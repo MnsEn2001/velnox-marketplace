@@ -1,3 +1,4 @@
+import 'primary_reorder.dart';
 import 'primary_order_support.dart';
 import 'package:flutter/material.dart';
 import 'primary_commerce.dart';
@@ -241,7 +242,15 @@ class _PrimaryOrdersState extends State<PrimaryOrdersScreen> {
                                   widget.ownerId + ':' + (o['id'] as String)),
                               owner: widget.ownerId,
                               order: o['id'] as String,
-                              api: widget.api)
+                              api: widget.api),
+                          if (reorderStates.contains(o['status']))
+                            PrimaryReorderCard(
+                                key: ValueKey('reorder:' +
+                                    widget.ownerId +
+                                    ':' +
+                                    (o['id'] as String)),
+                                owner: widget.ownerId,
+                                order: o['id'] as String)
                         ]
                       ]))),
         if (cursor != null && !failed)
