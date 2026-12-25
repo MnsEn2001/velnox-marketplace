@@ -1,0 +1,11 @@
+# Optional account recommendations
+
+The buyer explicitly enables personalized product recommendations in account settings. Default is off; signed-out users and background product prefetches cannot record views. Web and native clients check the current server preference before emitting a view for an opened published product, and the SQL function independently enforces current consent and the exact authenticated account. The older anonymous Customer Memory tracking flag remains off.
+
+Only product ID and last viewed timestamp are stored per opted-in user: no contact information, IP, device fingerprint, address, payment data or search term. Repeated views within 30 minutes are deduplicated. History is bounded to 50 product IDs. Only the most recent 30 days can be read or used; old rows are physically pruned on the next authorized write. Disable clears that account's history and stops future recording; Clear removes history without changing consent. No other account is affected.
+
+The Home section ranks matching categories from actual recent published products, recommends up to 12 other currently available published products from verified active shops, and displays only product and shop names, with links to the actual catalog. No fabricated product, ranking, review, price, payment or purchase signal. A guest or opted-out account does not receive personal recommendations. This first version is not advertising targeting, cross-site tracking or live purchase analytics.
+
+Migration 0076 adds two private tables and one SECURITY DEFINER function. After both disposable PostgreSQL lineages and exact CI pass, grant EXECUTE only on `velnox_marketplace_auth.personalization(text,text,uuid,text,uuid)` to the existing buyer runtime. PUBLIC and raw-table access remain revoked. Only that runtime may call the owner-gated RPC. No staff dashboard exposes view history.
+
+Verified product reviews remain deferred: the existing `sandbox_order_no_physical_dispatch` constraint intentionally prevents marking a Stripe Sandbox order delivered. Do not weaken it, invent reviews or blend test ratings with actual customer ratings. Resume verified-delivery reviews once genuine fulfillment and payment provenance are available.

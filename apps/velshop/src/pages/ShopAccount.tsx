@@ -1,3 +1,4 @@
+import {PersonalizationSettings} from "@/components/shop/PrimaryPersonalization";
 import PrimarySessionManagement from "@/components/shop/PrimarySessionManagement";
 import PrimaryPasswordChange from "@/components/shop/PrimaryPasswordChange";
 import { ShopFooter } from "@/components/shop/ShopFooter";
@@ -299,6 +300,7 @@ function ShopAccountOwner({expectedOwner}:{expectedOwner?:string}) {
             </section>
             {expectedOwner&&<PrimaryPasswordChange key={expectedOwner} owner={expectedOwner}/>}
             {expectedOwner&&<PrimarySessionManagement key={"sessions:"+expectedOwner} owner={expectedOwner}/>}
+            {expectedOwner&&<PersonalizationSettings key={"personalization:"+expectedOwner} owner={expectedOwner}/>}
           </>
         )}
       </main>

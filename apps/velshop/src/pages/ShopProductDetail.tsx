@@ -1,3 +1,4 @@
+import {usePersonalizationView} from "@/components/shop/PrimaryPersonalization";
 import {cartAddMessage} from "@/lib/cart-add-result";
 import {withFlatProductVariants} from "@/lib/flat-product-variants";
 import {useWishlist} from "@/lib/primary-wishlist";
@@ -233,6 +234,7 @@ export default function ShopProductDetail() {
 
   /* ── Core state ─────────────────────────────────────────────────── */
   const [product, setProduct] = useState<StoreProduct | null>(null);
+  usePersonalizationView(product&&product.id===productId?product.id:undefined,user?.accountType==="marketplace"?user.id:undefined);
   const chatStartRef=useRef<AbortController|null>(null);
   const [chatStarting,setChatStarting]=useState(false);
   useEffect(()=>{setChatStarting(false);return()=>{chatStartRef.current?.abort();chatStartRef.current=null}},[productId,user?.id]);

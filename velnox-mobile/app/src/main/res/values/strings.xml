@@ -791,4 +791,16 @@
     <string name="reorder_added">เพิ่มสินค้าเข้ารถเข็นแล้ว %1$d ชิ้น</string>
     <string name="reorder_view_cart">ดูรถเข็น</string>
     <string name="reorder_unavailable">สินค้า ตัวเลือก หรือสต็อกปัจจุบันไม่พร้อม ยังไม่ได้เพิ่มรายการใด</string>
+    <string name="personalization_title">การแนะนำและความเป็นส่วนตัว</string>
+    <string name="personalization_sign_in">เข้าสู่ระบบเพื่อจัดการการแนะนำ</string>
+    <string name="personalization_explanation">ปิดไว้เป็นค่าเริ่มต้น เมื่อเปิด ระบบจะใช้เฉพาะสินค้าที่คุณเปิดดูใน 30 วันที่ผ่านมาเพื่อแนะนำสินค้า ไม่เก็บข้อมูลที่อยู่ ข้อมูลชำระเงิน หรือคำค้น สามารถปิดและล้างประวัติได้ตลอดเวลา</string>
+    <string name="personalization_enabled">เปิดการแนะนำตามความสนใจ</string>
+    <string name="personalization_disabled">ปิดการแนะนำตามความสนใจ</string>
+    <string name="personalization_enable">เปิดการแนะนำ</string>
+    <string name="personalization_disable">ปิดและล้างประวัติ</string>
+    <string name="personalization_clear">ล้างประวัติการดู</string>
+    <string name="personalization_unavailable">ไม่สามารถตรวจสอบสถานะได้</string>
+    <string name="personalization_recent">การดูล่าสุด</string>
+    <string name="personalization_empty">ยังไม่มีประวัติการดู</string>
+    <string name="personalization_recommendations">สินค้าตามความสนใจ</string>
 </resources>

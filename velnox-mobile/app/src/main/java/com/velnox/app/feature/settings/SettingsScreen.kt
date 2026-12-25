@@ -92,6 +92,9 @@ fun SettingsScreen(
                 title = stringResource(R.string.settings_notifications),
                 onClick = { onOpen(SettingsPage.Notifications) },
             )
+            CardDivider()
+            SettingRow(icon=VelnoxIcons.ShieldCheck,title=stringResource(R.string.personalization_title),onClick={onOpen(SettingsPage.Personalization)})
+
         }
 
         SettingsSection(title = stringResource(R.string.settings_section_security)) {
@@ -220,6 +223,7 @@ enum class SettingsPage {
     Language,
     Appearance,
     Notifications,
+    Personalization,
     Password,
     Security,
     HelpCenter,

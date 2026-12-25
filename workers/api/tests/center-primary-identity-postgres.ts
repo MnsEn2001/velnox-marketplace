@@ -1,6 +1,8 @@
 // Disposable loopback PostgreSQL only. No external email, live account or cloud credentials.
 import assert from "node:assert/strict";
 import {Hono} from "hono";
+import {createPrimaryPersonalizationRoutes} from "../src/routes/primary-personalization.js";
+import {primaryPersonalizationGateway} from "../../../packages/shared/cloudflare/primary-personalization-gateway.mjs";
 import {createPrimaryCustomerSupportRoutes} from "../src/routes/primary-customer-support.js";
 // @ts-ignore actual Pages gateway
 import {primaryCustomerSupportGateway} from "../../../packages/shared/cloudflare/primary-customer-support-gateway.mjs";
@@ -244,6 +246,68 @@ try{
  assert.equal((await req("customer-support/action","POST",{action:"close",ticketId:publicTicket.id,response:"No accidental close"},{Cookie:cookie},overviewEnv)).status,409);
  assert.deepEqual((await owner.query("SELECT action FROM velnox_marketplace_auth.primary_customer_support_events WHERE ticket_id=$1 ORDER BY happened_at",[publicTicket.id])).rows.map((x:any)=>x.action),["submit","acknowledge","withdraw"]);
  console.log("PASS primary customer support: real web/mobile and Center gateway, restricted buyer + MFA staff, idempotency, owner fence, bounded open tickets, audit state");
+ // Optional personalized recommendations: only real public product views,
+ // default-off, exact current owner, no identity or commerce details.
+ await owner.query("GRANT EXECUTE ON FUNCTION velnox_marketplace_auth.personalization(text,text,uuid,text,uuid) TO support_buyer_fixture");
+ const cat1="00000000-0000-0000-0000-000000000001",cat2="00000000-0000-0000-0000-000000000004";
+ const createRecProduct=async(label:string,category:string,status:string,stock:number)=>(await owner.query("INSERT INTO public.products(shop_id,category_id,name,slug,price,status,total_quantity) VALUES($1,$2,$3,$4,12000,$5,$6) RETURNING id",[realShop.shop,category,label,crypto.randomUUID(),status,stock])).rows[0].id;
+ const viewedProduct=await createRecProduct("Fixture viewed",cat1,"published",10),relatedProduct=await createRecProduct("Fixture related",cat1,"published",10),hiddenProduct=await createRecProduct("Fixture hidden",cat1,"archived",10),noStock=await createRecProduct("Fixture no stock",cat1,"published",0),unrelatedProduct=await createRecProduct("Fixture unrelated",cat2,"published",10);
+ const noOption=await createRecProduct("Fixture no option stock",cat1,"published",10);
+ await owner.query("INSERT INTO public.product_variants(product_id,name,price,stock) VALUES($1,'Fixture out of stock',12000,0)",[noOption]);
+ const personal=async(digest:string,surface:string,id:string,action:string,product:string|null=null)=>(await supportPool.query("SELECT velnox_marketplace_auth.personalization($1,$2,$3,$4,$5) value",[digest,surface,id,action,product])).rows[0].value;
+ assert.deepEqual(await personal(supportA.digest,"web",supportA.id,"read"),{owner:supportA.id,enabled:false,recent:[],recommendations:[],windowDays:30});
+ assert.equal((await personal(supportA.digest,"web",supportA.id,"view",viewedProduct)).enabled,false);
+ assert.equal((await owner.query("SELECT count(*) n FROM velnox_marketplace_auth.primary_personalization_views")).rows[0].n,"0");
+ assert.equal((await personal(supportA.digest,"web",supportB.id,"enable")).error,"FORBIDDEN");
+ assert.equal((await personal("0".repeat(64),"web",supportA.id,"enable")).error,"UNAUTHORIZED");
+ assert.equal((await personal(supportA.digest,"web",supportA.id,"enable")).enabled,true);
+ const rec=await personal(supportA.digest,"web",supportA.id,"view",viewedProduct);
+ assert.equal(rec.recent.length,1);assert.equal(rec.recent[0].productId,viewedProduct);
+ assert(rec.recommendations.some((x:any)=>x.productId===relatedProduct));
+ assert(!rec.recommendations.some((x:any)=>[viewedProduct,hiddenProduct,noStock,noOption,unrelatedProduct].includes(x.productId)));
+ assert(!JSON.stringify(rec.recommendations).includes(supportA.id));
+ const mobileRec=await personal(await hashToken(supportA.mobile),"mobile",supportA.id,"read");assert.deepEqual(mobileRec,rec);
+ const again=await personal(supportA.digest,"web",supportA.id,"view",viewedProduct);assert.equal(again.recent[0].viewedAt,rec.recent[0].viewedAt);
+ assert.deepEqual((await personal(supportB.digest,"web",supportB.id,"read")).recent,[]);
+ await owner.query("UPDATE velnox_marketplace_auth.primary_personalization_views SET viewed_at=clock_timestamp()-interval '31 days' WHERE user_id=$1",[supportA.id]);
+ assert.deepEqual((await personal(supportA.digest,"web",supportA.id,"read")).recent,[]);
+ await personal(supportA.digest,"web",supportA.id,"view",hiddenProduct);
+ assert.equal((await owner.query("SELECT count(*) n FROM velnox_marketplace_auth.primary_personalization_views WHERE user_id=$1",[supportA.id])).rows[0].n,"0");
+ await personal(supportA.digest,"web",supportA.id,"view",viewedProduct);
+ await personal(supportB.digest,"web",supportB.id,"enable");
+ await personal(supportB.digest,"web",supportB.id,"view",relatedProduct);
+ assert.deepEqual((await personal(supportA.digest,"web",supportA.id,"clear")).recommendations,[]);
+ assert.equal((await personal(supportA.digest,"web",supportA.id,"read")).enabled,true);
+ assert.equal((await personal(supportB.digest,"web",supportB.id,"read")).recent[0].productId,relatedProduct);
+ await personal(supportA.digest,"web",supportA.id,"disable");
+ assert.equal((await personal(supportA.digest,"web",supportA.id,"view",viewedProduct)).enabled,false);
+ assert.equal((await owner.query("SELECT count(*) n FROM velnox_marketplace_auth.primary_personalization_views WHERE user_id=$1",[supportA.id])).rows[0].n,"0");
+ await assert.rejects(supportPool.query("SELECT * FROM velnox_marketplace_auth.primary_personalization_views"),{code:"42501"});
+ await assert.rejects(primaryPool.query("SELECT velnox_marketplace_auth.personalization($1,'web',$2,'read',NULL)",[supportA.digest,supportA.id]),{code:"42501"});
+ console.log("PASS optional personalization: default OFF, explicit enable/disable, own-only real view history, related public products only, no PII, clear, expiry and cross-surface");
+ // Actual front gateway and native bearer to the same scoped RPC.
+ const personalApp=new Hono();personalApp.route("/api/primary-personalization",createPrimaryPersonalizationRoutes({database:()=>adapter(supportPool)}));
+ const personalCall=(surface:"auth"|"mobile-auth",method:string,body?:unknown,headers:Record<string,string>={})=>primaryPersonalizationGateway({request:new Request(shopOrigin+"/api/"+surface+"/provisional/personalization",{method,headers:{...(body?{"Content-Type":"application/json"}:{}),...(method==="POST"&&surface==="auth"?{Origin:shopOrigin}:{}),...headers},...(body?{body:JSON.stringify(body)}:{})}),env:{VELNOX_API:{fetch:(r:Request)=>personalApp.fetch(r,{AUTH_PRIMARY_MARKETPLACE_ENABLED:"1",AUTH_PROVISIONAL_DATABASE_URL:"fixture"})}}});
+ const ph={Cookie:"velnox_provisional="+supportA.token,"X-Velnox-Personalization-Owner":supportA.id};
+ const pmh={Authorization:"Bearer "+supportA.mobile,"X-Velnox-Personalization-Owner":supportA.id};
+ assert.equal((await personalCall("auth","GET")).status,401);
+ assert.equal((await personalCall("auth","GET",undefined,{...ph,Origin:"https://evil.invalid"})).status,403);
+ assert.equal((await personalCall("auth","GET",undefined,{...ph,"X-Velnox-Personalization-Owner":supportB.id})).status,403);
+ assert.equal((await personalCall("mobile-auth","GET",undefined,{...pmh,Cookie:"x=1"})).status,403);
+ assert.equal((await personalCall("auth","POST",{action:"view",productId:viewedProduct,email:"not permitted"},ph)).status,400);
+ assert.equal((await json(await personalCall("auth","POST",{action:"enable"},ph))).data.enabled,true);
+ assert.equal((await json(await personalCall("mobile-auth","POST",{action:"view",productId:viewedProduct},pmh))).data.recent[0].productId,viewedProduct);
+ assert.equal((await json(await personalCall("auth","GET",undefined,ph))).data.enabled,true);
+ // Bound on stored product IDs. Populate only disposable current fixtures.
+ await owner.query("INSERT INTO public.products(shop_id,category_id,name,slug,price,status,total_quantity) SELECT $1,$2,'Fixture cap '||g,'fixture-cap-'||g,12000,'published',1 FROM generate_series(1,52) g",[realShop.shop,cat1]);
+ await owner.query("INSERT INTO velnox_marketplace_auth.primary_personalization_views(user_id,product_id,viewed_at) SELECT $1,id,clock_timestamp()-interval '1 hour' FROM public.products WHERE slug LIKE 'fixture-cap-%'",[supportA.id]);
+ await personalCall("auth","POST",{action:"view",productId:viewedProduct},ph);
+ assert.equal((await owner.query("SELECT count(*) n FROM velnox_marketplace_auth.primary_personalization_views WHERE user_id=$1",[supportA.id])).rows[0].n,"50");
+ assert.deepEqual((await json(await personalCall("auth","POST",{action:"disable"},ph))).data.recent,[]);
+ assert.equal((await owner.query("SELECT count(*) n FROM velnox_marketplace_auth.primary_personalization_views WHERE user_id=$1",[supportA.id])).rows[0].n,"0");
+ console.log("PASS exact personalized web/mobile API gateway, explicit opt-in and physical clear, cap 50, no unexpected fields, owner fence");
+
+
  // Read-only support queue is tied to the same primary MFA session and canonical order provenance.
  assert.equal((await req("order-support","GET",undefined,{Cookie:cookie},overviewEnv)).status,503);
  await owner.query("GRANT EXECUTE ON FUNCTION public.center_primary_order_support(text,text,uuid) TO velnox_center_primary_runtime");

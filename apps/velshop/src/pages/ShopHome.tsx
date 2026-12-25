@@ -1,3 +1,4 @@
+import {PersonalizedHome} from "@/components/shop/PrimaryPersonalization";
 import {cartAddMessage} from "@/lib/cart-add-result";
 import {useWishlist} from "@/lib/primary-wishlist";
 import { publicOnly } from "@velnox/shared/lib/public-catalog";
@@ -373,6 +374,7 @@ export default function ShopHome() {
 
       {/* Product Grid — Server-paginated via ProductGrid component */}
       <main className="mx-auto w-full max-w-6xl flex-1 px-4 py-6 sm:px-6 sm:py-8">
+        <PersonalizedHome/>
         <ProductGrid
           embedded
           initialProducts={products.slice(0, 8)}

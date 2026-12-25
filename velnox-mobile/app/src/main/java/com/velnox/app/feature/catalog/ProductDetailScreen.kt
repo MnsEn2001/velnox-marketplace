@@ -72,6 +72,7 @@ import coil.compose.AsyncImage
 import com.velnox.app.R
 import com.velnox.app.VelnoxApplication
 import com.velnox.app.core.session.LocalSession
+import com.velnox.app.feature.personalization.TrackPersonalizedProductView
 import com.velnox.app.core.catalog.CatalogError
 import com.velnox.app.core.catalog.CatalogProduct
 import com.velnox.app.core.catalog.CatalogQuery
@@ -138,6 +139,7 @@ fun ProductDetailScreen(
     var state by remember(productId) {
         mutableStateOf<ProductState>(ProductState.Loading)
     }
+    TrackPersonalizedProductView((state as? ProductState.Content)?.product?.id?.takeIf{it==productId})
     var reloadKey by remember(productId) { mutableIntStateOf(0) }
     var selectedVariantId by remember(productId) { mutableStateOf<String?>(null) }
     var quantity by remember(productId) { mutableIntStateOf(1) }

@@ -75,6 +75,9 @@ private final class QAMobileAuth: NSObject, UIImagePickerControllerDelegate, UIN
     case "login", "register":
       guard let args = call.arguments as? [String: String] else { unavailable(result); return }
       authenticate(call.method, args: args, result: result)
+    case "primaryPersonalization":
+      guard let args=call.arguments as? [String:String] else {unavailable(result);return}
+      primaryPersonalization(args,result:result)
     case "primaryReorder":
       guard let args=call.arguments as? [String:String] else {unavailable(result);return}
       primaryReorder(args,result:result)
@@ -134,6 +137,48 @@ private final class QAMobileAuth: NSObject, UIImagePickerControllerDelegate, UIN
         result(nil)
       }
     default: result(FlutterMethodNotImplemented)
+    }
+  }
+
+  private func primaryPersonalization(_ args:[String:String],result:@escaping FlutterResult){
+    func valid(_ v:String)->Bool{v.range(of:"^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$",options:.regularExpression) != nil}
+    guard !busy,let token=tokens,token.provisional,token.expiresAt>Date(),let owner=args["owner"],valid(owner) else {unavailable(result);return}
+    var body:[String:Any]?=nil
+    if let action=args["action"]{
+      if ["enable","disable","clear"].contains(action),args.count==2{body=["action":action]}
+      else if action=="view",args.count==3,let product=args["productId"],valid(product){body=["action":action,"productId":product]}
+      else{unavailable(result);return}
+    }else if args.count != 1{unavailable(result);return}
+    busy=true
+    request("provisional/me",body:nil,bearer:token.access){status,data in
+      guard self.tokens?.access==token.access,status==200,self.parseProvisionalUser(data?["user"] as? [String:Any])?["id"]==owner else {
+        self.busy=false;if status==401 && self.tokens?.access==token.access{self.tokens=nil}
+        result(FlutterError(code:"ACCOUNT_CHANGED",message:nil,details:nil));return
+      }
+      self.request("provisional/personalization",body:body,bearer:token.access,personalizationOwner:owner){status,data in
+        self.busy=false
+        guard self.tokens?.access==token.access else{result(FlutterError(code:"ACCOUNT_CHANGED",message:nil,details:nil));return}
+        if status==401||status==403{result(FlutterError(code:"ACCOUNT_CHANGED",message:nil,details:nil));return}
+        guard status==200,let d=data,d["owner"] as? String==owner,let enabled=d["enabled"] as? NSNumber,
+          CFGetTypeID(enabled)==CFBooleanGetTypeID(),d["windowDays"] as? Int==30 else {self.unavailable(result);return}
+        func rows(_ key:String,recent:Bool)->[[String:Any]]?{
+          guard let items=d[key] as? [[String:Any]],items.count<=12 else{return nil}
+          var ids=Set<String>(),safe=[[String:Any]]()
+          for row in items{
+            guard let id=row["productId"] as? String,valid(id),ids.insert(id).inserted,
+              let name=row["name"] as? String,!name.isEmpty,name.utf16.count<=400,
+              let shop=row["shopName"] as? String,!shop.isEmpty,shop.utf16.count<=400 else{return nil}
+            var value:[String:Any]=["productId":id,"name":name,"shopName":shop]
+            if recent{guard let date=row["viewedAt"] as? String,date.count<=40 else{return nil};value["viewedAt"]=date}
+            safe.append(value)
+          }
+          return safe
+        }
+        guard let recent=rows("recent",recent:true),let rec=rows("recommendations",recent:false),
+          enabled.boolValue || (recent.isEmpty&&rec.isEmpty),
+          Set(recent.compactMap{$0["productId"] as? String}).isDisjoint(with:Set(rec.compactMap{$0["productId"] as? String})) else {self.unavailable(result);return}
+        result(["owner":owner,"enabled":enabled.boolValue,"windowDays":30,"recent":recent,"recommendations":rec])
+      }
     }
   }
 
@@ -907,7 +952,7 @@ private final class QAMobileAuth: NSObject, UIImagePickerControllerDelegate, UIN
     return Tokens(access: access, refresh: refresh, provisional: false, expiresAt: Date().addingTimeInterval(Double(expires)))
   }
 
-  @discardableResult private func request(_ route: String, body: [String: Any]?, bearer: String?, method: String? = nil, wishlistOwner:String? = nil, testPurchaseOwner:String? = nil, chatOwner:String? = nil, profileOwner:String? = nil, commerceOwner:String? = nil, passwordOwner:String? = nil, sessionOwner:String? = nil, supportOwner:String? = nil, reorderOwner:String? = nil, completion: @escaping (Int, [String: Any]?) -> Void) -> URLSessionDataTask? {
+  @discardableResult private func request(_ route: String, body: [String: Any]?, bearer: String?, method: String? = nil, wishlistOwner:String? = nil, testPurchaseOwner:String? = nil, chatOwner:String? = nil, profileOwner:String? = nil, commerceOwner:String? = nil, passwordOwner:String? = nil, sessionOwner:String? = nil, supportOwner:String? = nil, reorderOwner:String? = nil, personalizationOwner:String? = nil, completion: @escaping (Int, [String: Any]?) -> Void) -> URLSessionDataTask? {
     var request = URLRequest(url: URL(string: "https://velshop.pages.dev/api/mobile-auth/" + route)!)
     request.setValue("application/json", forHTTPHeaderField: "Accept")
     request.setValue("no-store", forHTTPHeaderField: "Cache-Control")
@@ -919,6 +964,7 @@ private final class QAMobileAuth: NSObject, UIImagePickerControllerDelegate, UIN
     if let owner=sessionOwner {request.setValue(owner,forHTTPHeaderField:"X-Velnox-Session-Owner")}
     if let owner=supportOwner {request.setValue(owner,forHTTPHeaderField:"X-Velnox-Support-Owner")}
     if let owner=reorderOwner {request.setValue(owner,forHTTPHeaderField:"X-Velnox-Reorder-Owner")}
+    if let owner=personalizationOwner {request.setValue(owner,forHTTPHeaderField:"X-Velnox-Personalization-Owner")}
     if let owner=chatOwner { request.setValue(owner,forHTTPHeaderField:"X-Velnox-Chat-Owner") }
     if let owner=wishlistOwner { request.setValue(owner,forHTTPHeaderField:"X-Velnox-Wishlist-Owner") }
     request.httpMethod = method ?? (route == "provisional/logout" ? "POST" : body == nil ? "GET" : "POST")

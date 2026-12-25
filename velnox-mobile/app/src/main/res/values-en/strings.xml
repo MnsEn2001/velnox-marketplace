@@ -791,4 +791,16 @@
     <string name="reorder_added">Added %1$d units to cart.</string>
     <string name="reorder_view_cart">View cart</string>
     <string name="reorder_unavailable">Items, options, stock or cart limits changed. No items were added.</string>
+    <string name="personalization_title">Recommendations and privacy</string>
+    <string name="personalization_sign_in">Sign in to manage recommendations</string>
+    <string name="personalization_explanation">Off by default. Uses only product views from the last 30 days to recommend products. No address, payment or search data. Disable or clear history any time.</string>
+    <string name="personalization_enabled">Personalized recommendations enabled</string>
+    <string name="personalization_disabled">Personalized recommendations disabled</string>
+    <string name="personalization_enable">Enable recommendations</string>
+    <string name="personalization_disable">Disable and clear history</string>
+    <string name="personalization_clear">Clear view history</string>
+    <string name="personalization_unavailable">Unable to read preferences</string>
+    <string name="personalization_recent">Recent views</string>
+    <string name="personalization_empty">No recent views</string>
+    <string name="personalization_recommendations">Personalized products</string>
 </resources>

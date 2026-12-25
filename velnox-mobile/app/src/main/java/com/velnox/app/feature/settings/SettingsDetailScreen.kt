@@ -56,6 +56,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
+import com.velnox.app.feature.personalization.PersonalizationSettingsPage
 import com.velnox.app.R
 import com.velnox.app.BuildConfig
 import com.velnox.app.VelnoxApplication
@@ -113,6 +114,7 @@ fun SettingsDetailScreen(
         SettingsPage.Language -> stringResource(R.string.settings_language_title)
         SettingsPage.Appearance -> stringResource(R.string.settings_appearance_title)
         SettingsPage.Notifications -> stringResource(R.string.settings_notifications_title)
+        SettingsPage.Personalization -> stringResource(R.string.personalization_title)
         SettingsPage.Password -> stringResource(R.string.settings_password_title)
         SettingsPage.Security -> stringResource(R.string.settings_security_title)
         SettingsPage.HelpCenter -> stringResource(R.string.settings_help_center_title)
@@ -130,6 +132,7 @@ fun SettingsDetailScreen(
             SettingsPage.Language -> LanguagePage()
             SettingsPage.Appearance -> AppearancePage()
             SettingsPage.Notifications -> NotificationsPage()
+            SettingsPage.Personalization -> PersonalizationSettingsPage()
             SettingsPage.Password -> PasswordPage()
             SettingsPage.Security -> SecurityPage()
             SettingsPage.HelpCenter -> HelpCenterPage()

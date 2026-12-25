@@ -101,6 +101,7 @@ import androidx.compose.ui.platform.LocalConfiguration
 import coil.compose.AsyncImage
 import com.velnox.app.VelnoxApplication
 import com.velnox.app.core.session.LocalSession
+import com.velnox.app.feature.personalization.PersonalizedProducts
 import com.velnox.app.core.catalog.CatalogCategory
 import com.velnox.app.core.catalog.CatalogPage
 import com.velnox.app.core.catalog.CatalogProduct
@@ -246,6 +247,7 @@ fun HomeScreen(
                     .fillMaxHeight(),
                 contentPadding = PaddingValues(bottom = VelnoxSpacing.xxl),
             ) {
+                if (!isSearching) item(key="personalized-products"){PersonalizedProducts(onOpenProduct)}
                 if (isSearching) {
                     item(key = "search-header", contentType = "section") {
                         Text(
