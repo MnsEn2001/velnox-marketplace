@@ -596,6 +596,7 @@
     <string name="notifications_tab_promotions">โปรโมชั่น</string>
     <string name="notifications_tab_system">ระบบ</string>
     <string name="notifications_mark_all_read">อ่านทั้งหมดแล้ว</string>
+    <string name="notifications_clear_confirm">ลบการแจ้งเตือนออกจากกล่องของคุณเท่านั้น ไม่ลบคำสั่งซื้อหรือข้อความ</string>
     <string name="notifications_clear_all">ล้างการแจ้งเตือนทั้งหมด</string>
     <string name="notifications_empty_filter">ไม่มีการแจ้งเตือนในหมวดหมู่นี้</string>
     <string name="search_recent_title">ประวัติการค้นหา</string>

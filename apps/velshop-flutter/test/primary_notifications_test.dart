@@ -14,7 +14,7 @@ void main() {
       'owner-bound notifications read and dismiss after bridge confirmation',
       (tester) async {
     final ops = <String>[];
-    var read = false, visible = true, wrong = false;
+    var read = false, visible = true, wrong = false, malformed = false;
     messenger.setMockMethodCallHandler(MobileAuth.channel, (call) async {
       final args = Map<String, dynamic>.from(call.arguments as Map);
       expect(args['ownerId'], owner);
@@ -27,10 +27,10 @@ void main() {
           'items': [
             if (visible)
               {
-                'id': event,
+                'id': malformed ? 'invalid' : event,
                 'type': 'chat',
                 'title': 'New message',
-                'message': 'Activity',
+                'message': null,
                 'isRead': read,
                 'link': 'messages'
               }
@@ -47,6 +47,7 @@ void main() {
         const MaterialApp(home: PrimaryNotificationsScreen(ownerId: owner)));
     await tester.pumpAndSettle();
     expect(find.text('New message'), findsOneWidget);
+    expect(find.text('null'), findsNothing);
     await tester.tap(find.byTooltip('อ่านทั้งหมด'));
     await tester.pumpAndSettle();
     expect(read, true);
@@ -66,5 +67,14 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('New message'), findsNothing);
     expect(find.text('โหลดการแจ้งเตือนไม่ได้ กรุณาลองใหม่'), findsOneWidget);
+    wrong = false;
+    malformed = true;
+    await tester.tap(find.text('ลองใหม่'));
+    await tester.pumpAndSettle();
+    expect(find.text('New message'), findsNothing);
+    malformed = false;
+    await tester.tap(find.text('ลองใหม่'));
+    await tester.pumpAndSettle();
+    expect(find.text('New message'), findsOneWidget);
   });
 }

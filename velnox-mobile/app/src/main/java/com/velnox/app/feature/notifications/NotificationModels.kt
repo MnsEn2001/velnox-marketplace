@@ -43,6 +43,14 @@ class NotificationsState(
     val primary:Boolean=false,
 ) {
     private var generation=0L
+    var busy by mutableStateOf(false)
+        private set
+
+    private suspend fun serialized(block:suspend ()->CustomerResult<Unit>):CustomerResult<Unit>{
+        if(busy)return CustomerResult.Failed(com.velnox.app.core.customer.CustomerError.Rejected)
+        busy=true
+        return try{block()}finally{busy=false}
+    }
     private val _items = mutableStateListOf<AppNotification>().apply {
         addAll(initialItems)
     }
@@ -68,14 +76,14 @@ class NotificationsState(
     suspend fun load(
         repository: CustomerRepository,
         nowMillis: Long = System.currentTimeMillis(),
-    ): CustomerResult<Unit> {
+    ): CustomerResult<Unit> = serialized {
         val cycle=++generation
         status=LoadStatus.Loading
         if(primary)_items.clear()
-        val fence=repository.captureFence(ownerId,primary) ?: run {status=LoadStatus.Failed;return CustomerResult.Failed(com.velnox.app.core.customer.CustomerError.Unauthorized)}
+        val fence=repository.captureFence(ownerId,primary) ?: run {status=LoadStatus.Failed;return@serialized CustomerResult.Failed(com.velnox.app.core.customer.CustomerError.Unauthorized)}
         val result=repository.callScoped(fence){api,token->api.notifications(token)}
-        if(cycle!=generation||!repository.isCurrent(fence))return CustomerResult.Failed(com.velnox.app.core.customer.CustomerError.Unauthorized)
-        return when (result) {
+        if(cycle!=generation||!repository.isCurrent(fence))return@serialized CustomerResult.Failed(com.velnox.app.core.customer.CustomerError.Unauthorized)
+        return@serialized when (result) {
             is CustomerResult.Ok -> {
                 _items.clear()
                 _items.addAll(result.value.map { it.toAppNotification(nowMillis) })
@@ -94,42 +102,44 @@ class NotificationsState(
     suspend fun markAsReadRemote(
         repository: CustomerRepository,
         id: String,
-    ): CustomerResult<Unit> {
+    ): CustomerResult<Unit> = serialized {
         val current = _items.firstOrNull { it.id == id }
-        if (current != null && !current.unread && !primary) return CustomerResult.Ok(Unit)
+        if (current != null && !current.unread && !primary) return@serialized CustomerResult.Ok(Unit)
         val cycle=generation
-        val fence=repository.captureFence(ownerId,primary) ?: return CustomerResult.Failed(com.velnox.app.core.customer.CustomerError.Unauthorized)
+        val fence=repository.captureFence(ownerId,primary) ?: return@serialized CustomerResult.Failed(com.velnox.app.core.customer.CustomerError.Unauthorized)
         val result=repository.callScoped(fence){api,token->api.markNotificationRead(token,id)}
-        if(cycle!=generation||!repository.isCurrent(fence))return CustomerResult.Failed(com.velnox.app.core.customer.CustomerError.Unauthorized)
+        if(cycle!=generation||!repository.isCurrent(fence))return@serialized CustomerResult.Failed(com.velnox.app.core.customer.CustomerError.Unauthorized)
         if(result is CustomerResult.Failed){status=LoadStatus.Failed}
         if (result is CustomerResult.Ok) {
             markAsRead(id)
+            status=LoadStatus.Ready
         }
-        return result
+        return@serialized result
     }
 
     /** Mark all notifications read via `PUT /api/customer/notifications/read-all`. */
-    suspend fun markAllAsReadRemote(repository: CustomerRepository): CustomerResult<Unit> {
-        if (unreadCount == 0) return CustomerResult.Ok(Unit)
+    suspend fun markAllAsReadRemote(repository: CustomerRepository): CustomerResult<Unit> = serialized {
+        if (unreadCount == 0 && !primary) return@serialized CustomerResult.Ok(Unit)
         val cycle=generation
-        val fence=repository.captureFence(ownerId,primary) ?: return CustomerResult.Failed(com.velnox.app.core.customer.CustomerError.Unauthorized)
+        val fence=repository.captureFence(ownerId,primary) ?: return@serialized CustomerResult.Failed(com.velnox.app.core.customer.CustomerError.Unauthorized)
         val result=repository.callScoped(fence){api,token->api.markAllNotificationsRead(token)}
-        if(cycle!=generation||!repository.isCurrent(fence))return CustomerResult.Failed(com.velnox.app.core.customer.CustomerError.Unauthorized)
+        if(cycle!=generation||!repository.isCurrent(fence))return@serialized CustomerResult.Failed(com.velnox.app.core.customer.CustomerError.Unauthorized)
         if(result is CustomerResult.Failed){status=LoadStatus.Failed}
         if (result is CustomerResult.Ok) {
             markAllAsRead()
+            status=LoadStatus.Ready
         }
-        return result
+        return@serialized result
     }
 
-    suspend fun dismissRemote(repository:CustomerRepository,id:String?=null):CustomerResult<Unit>{
-        if(!primary){if(id==null)clearAll() else deleteNotification(id);return CustomerResult.Ok(Unit)}
+    suspend fun dismissRemote(repository:CustomerRepository,id:String?=null):CustomerResult<Unit> = serialized {
+        if(!primary){if(id==null)clearAll() else deleteNotification(id);return@serialized CustomerResult.Ok(Unit)}
         val cycle=generation
-        val fence=repository.captureFence(ownerId,true) ?: return CustomerResult.Failed(com.velnox.app.core.customer.CustomerError.Unauthorized)
+        val fence=repository.captureFence(ownerId,true) ?: return@serialized CustomerResult.Failed(com.velnox.app.core.customer.CustomerError.Unauthorized)
         val result=repository.callScoped(fence){api,token->if(id==null)api.dismissAllNotifications(token)else api.dismissNotification(token,id)}
-        if(cycle!=generation||!repository.isCurrent(fence))return CustomerResult.Failed(com.velnox.app.core.customer.CustomerError.Unauthorized)
-        if(result is CustomerResult.Ok){if(id==null)clearAll()else deleteNotification(id)}else status=LoadStatus.Failed
-        return result
+        if(cycle!=generation||!repository.isCurrent(fence))return@serialized CustomerResult.Failed(com.velnox.app.core.customer.CustomerError.Unauthorized)
+        if(result is CustomerResult.Ok){if(id==null)clearAll()else deleteNotification(id);status=LoadStatus.Ready}else status=LoadStatus.Failed
+        return@serialized result
     }
 
     fun markAsRead(id: String) {

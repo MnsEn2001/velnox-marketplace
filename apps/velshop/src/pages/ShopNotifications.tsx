@@ -17,11 +17,13 @@ import {
   RotateCcw,
   Sparkles,
   Truck,
+  Trash2,
   type LucideIcon,
 } from "lucide-react";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import {useAuth} from "@velnox/shared/hooks/use-auth";
 import {useNavigate} from "react-router";
+import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@velnox/shared/components/ui/alert-dialog";
 import { toast } from "@velnox/shared/lib/flash-toast";
 
 interface NotificationRow {
@@ -56,57 +58,67 @@ function ShopNotificationsOwner({owner}:{owner?:string}) {
   const markRead = useAction(api.customer.markNotificationReadAction);
   const markAll = useAction(api.customer.markAllNotificationsRead);
 
+  const dismiss = useAction(api.customer.dismissPrimaryNotification);
+  const dismissAll = useAction(api.customer.dismissAllPrimaryNotifications);
   const [items, setItems] = useState<NotificationRow[] | null>(null);
   const [serverUnread,setServerUnread]=useState<number|null>(null);
-  const [busyId, setBusyId] = useState<string | null>(null);
-  /** A failed load must never render as "all caught up". */
+  const [busy, setBusy] = useState(false);
   const [error, setError] = useState(false);
-
+  const [confirmClear,setConfirmClear]=useState(false);
+  const active=useRef(false);
+  const flight=useRef(false);
   const load = useCallback(async () => {
+    if(!active.current)return false;
     setError(false);
     try {
       const res = await myNotifications(owner?{expectedOwner:owner}:undefined);
       if(!Array.isArray(res.items))throw Error("Notifications unavailable");
+      if(!active.current)return false;
       setItems(res.items as NotificationRow[]);
       setServerUnread(Number.isSafeInteger(res.unreadCount)&&res.unreadCount>=0?res.unreadCount:null);
-    } catch (err) {
-      console.error("Load notifications error:", err);
-      setItems(null);setServerUnread(null);setError(true);
+      return true;
+    } catch {
+      if(active.current){setItems(null);setServerUnread(null);setError(true);}
+      return false;
     }
   }, [myNotifications,owner]);
 
+  const run = useCallback(async (work:()=>Promise<void>)=>{
+    if(flight.current||!active.current)return;
+    flight.current=true;setBusy(true);
+    try{await work();}
+    finally{flight.current=false;if(active.current)setBusy(false);}
+  },[]);
   useEffect(() => {
-    void load();
-  }, [load]);
+    active.current=true;
+    void run(async()=>{await load();});
+    return ()=>{active.current=false;};
+  }, [load,run]);
 
   const unread = serverUnread??items?.filter((n) => !n.isRead).length??0;
-
-  const handleRead = async (n: NotificationRow) => {
-    if(busyId)return;
-    const open=()=>{if(owner&&n.link==="messages")navigate("/chat");else if(owner&&/^order:[a-f0-9-]{36}$/.test(n.link??""))navigate("/orders/"+n.link!.slice(6));};
-    if (n.isRead){open();return;}
-    setBusyId(n.id);
-    try {
-      await markRead({ notificationId: n.id,...(owner?{expectedOwner:owner}:{}) });
-      setItems((prev) => prev?.map((x) => (x.id === n.id ? { ...x, isRead: true } : x)) ?? null);
-      setServerUnread(n=>n===null?null:Math.max(0,n-1));open();
-    } catch (err) {
-      console.error("Mark read error:", err);
-    } finally {
-      setBusyId(null);
-    }
+  const open = (n:NotificationRow)=>{
+    if(!active.current)return;
+    if(owner&&n.link==="messages")navigate("/chat");
+    else if(owner&&/^order:[a-f0-9-]{36}$/.test(n.link??""))navigate("/orders/"+n.link!.slice(6));
   };
-
-  const handleMarkAll = async () => {
-    try {
-      await markAll(owner?{expectedOwner:owner}:undefined);
-      setItems((prev) => prev?.map((x) => ({ ...x, isRead: true })) ?? null);setServerUnread(0);
-      toast.success(t("notifications.markAllSuccess"));
-    } catch (err) {
-      console.error("Mark all error:", err);
-      toast.error(t("notifications.markAllFailed"));
+  const change = (action:"read"|"readAll"|"dismiss"|"dismissAll",n?:NotificationRow)=>run(async()=>{
+    try{
+      const args=owner?{expectedOwner:owner}:{};
+      let res: any;
+      if(action==="read"&&n){if(n.isRead){open(n);return;}res=await markRead({...args,notificationId:n.id});}
+      else if(action==="readAll")res=await markAll(args);
+      else if(action==="dismiss"&&owner&&n)res=await dismiss({...args,notificationId:n.id});
+      else if(action==="dismissAll"&&owner)res=await dismissAll(args);
+      else return;
+      if(!active.current)return;
+      if(owner&&res?.updated!==true)throw Error("Notification update unavailable");
+      if(!await load()||!active.current){if(active.current)toast.error(t("notifications.markAllFailed"));return;}
+      if(action==="read"&&n)open(n);
+      if(action==="readAll")toast.success(t("notifications.markAllSuccess"));
+    }catch{
+      if(active.current)toast.error(t("notifications.markAllFailed"));
     }
-  };
+  });
 
   return (
     <div className="min-h-screen bg-background text-slate-900">
@@ -124,12 +136,11 @@ function ShopNotificationsOwner({owner}:{owner?:string}) {
               {error?t("common.error"):items===null?t("common.loading"):unread > 0 ? t("notifications.unread", { count: unread }) : t("notifications.allRead")}
             </p>
           </div>
-          {unread > 0 && (
-            <Button variant="outline" size="sm" className="gap-1.5 border-slate-200 text-slate-600" onClick={() => void handleMarkAll()}>
-              <CheckCheck className="size-3.5" />
-              {t("notifications.markAll")}
-            </Button>
-          )}
+          <div className="flex flex-wrap gap-2">
+            <Button variant="outline" size="sm" disabled={busy} aria-label={t("notifications.refresh")} onClick={()=>void run(async()=>{await load();})}><RefreshCw className="size-4"/></Button>
+            {unread>0&&<Button variant="outline" size="sm" disabled={busy} className="gap-1.5 border-slate-200 text-slate-600" onClick={()=>void change("readAll")}><CheckCheck className="size-3.5"/>{t("notifications.markAll")}</Button>}
+            {owner&&!!items?.length&&<Button variant="outline" size="sm" disabled={busy} className="gap-1.5" onClick={()=>setConfirmClear(true)}><Trash2 className="size-3.5"/>{t("notifications.clearAll")}</Button>}
+          </div>
         </div>
 
         {error && (items?.length ?? 0) === 0 ? (
@@ -139,7 +150,7 @@ function ShopNotificationsOwner({owner}:{owner?:string}) {
             </span>
             <h2 className="mt-5 text-lg font-semibold text-slate-900">{t("common.error")}</h2>
             <p className="mt-1.5 max-w-sm text-sm leading-6 text-slate-500">{t("notifications.emptyDesc")}</p>
-            <Button className="mt-6 gap-1.5 bg-slate-900 text-white hover:bg-slate-800" onClick={() => void load()}>
+            <Button className="mt-6 gap-1.5 bg-slate-900 text-white hover:bg-slate-800" disabled={busy} onClick={() => void run(async()=>{await load();})}>
               <RefreshCw className="size-4" />
               {t("common.retry")}
             </Button>
@@ -163,12 +174,12 @@ function ShopNotificationsOwner({owner}:{owner?:string}) {
             {items.map((n) => {
               const Icon = TYPE_ICONS[n.type] ?? BellRing;
               return (
+                <div key={n.id} className="flex items-stretch gap-2">
                 <button
-                  key={n.id}
                   type="button"
-                  onClick={() => void handleRead(n)}
-                  disabled={busyId === n.id}
-                  className={`flex w-full items-start gap-3 rounded-xl border p-4 text-left transition-colors ${
+                  onClick={() => void change("read",n)}
+                  disabled={busy}
+                  className={`flex min-w-0 flex-1 items-start gap-3 rounded-xl border p-4 text-left transition-colors ${
                     n.isRead ? "border-slate-200 bg-white" : "border-brand/30 bg-[#F0FDF9]"
                   } ${!n.isRead ? "hover:border-brand/50" : ""}`}
                 >
@@ -188,12 +199,20 @@ function ShopNotificationsOwner({owner}:{owner?:string}) {
                     <span className="mt-1 block text-2xs text-slate-400">{formatIsoDateTime(n.createdAt)}</span>
                   </span>
                 </button>
+                {owner&&<Button variant="ghost" size="icon" disabled={busy} aria-label={t("notifications.dismiss")} onClick={()=>void change("dismiss",n)}><Trash2 className="size-4"/></Button>}
+                </div>
               );
             })}
           </div>
         )}
       </main>
 
+      <AlertDialog open={confirmClear} onOpenChange={setConfirmClear}>
+        <AlertDialogContent>
+          <AlertDialogHeader><AlertDialogTitle>{t("notifications.clearAll")}</AlertDialogTitle><AlertDialogDescription>{t("notifications.clearConfirm")}</AlertDialogDescription></AlertDialogHeader>
+          <AlertDialogFooter><AlertDialogCancel>{t("common.cancel")}</AlertDialogCancel><AlertDialogAction disabled={busy} onClick={()=>void change("dismissAll")}>{t("notifications.clearAll")}</AlertDialogAction></AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
       <ShopFooter />
     </div>
   );

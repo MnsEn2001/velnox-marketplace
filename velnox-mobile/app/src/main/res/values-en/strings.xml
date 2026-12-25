@@ -596,6 +596,7 @@
     <string name="notifications_tab_promotions">Promotions</string>
     <string name="notifications_tab_system">System</string>
     <string name="notifications_mark_all_read">Mark all read</string>
+    <string name="notifications_clear_confirm">Removes notifications from your inbox, not your orders or messages.</string>
     <string name="notifications_clear_all">Clear all notifications</string>
     <string name="notifications_empty_filter">No notifications in this category</string>
     <string name="search_recent_title">Recent Searches</string>

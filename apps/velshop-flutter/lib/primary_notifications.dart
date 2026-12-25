@@ -39,8 +39,21 @@ class _PrimaryNotificationsState extends State<PrimaryNotificationsScreen> {
       final items = response['items'];
       if (items is! List || items.length > 100)
         throw const FormatException('Invalid notifications');
-      final next =
-          items.map((e) => Map<String, dynamic>.from(e as Map)).toList();
+      final next = items.map((e) {
+        final row = Map<String, dynamic>.from(e as Map);
+        if (row['id'] is! String ||
+            !RegExp(r'^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$')
+                .hasMatch(row['id'] as String) ||
+            row['title'] is! String ||
+            row['isRead'] is! bool ||
+            (row['message'] != null && row['message'] is! String)) {
+          throw const FormatException('Invalid notification');
+        }
+        return row;
+      }).toList();
+      if (next.map((r) => r['id']).toSet().length != next.length) {
+        throw const FormatException('Duplicate notifications');
+      }
       if (mounted) setState(() => rows = next);
     } catch (_) {
       if (mounted)
@@ -94,6 +107,7 @@ class _PrimaryNotificationsState extends State<PrimaryNotificationsScreen> {
         context: context,
         builder: (c) => AlertDialog(
                 title: const Text('ล้างการแจ้งเตือนทั้งหมด?'),
+                content: const Text('ลบการแจ้งเตือนเท่านั้น ไม่ลบคำสั่งซื้อหรือข้อความ'),
                 actions: [
                   TextButton(
                       onPressed: () => Navigator.pop(c, false),
@@ -126,7 +140,13 @@ class _PrimaryNotificationsState extends State<PrimaryNotificationsScreen> {
       body: Column(children: [
         if (busy) const LinearProgressIndicator(),
         if (error != null)
-          Padding(padding: const EdgeInsets.all(16), child: Text(error!)),
+          Padding(
+              padding: const EdgeInsets.all(16),
+              child: Column(children: [
+                Text(error!),
+                TextButton(onPressed: busy ? null : load,
+                    child: const Text('ลองใหม่'))
+              ])),
         if (!busy && error == null && rows.isEmpty)
           const Padding(
               padding: EdgeInsets.all(24), child: Text('ยังไม่มีการแจ้งเตือน')),
@@ -147,7 +167,7 @@ class _PrimaryNotificationsState extends State<PrimaryNotificationsScreen> {
                           style: TextStyle(
                               fontWeight:
                                   read ? FontWeight.normal : FontWeight.bold)),
-                      subtitle: Text(item['message'].toString()),
+                      subtitle: item['message'] is String ? Text(item['message'] as String) : null,
                       onTap: busy ? null : () => open(item),
                       trailing: IconButton(
                           tooltip: 'ลบการแจ้งเตือน',
