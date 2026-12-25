@@ -75,6 +75,9 @@ private final class QAMobileAuth: NSObject, UIImagePickerControllerDelegate, UIN
     case "login", "register":
       guard let args = call.arguments as? [String: String] else { unavailable(result); return }
       authenticate(call.method, args: args, result: result)
+    case "primaryReorder":
+      guard let args=call.arguments as? [String:String] else {unavailable(result);return}
+      primaryReorder(args,result:result)
     case "customerSupport":
       guard let args=call.arguments as? [String:String] else {unavailable(result);return}
       customerSupport(args,result:result)
@@ -131,6 +134,33 @@ private final class QAMobileAuth: NSObject, UIImagePickerControllerDelegate, UIN
         result(nil)
       }
     default: result(FlutterMethodNotImplemented)
+    }
+  }
+
+  private func primaryReorder(_ args:[String:String],result:@escaping FlutterResult){
+    func valid(_ v:String)->Bool{v.range(of:"^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$",options:.regularExpression) != nil}
+    guard !busy,let token=tokens,token.provisional,token.expiresAt>Date(),args.count==3,
+      let owner=args["owner"],valid(owner),let order=args["orderId"],valid(order),let client=args["requestId"],valid(client) else {unavailable(result);return}
+    busy=true
+    request("provisional/me",body:nil,bearer:token.access){status,data in
+      guard self.tokens?.access==token.access,status==200,self.parseProvisionalUser(data?["user"] as? [String:Any])?["id"]==owner else{
+        self.busy=false;if status==401 && self.tokens?.access==token.access{self.tokens=nil}
+        result(FlutterError(code:"ACCOUNT_CHANGED",message:nil,details:nil));return
+      }
+      self.request("provisional/reorder",body:["orderId":order,"requestId":client],bearer:token.access,reorderOwner:owner){status,data in
+        self.busy=false
+        guard self.tokens?.access==token.access else{result(FlutterError(code:"ACCOUNT_CHANGED",message:nil,details:nil));return}
+        if status==401||status==403{result(FlutterError(code:"ACCOUNT_CHANGED",message:nil,details:nil));return}
+        if status != 200{
+          let code=data?["errorCode"] as? String ?? ""
+          result(FlutterError(code:["PRODUCT_UNAVAILABLE","STOCK_UNAVAILABLE","CART_CHANGED","CART_LIMIT"].contains(code) ? "CART_UNAVAILABLE":"UNAVAILABLE",message:nil,details:nil));return
+        }
+        guard let d=data,d["owner"] as? String==owner,d["orderId"] as? String==order,d["requestId"] as? String==client,self.exactBool(d["cartOnly"],true),
+          let applied=d["alreadyApplied"] as? NSNumber,CFGetTypeID(applied)==CFBooleanGetTypeID(),
+          let lines=d["addedLines"] as? NSNumber,CFGetTypeID(lines) != CFBooleanGetTypeID(),lines.doubleValue==Double(lines.intValue),(1...100).contains(lines.intValue),
+          let units=d["addedUnits"] as? NSNumber,CFGetTypeID(units) != CFBooleanGetTypeID(),units.doubleValue==Double(units.intValue),(lines.intValue...(lines.intValue*99)).contains(units.intValue) else{self.unavailable(result);return}
+        result(["owner":owner,"orderId":order,"requestId":client,"cartOnly":true,"alreadyApplied":applied.boolValue,"addedLines":lines.intValue,"addedUnits":units.intValue])
+      }
     }
   }
 
@@ -877,7 +907,7 @@ private final class QAMobileAuth: NSObject, UIImagePickerControllerDelegate, UIN
     return Tokens(access: access, refresh: refresh, provisional: false, expiresAt: Date().addingTimeInterval(Double(expires)))
   }
 
-  @discardableResult private func request(_ route: String, body: [String: Any]?, bearer: String?, method: String? = nil, wishlistOwner:String? = nil, testPurchaseOwner:String? = nil, chatOwner:String? = nil, profileOwner:String? = nil, commerceOwner:String? = nil, passwordOwner:String? = nil, sessionOwner:String? = nil, supportOwner:String? = nil, completion: @escaping (Int, [String: Any]?) -> Void) -> URLSessionDataTask? {
+  @discardableResult private func request(_ route: String, body: [String: Any]?, bearer: String?, method: String? = nil, wishlistOwner:String? = nil, testPurchaseOwner:String? = nil, chatOwner:String? = nil, profileOwner:String? = nil, commerceOwner:String? = nil, passwordOwner:String? = nil, sessionOwner:String? = nil, supportOwner:String? = nil, reorderOwner:String? = nil, completion: @escaping (Int, [String: Any]?) -> Void) -> URLSessionDataTask? {
     var request = URLRequest(url: URL(string: "https://velshop.pages.dev/api/mobile-auth/" + route)!)
     request.setValue("application/json", forHTTPHeaderField: "Accept")
     request.setValue("no-store", forHTTPHeaderField: "Cache-Control")
@@ -888,6 +918,7 @@ private final class QAMobileAuth: NSObject, UIImagePickerControllerDelegate, UIN
     if let owner=passwordOwner {request.setValue(owner,forHTTPHeaderField:"X-Velnox-Password-Owner")}
     if let owner=sessionOwner {request.setValue(owner,forHTTPHeaderField:"X-Velnox-Session-Owner")}
     if let owner=supportOwner {request.setValue(owner,forHTTPHeaderField:"X-Velnox-Support-Owner")}
+    if let owner=reorderOwner {request.setValue(owner,forHTTPHeaderField:"X-Velnox-Reorder-Owner")}
     if let owner=chatOwner { request.setValue(owner,forHTTPHeaderField:"X-Velnox-Chat-Owner") }
     if let owner=wishlistOwner { request.setValue(owner,forHTTPHeaderField:"X-Velnox-Wishlist-Owner") }
     request.httpMethod = method ?? (route == "provisional/logout" ? "POST" : body == nil ? "GET" : "POST")

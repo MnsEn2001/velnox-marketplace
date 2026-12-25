@@ -13,6 +13,13 @@ class MobileAuth {
           'register', {'name': name, 'email': email, 'password': password}) ??
       false;
   Future<Map<String, String>?> account() => _user('account');
+  Future<Map<String, dynamic>?> reorder(
+          String owner, String orderId, String requestId) =>
+      channel.invokeMapMethod<String, dynamic>('primaryReorder', {
+        'owner': owner,
+        'orderId': orderId,
+        'requestId': requestId,
+      });
   Future<Map<String, dynamic>?> customerSupport(String owner,
           [Map<String, String>? action]) =>
       channel.invokeMapMethod<String, dynamic>(

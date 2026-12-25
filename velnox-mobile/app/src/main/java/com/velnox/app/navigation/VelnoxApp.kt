@@ -1007,7 +1007,7 @@ private fun VelnoxNavHost(
                                 } else if (overlay.startsWith("order:")) {
                                     if(BuildConfig.PRIMARY_MARKETPLACE_MODE){
                                         val owner=sessionState.user?.takeIf{it.accountType=="marketplace"}?.id
-                                        if(owner!=null)PrimaryOrderDetailReadScreen(owner,overlay.removePrefix("order:"),::popOverlay)
+                                        if(owner!=null)PrimaryOrderDetailReadScreen(owner,overlay.removePrefix("order:"),::popOverlay,{closeOverlay();requestTab(AppTab.Cart)})
                                     }else OrderDetailScreen(
                                         orderId = overlay.removePrefix("order:"),
                                         cartState = cart,
