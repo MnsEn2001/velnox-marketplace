@@ -1,3 +1,4 @@
+import {isPrimaryPersonalizationRequest,primaryPersonalizationGateway} from "../../../packages/shared/cloudflare/primary-personalization-gateway.mjs";
 import {isPrimaryReorderRequest,primaryReorderGateway} from "../../../packages/shared/cloudflare/primary-reorder-gateway.mjs";
 import {isPrimaryCustomerSupportRequest,primaryCustomerSupportGateway} from "../../../packages/shared/cloudflare/primary-customer-support-gateway.mjs";
 import {isPrimaryOrderSupportRequest,primaryOrderSupportGateway} from "../../../packages/shared/cloudflare/primary-order-support-gateway.mjs";
@@ -11,7 +12,7 @@ import {provisionalSandboxGateway} from "../../../packages/shared/cloudflare/pro
 import {provisionalAuthGateway} from "../../../packages/shared/cloudflare/provisional-auth-gateway.mjs";
 // Git-connected Pages uses the repository-root functions directory.
 import {mobileAuthGateway} from "../../../packages/shared/cloudflare/mobile-auth-gateway.mjs";
-export const onRequest = context => isPrimaryReorderRequest(context.request) ? primaryReorderGateway(context) : isPrimaryCustomerSupportRequest(context.request) ? primaryCustomerSupportGateway(context) : isPrimaryOrderSupportRequest(context.request) ? primaryOrderSupportGateway(context) : isPrimaryWishlistRequest(context.request)
+export const onRequest = context => isPrimaryPersonalizationRequest(context.request) ? primaryPersonalizationGateway(context) : isPrimaryReorderRequest(context.request) ? primaryReorderGateway(context) : isPrimaryCustomerSupportRequest(context.request) ? primaryCustomerSupportGateway(context) : isPrimaryOrderSupportRequest(context.request) ? primaryOrderSupportGateway(context) : isPrimaryWishlistRequest(context.request)
   ? primaryWishlistGateway(context) : isPrimaryChatRequest(context.request)
   ? primaryChatGateway(context) : isPrimaryOrderRequest(context.request)
   ? primaryOrderGateway(context) : new URL(context.request.url).pathname.startsWith("/api/mobile-auth/provisional/commerce/checkout/")

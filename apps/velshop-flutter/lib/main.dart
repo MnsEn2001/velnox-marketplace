@@ -1,3 +1,4 @@
+import 'primary_personalization.dart';
 import 'primary_customer_support.dart';
 import 'dart:io';
 import 'package:flutter/material.dart';
@@ -53,6 +54,16 @@ class _MarketState extends State<Market> {
   final query = TextEditingController();
   Future<List<Product>>? pending;
   final _adding = <String>{};
+  String? _personalizedOwner;
+  int _personalizationEpoch = 0;
+  void _refreshPersonalization() {
+    if (mounted)
+      setState(() {
+        _personalizedOwner = null;
+        _personalizationEpoch++;
+      });
+  }
+
   @override
   void initState() {
     super.initState();
@@ -76,10 +87,21 @@ class _MarketState extends State<Market> {
   Widget build(BuildContext context) => Scaffold(
         appBar: AppBar(
           title: const Text('VelShop · ตลาด'),
-          actions: [if (Platform.isIOS) const MobileAccountButton()],
+          actions: [
+            if (Platform.isIOS)
+              MobileAccountButton(onChanged: _refreshPersonalization)
+          ],
         ),
         body: SafeArea(
             child: Column(children: [
+          if (Platform.isIOS)
+            PersonalizedMarketRail(
+                key: ValueKey(_personalizationEpoch),
+                onConsent: (owner) => _personalizedOwner = owner,
+                onSearch: (name) {
+                  query.text = name;
+                  refresh();
+                }),
           if (widget.search != null)
             Padding(
                 padding: const EdgeInsets.all(16),
@@ -139,11 +161,23 @@ class _MarketState extends State<Market> {
                                                   'กรุณาเข้าสู่ระบบก่อน')));
                                       return;
                                     }
+                                    if (_personalizedOwner == account!['id']) {
+                                      try {
+                                        await const MobileAuth()
+                                            .personalization(account['id']!, {
+                                          'action': 'view',
+                                          'productId': product.id
+                                        });
+                                      } catch (_) {
+                                        /* optional personalization never blocks a purchase */
+                                      }
+                                      if (!context.mounted) return;
+                                    }
                                     Navigator.of(context).push(
                                         MaterialPageRoute(
                                             builder: (_) =>
                                                 DeliveryPreviewScreen(
-                                                    ownerId: account!['id']!,
+                                                    ownerId: account['id']!,
                                                     displayLines: [
                                                       CheckoutReviewLine(
                                                           name: product.name,
@@ -327,7 +361,8 @@ class _MarketState extends State<Market> {
 
 /// Account-only QA surface. Existing catalogue and its visual layout stay unchanged.
 class MobileAccountButton extends StatefulWidget {
-  const MobileAccountButton({super.key});
+  const MobileAccountButton({super.key, this.onChanged});
+  final VoidCallback? onChanged;
   @override
   State<MobileAccountButton> createState() => _MobileAccountButtonState();
 }
@@ -357,6 +392,7 @@ class _MobileAccountButtonState extends State<MobileAccountButton> {
         }
         user =
             await auth.login(credentials['email']!, credentials['password']!);
+        if (user != null && mounted) widget.onChanged?.call();
       }
       if (!mounted || user == null) return;
       final signedUser = user;
@@ -435,6 +471,16 @@ class _MobileAccountButtonState extends State<MobileAccountButton> {
               TextButton(
                   onPressed: () {
                     Navigator.pop(dialog, false);
+                    Navigator.of(context)
+                        .push(MaterialPageRoute(
+                            builder: (_) => PersonalizationSettingsScreen(
+                                owner: signedUser['id']!)))
+                        .then((_) => widget.onChanged?.call());
+                  },
+                  child: const Text('การแนะนำและความเป็นส่วนตัว')),
+              TextButton(
+                  onPressed: () {
+                    Navigator.pop(dialog, false);
                     Navigator.of(context).push(MaterialPageRoute(
                         builder: (_) => PrimaryCommerceScreen(
                             addresses: false, ownerId: signedUser['id']!)));
@@ -458,7 +504,10 @@ class _MobileAccountButtonState extends State<MobileAccountButton> {
           ],
         ),
       );
-      if (logout == true) await auth.logout();
+      if (logout == true) {
+        await auth.logout();
+        if (mounted) widget.onChanged?.call();
+      }
     } catch (error) {
       if (mounted)
         ScaffoldMessenger.of(context).showSnackBar(

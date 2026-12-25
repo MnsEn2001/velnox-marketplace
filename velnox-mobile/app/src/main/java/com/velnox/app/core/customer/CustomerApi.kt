@@ -128,6 +128,7 @@ interface CustomerApi {
     suspend fun primaryChatStart(token:String,owner:String,shop:String):CustomerResult<PrimaryChatThread> = CustomerResult.Failed(CustomerError.Server)
     suspend fun primaryChatSend(token:String,owner:String,thread:String,clientId:String,body:String):CustomerResult<PrimaryChatText> = CustomerResult.Failed(CustomerError.Server)
 
+    suspend fun primaryPersonalization(token:String,owner:String,action:String?=null,product:String?=null):CustomerResult<PersonalizationData> = CustomerResult.Failed(CustomerError.Server)
     suspend fun primaryReorder(token:String,owner:String,order:String,request:String):CustomerResult<ReorderReceipt> = CustomerResult.Failed(CustomerError.Server)
     suspend fun primaryCustomerSupport(token:String,owner:String,action:CustomerSupportAction?=null):CustomerResult<List<CustomerSupportTicket>> = CustomerResult.Failed(CustomerError.Server)
 
