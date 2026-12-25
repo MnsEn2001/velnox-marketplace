@@ -7,6 +7,7 @@ import com.velnox.app.core.customer.CustomerResult
 import com.velnox.app.core.customer.FakeCustomerApi
 import com.velnox.app.core.customer.LoadStatus
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.async
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -14,7 +15,7 @@ import org.junit.Test
 
 class NotificationsStateTest {
 
-    private class ServerNotifications(initial: List<CustomerNotification>) : FakeCustomerApi() {
+    private open class ServerNotifications(initial: List<CustomerNotification>) : FakeCustomerApi() {
         val rows = initial.toMutableList()
         var failNext: CustomerError? = null
         var markedIds = mutableListOf<String>()
@@ -149,5 +150,25 @@ class NotificationsStateTest {
         assertTrue(state.load(repository) is CustomerResult.Ok)
         assertTrue(state.dismissRemote(repository,"n1") is CustomerResult.Ok)
         assertTrue(state.items.isEmpty());assertTrue(server.rows.isEmpty())
+    }
+
+    @Test fun primaryInboxPreventsOverlappingActionsAndRecovers()=runBlocking {
+        val started=kotlinx.coroutines.CompletableDeferred<Unit>()
+        val release=kotlinx.coroutines.CompletableDeferred<Unit>()
+        val server=object:ServerNotifications(listOf(CustomerNotification("n1","chat","A","Activity",1L,false,"messages"))){
+            override suspend fun markNotificationRead(token:String,id:String):CustomerResult<Unit>{
+                started.complete(Unit);release.await();return super.markNotificationRead(token,id)
+            }
+        }
+        val repository=CustomerRepository(server,token={"tok"},rejectChangedSession=true,accountOwner={"A"})
+        val state=NotificationsState(ownerId="A",primary=true)
+        assertTrue(state.load(repository) is CustomerResult.Ok)
+        val first=async(start=kotlinx.coroutines.CoroutineStart.UNDISPATCHED){state.markAsReadRemote(repository,"n1")}
+        started.await();assertTrue(state.busy)
+        assertTrue(state.dismissRemote(repository,"n1") is CustomerResult.Failed)
+        assertEquals(1,server.rows.size)
+        release.complete(Unit);assertTrue(first.await() is CustomerResult.Ok);assertFalse(state.busy)
+        assertTrue(state.dismissRemote(repository,"n1") is CustomerResult.Ok)
+        assertTrue(state.items.isEmpty())
     }
 }

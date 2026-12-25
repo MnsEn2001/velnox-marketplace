@@ -50,6 +50,7 @@ describe("Database Migration Engine Unit Tests", () => {
     const files = await Migrator.readMigrationFiles(MIGRATIONS_DIR);
     const mockDb: DbQueryable = {
       async query(sql: string) {
+        if (sql.startsWith("SELECT to_regclass")) return {rows:[{present:true}]};
         if (sql.includes("SELECT id, name, checksum")) {
           return {
             rows: [
@@ -76,6 +77,7 @@ describe("Database Migration Engine Unit Tests", () => {
     const files = await Migrator.readMigrationFiles(MIGRATIONS_DIR);
     const mockDb: DbQueryable = {
       async query(sql: string) {
+        if (sql.startsWith("SELECT to_regclass")) return {rows:[{present:true}]};
         if (sql.includes("SELECT id, name, checksum")) {
           return {
             rows: [
@@ -104,6 +106,7 @@ describe("Database Migration Engine Unit Tests", () => {
     const mockDb: DbQueryable = {
       async query(sql: string) {
         executed.push(sql.trim());
+        if (sql.startsWith("SELECT to_regclass")) return {rows:[{present:true}]};
         if (sql.includes("SELECT id, name, checksum")) {
           return { rows: [] };
         }
@@ -122,6 +125,7 @@ describe("Database Migration Engine Unit Tests", () => {
     let rolledBack = false;
     const mockDb: DbQueryable = {
       async query(sql: string) {
+        if (sql.startsWith("SELECT to_regclass")) return {rows:[{present:true}]};
         if (sql.includes("SELECT id, name, checksum")) {
           return { rows: [] };
         }
@@ -141,5 +145,21 @@ describe("Database Migration Engine Unit Tests", () => {
       /Failed to apply migration '0001_initial_schema.sql'/,
     );
     assert.equal(rolledBack, true);
+  });
+
+  it("does not create a ledger during an empty read-only plan", async () => {
+    const executed: string[] = [];
+    const db: DbQueryable = {async query(sql) {executed.push(sql);return {rows:[{present:false}]};}};
+    const plan=await Migrator.planMigrations(MIGRATIONS_DIR,db);
+    assert.equal(plan.pending.length,1);
+    assert.equal(executed.length,1);
+    assert.match(executed[0],/^SELECT /);
+  });
+  it("rejects ledger records from a foreign migration lineage",async()=>{
+    const db: DbQueryable={async query(sql) {
+      if(sql.startsWith("SELECT to_regclass")) return {rows:[{present:true}]};
+      return {rows:[{id:1,name:"unknown.sql",checksum:"x"}]};
+    }};
+    await assert.rejects(()=>Migrator.planMigrations(MIGRATIONS_DIR,db),/Unexpected migration ledger entry/);
   });
 });

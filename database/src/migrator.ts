@@ -34,7 +34,7 @@ export class MigrationTamperedError extends Error {
 export class Migrator {
   public static async ensureMigrationTable(db: DbQueryable): Promise<void> {
     const ddl = `
-      CREATE TABLE IF NOT EXISTS _velnox_migrations (
+      CREATE TABLE IF NOT EXISTS public._velnox_migrations (
         id SERIAL PRIMARY KEY,
         name VARCHAR(255) UNIQUE NOT NULL,
         checksum VARCHAR(64) NOT NULL,
@@ -46,9 +46,10 @@ export class Migrator {
   }
 
   public static async getAppliedMigrations(db: DbQueryable): Promise<MigrationRecord[]> {
-    await this.ensureMigrationTable(db);
+    const ledger = await db.query("SELECT to_regclass('public._velnox_migrations') IS NOT NULL AS present");
+    if (ledger.rows[0]?.present !== true) return [];
     const res = await db.query(
-      `SELECT id, name, checksum, executed_at, execution_time_ms FROM _velnox_migrations ORDER BY id ASC`,
+      `SELECT id, name, checksum, executed_at, execution_time_ms FROM public._velnox_migrations ORDER BY id ASC`,
     );
     return res.rows.map((row: any) => ({
       id: Number(row.id),
@@ -94,6 +95,10 @@ export class Migrator {
       appliedMap.set(record.name, record);
     }
 
+    const known = new Set(files.map(file => file.name));
+    for (const record of applied) {
+      if (!known.has(record.name)) throw new Error("Unexpected migration ledger entry; verify the schema lineage");
+    }
     const pending: MigrationFile[] = [];
 
     for (const file of files) {
@@ -136,13 +141,14 @@ export class Migrator {
       const start = Date.now();
       try {
         await db.query("BEGIN;");
+        await this.ensureMigrationTable(db);
         await db.query(migration.sql);
 
         const executionTimeMs = Date.now() - start;
         totalExecutionTimeMs += executionTimeMs;
 
         await db.query(
-          `INSERT INTO _velnox_migrations (name, checksum, execution_time_ms) VALUES ($1, $2, $3)`,
+          `INSERT INTO public._velnox_migrations (name, checksum, execution_time_ms) VALUES ($1, $2, $3)`,
           [migration.name, migration.checksum, executionTimeMs],
         );
 

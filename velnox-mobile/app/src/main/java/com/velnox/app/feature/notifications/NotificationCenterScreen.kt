@@ -103,7 +103,7 @@ fun NotificationCenterScreen(
             },
             text = {
                 Text(
-                    text = stringResource(R.string.notifications_empty_body),
+                    text = stringResource(R.string.notifications_clear_confirm),
                     style = MaterialTheme.typography.bodyMedium,
                 )
             },
@@ -139,6 +139,8 @@ fun NotificationCenterScreen(
         NotificationCenterHeader(
             unreadCount = state.unreadCount,
             hasItems = state.items.isNotEmpty(),
+            busy = state.busy,
+            canMarkAll = state.primary && state.items.isNotEmpty() || state.unreadCount>0,
             onBack = onBack,
             onMarkAllAsRead = {
                 if (repository != null && session.state.isAuthenticated) {
@@ -157,6 +159,12 @@ fun NotificationCenterScreen(
         )
 
         HorizontalDivider(color = MaterialTheme.colorScheme.outline)
+        if(state.status==LoadStatus.Failed&&state.items.isNotEmpty()){
+            Row(modifier=Modifier.fillMaxWidth().padding(horizontal=PageGutter),verticalAlignment=Alignment.CenterVertically){
+                Text(stringResource(R.string.notifications_load_failed),modifier=Modifier.weight(1f),style=TextXs,color=MaterialTheme.colorScheme.error)
+                TextButton(enabled=!state.busy,onClick={if(repository!=null)scope.launch{state.load(repository)}}){Text(stringResource(R.string.common_retry))}
+            }
+        }
 
         Crossfade(
             targetState = selectedCategory,
@@ -211,6 +219,7 @@ fun NotificationCenterScreen(
                     items(itemsForCategory, key = { it.id }) { notification ->
                         NotificationItemCard(
                             notification = notification,
+                            enabled = !state.busy,
                             onClick = {
                                 if (repository != null && session.state.isAuthenticated) {
                                     scope.launch {
@@ -235,6 +244,8 @@ fun NotificationCenterScreen(
 private fun NotificationCenterHeader(
     unreadCount: Int,
     hasItems: Boolean,
+    busy: Boolean,
+    canMarkAll:Boolean,
     onBack: () -> Unit,
     onMarkAllAsRead: () -> Unit,
     onClearAll: () -> Unit,
@@ -289,9 +300,10 @@ private fun NotificationCenterHeader(
                 }
             }
 
-            if (unreadCount > 0) {
+            if (canMarkAll) {
                 TextButton(
                     onClick = onMarkAllAsRead,
+                    enabled = !busy,
                     contentPadding = PaddingValues(horizontal = VelnoxSpacing.sm),
                 ) {
                     Icon(
@@ -311,7 +323,7 @@ private fun NotificationCenterHeader(
             }
 
             if (hasItems) {
-                IconButton(onClick = onClearAll) {
+                IconButton(onClick = onClearAll,enabled = !busy) {
                     Icon(
                         imageVector = VelnoxIcons.Trash,
                         contentDescription = stringResource(R.string.notifications_clear_all),
@@ -395,6 +407,7 @@ private fun NotificationCategoryTabs(
 @Composable
 private fun NotificationItemCard(
     notification: AppNotification,
+    enabled:Boolean,
     onClick: () -> Unit,
     onDelete: () -> Unit,
 ) {
@@ -441,7 +454,7 @@ private fun NotificationItemCard(
                 },
                 shape = SquircleLg,
             )
-            .velnoxClickable(role = Role.Button, onClick = onClick)
+            .velnoxClickable(role = Role.Button, enabled=enabled, onClick = onClick)
             .padding(VelnoxSpacing.md),
         verticalAlignment = Alignment.Top,
     ) {
@@ -525,6 +538,9 @@ private fun NotificationItemCard(
                 }
 
                 BrandBadge(text = tagText)
+                IconButton(onClick=onDelete,enabled=enabled,modifier=Modifier.size(40.dp)){
+                    Icon(imageVector=VelnoxIcons.Trash,contentDescription=stringResource(R.string.common_delete),modifier=Modifier.size(18.dp))
+                }
 
                 if (notification.targetRoute != null) {
                     Row(verticalAlignment = Alignment.CenterVertically) {

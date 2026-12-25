@@ -596,6 +596,7 @@
     <string name="notifications_tab_promotions">ပရိုမိုးရှင်းများ</string>
     <string name="notifications_tab_system">စနစ်</string>
     <string name="notifications_mark_all_read">အားလုံးဖတ်ပြီးသားမှတ်ရန်</string>
+    <string name="notifications_clear_confirm">အသိပေးချက်များကိုသာ ဖယ်ရှားမည်။ အမှာစာနှင့် စာများကို မဖျက်ပါ။</string>
     <string name="notifications_clear_all">အသိပေးချက်အားလုံးရှင်းရန်</string>
     <string name="notifications_empty_filter">ဤအမျိုးအစားတွင် အသိပေးချက် မရှိပါ</string>
     <string name="search_recent_title">မကြာသေးမီက ရှာဖွေမှုများ</string>

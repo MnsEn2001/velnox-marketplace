@@ -279,6 +279,8 @@ const ACTION_MAP: Record<string, (args?: any) => Promise<any>> = {
   "api.customer.myNotifications": (a) => (a?.expectedOwner||getAuthState().user?.accountType==="marketplace")?primaryCommerceRequest(a?.expectedOwner,"notifications","GET"):apiGetFresh("/api/customer/notifications"),
   "api.customer.markNotificationReadAction": (a) => (a?.expectedOwner||getAuthState().user?.accountType==="marketplace")?primaryCommerceRequest(a?.expectedOwner,"notifications/read","POST",{id:a.notificationId}):apiPatch(`/api/customer/notifications/${a.notificationId}/read`),
   "api.customer.markAllNotificationsRead": (a) => (a?.expectedOwner||getAuthState().user?.accountType==="marketplace")?primaryCommerceRequest(a?.expectedOwner,"notifications/read-all","POST",{}):apiPut("/api/customer/notifications/read-all"),
+  "api.customer.dismissPrimaryNotification": (a) => primaryCommerceRequest(a?.expectedOwner,"notifications/dismiss","POST",{id:a.notificationId}),
+  "api.customer.dismissAllPrimaryNotifications": (a) => primaryCommerceRequest(a?.expectedOwner,"notifications/dismiss-all","POST",{}),
   // Chat — customer
   "api.customer.myConversations": () => apiGetFresh("/api/customer/conversations"),
   "api.customer.createConversationAction": (a) => apiPost("/api/customer/conversations", a),
