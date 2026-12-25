@@ -990,11 +990,11 @@ function Auth() {
             {!isCenter && (
               <>
                 <p className="text-center text-2xs leading-4 text-slate-400">
-                  <a href={`${SITE_URLS.corporate}/terms`} target="_blank" rel="noopener noreferrer" className="underline hover:text-brand">
+                  <a href={`${SITE_URLS.velshop}/terms`} target="_blank" rel="noopener noreferrer" className="underline hover:text-brand">
                     {t("auth.termsLink")}
                   </a>
                   {" · "}
-                  <a href={`${SITE_URLS.corporate}/privacy`} target="_blank" rel="noopener noreferrer" className="underline hover:text-brand">
+                  <a href={`${SITE_URLS.velshop}/privacy`} target="_blank" rel="noopener noreferrer" className="underline hover:text-brand">
                     {t("auth.privacyLink")}
                   </a>
                 </p>

@@ -308,9 +308,9 @@
     <string name="settings_contact_chat">Chat with an agent</string>
     <string name="settings_contact_phone">Phone</string>
     <string name="settings_terms_title">Terms of service</string>
-    <string name="settings_terms_body">This is a shortened design document. Final terms are published before launch.</string>
+    <string name="settings_terms_body">Prelaunch testing: use your own account and respect others’ information. Stripe Sandbox is used for payment tests; real charges and physical shipping are not enabled. Do not enter real card details. The full terms require review before commercial launch.</string>
     <string name="settings_privacy_title">Privacy policy</string>
-    <string name="settings_privacy_body">This app stores only your language, theme and notification settings on your device. Nothing is sent off the device.</string>
+    <string name="settings_privacy_body">When you register or use Velnox, account and sign-in data, profile, addresses, messages and commerce information you provide are sent to Cloudflare and the Neon database shared by the app and website. Uploaded images may be stored in Cloudflare R2. Some language and theme settings remain on your device. Product-view history for recommendations can be enabled, disabled and cleared in account privacy settings. This is prelaunch information, not the final commercial policy.</string>
     <string name="settings_about_title">About Velnox</string>
     <string name="settings_about_body">Velnox is an online marketplace that selects products from verified sellers. Quiet design, easy to use.</string>
     <string name="settings_about_build">Version %1$s · Design system 2.2</string>

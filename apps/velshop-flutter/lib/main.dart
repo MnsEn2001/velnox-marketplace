@@ -602,6 +602,20 @@ class MobileCredentialsDialogState extends State<MobileCredentialsDialog> {
                         onChanged: (v) => setState(() => consent = v ?? false),
                         title: const Text(
                             'ยอมรับข้อกำหนดและนโยบายความเป็นส่วนตัว')),
+                  if (register)
+                    TextButton(
+                      onPressed: () => showDialog<void>(
+                        context: context,
+                        builder: (dialog) => AlertDialog(
+                          title: const Text('ข้อมูลก่อนเปิดบริการ'),
+                          content: const SingleChildScrollView(
+                            child: Text('Velnox อยู่ในระยะทดสอบ การชำระเงินใช้ Stripe Sandbox เท่านั้น ยังไม่เรียกเก็บเงินจริงหรือจัดส่งจริง โปรดอย่าใส่ข้อมูลบัตรจริง\n\nข้อมูลบัญชีและการเข้าสู่ระบบ โปรไฟล์ ที่อยู่ ข้อความ และข้อมูลการซื้อขายที่คุณให้ จะถูกส่งไปยัง Cloudflare และ Neon ที่เว็บไซต์และแอปใช้ร่วมกัน รูปที่อัปโหลดอาจจัดเก็บใน R2 คุณสามารถเปิด ปิด และล้างประวัติการดูสินค้าสำหรับคำแนะนำได้\n\nข้อมูลนี้ยังไม่ใช่ข้อกำหนดและนโยบายฉบับสมบูรณ์สำหรับเปิดบริการเชิงพาณิชย์'),
+                          ),
+                          actions: [TextButton(onPressed: () => Navigator.pop(dialog), child: const Text('กลับ'))],
+                        ),
+                      ),
+                      child: const Text('อ่านข้อกำหนดและข้อมูลความเป็นส่วนตัว'),
+                    ),
                   if (register && attempted && !consent)
                     const Text('กรุณายอมรับข้อกำหนด',
                         style: TextStyle(color: Colors.red)),

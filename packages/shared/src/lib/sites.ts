@@ -23,9 +23,9 @@ function normalizeSiteUrl(url: string | undefined, fallback: string): string {
 
 export const SITE_URLS = {
   corporate: normalizeSiteUrl(import.meta.env.VITE_CORPORATE_URL, "https://velnox.live"),
-  velshop: normalizeSiteUrl(import.meta.env.VITE_VELSHOP_URL, "https://shop.velnox.live"),
-  velseller: normalizeSiteUrl(import.meta.env.VITE_VELSELLER_URL, "https://seller.velnox.live"),
-  velcenter: normalizeSiteUrl(import.meta.env.VITE_VELCENTER_URL, "https://center.velnox.live"),
+  velshop: normalizeSiteUrl(import.meta.env.VITE_VELSHOP_URL, "https://velshop.pages.dev"),
+  velseller: normalizeSiteUrl(import.meta.env.VITE_VELSELLER_URL, "https://velseller.pages.dev"),
+  velcenter: normalizeSiteUrl(import.meta.env.VITE_VELCENTER_URL, "https://velcenter.pages.dev"),
 } as const;
 
 export type SiteId = keyof typeof SITE_URLS;
