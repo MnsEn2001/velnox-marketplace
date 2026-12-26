@@ -47,7 +47,7 @@ export default function PrimarySessionManagement({owner}:{owner:string}){
   }catch{if(!c.signal.aborted){clear();setError(fallback);}}finally{lock.current=false;if(!c.signal.aborted)setBusy(false);}
  }
  if(!enabled)return null;
- return <section className="mt-5 rounded-2xl border bg-white p-4 sm:p-5" aria-label={txt("เซสชันที่ใช้งานอยู่","Active sessions")}>
+ return <section id="sessions" className="scroll-mt-24 mt-5 rounded-2xl border bg-white p-4 sm:p-5" aria-label={txt("เซสชันที่ใช้งานอยู่","Active sessions")}>
  <h2 className="flex items-center gap-2 text-sm font-bold"><ShieldCheck className="size-4"/>{txt("เซสชันที่ใช้งานอยู่","Active sessions")}</h2>
  <p className="mt-2 text-xs text-slate-500">{txt("นับเฉพาะเซสชันที่ยังไม่หมดอายุ ไม่ใช่รายชื่ออุปกรณ์จริง","Counts active sessions only; device names are not collected.")}</p>
  {summary?<><dl className="grid grid-cols-2 gap-2 mt-3 text-sm">{[[txt("เว็บผู้ซื้อ","Buyer web"),summary.webCount],[txt("มือถือ","Mobile"),summary.mobileCount],[txt("เว็บผู้ขาย","Seller web"),summary.sellerCount],[txt("เซสชันอื่น","Other sessions"),summary.otherCount]].map(([label,value])=><div key={label} className="rounded-lg border p-2"><dt>{label}</dt><dd className="font-semibold text-lg">{value}</dd></div>)}</dl>

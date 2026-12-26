@@ -34,3 +34,24 @@ test("audit and legacy database operation exit nonzero without connection",()=>{
    assert.equal(result.status,1,result.stdout+result.stderr);
   }
 });
+
+test("MVP gate runs after schema and consistency in one bounded read-only transaction",async()=>{
+  const statements:string[]=[];
+  const names=["mvp_no_enrolled_owner","mvp_no_verified_primary_seller","mvp_public_test_or_unverified_listing","mvp_no_sellable_product_candidate","mvp_no_active_real_rate_for_candidate_shop","mvp_candidate_shop_missing_real_rate","mvp_candidate_shop_missing_origin","mvp_candidate_product_missing_parcel"];
+  const db={async query(sql:string){statements.push(sql);return {rows:sql.includes("mvp_no_enrolled_owner")?names.map(check_name=>({check_name,failures:"0"})):sql.includes("check_name")?[{check_name:sql.includes("reserved_by_product")?"consistency":"smoke",failures:"0"}]:[]};}};
+  assert.deepEqual((await auditPrimary(db,"mvp")).map(x=>x.check_name),["smoke","consistency",...names]);
+  assert.equal(statements.at(-1),"ROLLBACK");
+});
+test("MVP gate refuses to evaluate business readiness on stock or ledger drift",async()=>{
+  const statements:string[]=[];
+  const db={async query(sql:string){statements.push(sql);return {rows:sql.includes("check_name")?[{check_name:"fixture",failures:sql.includes("reserved_by_product")?"1":"0"}]:[]};}};
+  assert.equal((await auditPrimary(db,"mvp")).length,2);
+  assert(!statements.some(s=>s.includes("mvp_no_enrolled_owner")));
+  assert.equal(statements.at(-1),"ROLLBACK");
+});
+test("MVP gate fails closed when a result row disappears",async()=>{
+  const statements:string[]=[];
+  const db={async query(sql:string){statements.push(sql);return {rows:sql.includes("check_name")?[{check_name:"fixture",failures:"0"}]:[]};}};
+  await assert.rejects(()=>auditPrimary(db,"mvp"),/Incomplete MVP audit result/);
+  assert.equal(statements.at(-1),"ROLLBACK");
+});

@@ -221,6 +221,18 @@ export default function ShopProductDetail() {
   const navigate = useNavigate();
   const { isAuthenticated,user } = useAuth();
   const { t, lang } = useLanguage();
+  const categoryTree=useAction(api.customer.categoryTreeAction);
+  const [categoryNames,setCategoryNames]=useState<Map<string,string>>(new Map());
+  useEffect(()=>{
+    let active=true;
+    categoryTree({lang}).then((tree:any[])=>{
+      if(!active||!Array.isArray(tree))return;
+      const names=new Map<string,string>();
+      const walk=(nodes:any[])=>{for(const n of nodes){if(typeof n?.slug==="string"&&typeof (n.display_name??n.name)==="string")names.set(n.slug,n.display_name??n.name);if(Array.isArray(n?.children))walk(n.children);}};
+      walk(tree);setCategoryNames(names);
+    }).catch(()=>{if(active)setCategoryNames(new Map());});
+    return()=>{active=false;};
+  },[categoryTree,lang]);
   const getProduct = useAction(api.commerce.getProductDetail);
   const productReviews = useAction(api.customer.productReviews);
   const createReview = useAction(api.customer.createReviewAction);
@@ -1148,7 +1160,7 @@ export default function ShopProductDetail() {
           {/* Product Info */}
           <div className="flex min-w-0 flex-col">
             <div className="flex flex-wrap items-center gap-2">
-              <Badge className="rounded-squircle-xs bg-slate-100 text-slate-600 ring-1 ring-inset ring-slate-600/10">{categoryMeta?.label ?? product.categorySlug ?? product.category}</Badge>
+              <Badge className="rounded-squircle-xs bg-slate-100 text-slate-600 ring-1 ring-inset ring-slate-600/10">{categoryNames.get(categoryKey) ?? categoryMeta?.label ?? product.categorySlug ?? product.category}</Badge>
               {product.supplier && <Badge className="rounded-squircle-xs bg-accent text-emerald-700 ring-1 ring-inset ring-emerald-600/15">{product.supplier}</Badge>}
             </div>
             <div className="mt-3 flex flex-wrap items-center gap-2">
@@ -1205,15 +1217,15 @@ export default function ShopProductDetail() {
                 aria-label={t("productDetail.selectOptions")}
               >
                 <LayoutGrid className="size-4 shrink-0" />
-                <div className="flex flex-1 items-center gap-1.5 overflow-hidden">
+                <div className="flex min-w-0 flex-1 flex-wrap items-center gap-1.5"><span className="w-full text-sm font-medium">{t("productDetail.selectOptions")}</span>
                   {compactThumbnails.map((thumb: { id: string; label: string; imageUrl: string | null; groupId: string; selected: boolean }) => (
                     <span
-                      key={thumb.id}                        className={`size-10 shrink-0 overflow-hidden rounded-lg border transition-colors ${thumb.selected ? "border-brand ring-1 ring-brand/30" : "border-slate-200"}`}
+                      key={thumb.id}                        className={`${thumb.imageUrl?"size-10":"min-h-10 max-w-[9rem] px-2 flex items-center"} shrink-0 overflow-hidden rounded-lg border transition-colors ${thumb.selected ? "border-brand ring-1 ring-brand/30" : "border-slate-200"}`}
                     >
                       {thumb.imageUrl ? (
                         <img src={thumb.imageUrl} alt={thumb.label} className="size-full object-cover" />
                       ) : (
-                        <span className="flex size-full items-center justify-center text-2xs font-medium text-slate-600">{thumb.label}</span>
+                        <span className="max-w-full truncate text-xs font-medium text-slate-600">{thumb.label}</span>
                       )}
                     </span>
                   ))}
@@ -1329,7 +1341,7 @@ export default function ShopProductDetail() {
                 <div className="mt-5 grid grid-cols-2 gap-3 border-t border-slate-100 pt-5 text-sm">
                   <div><span className="text-slate-400">{t("productDetail.name")}</span><p className="mt-0.5 font-medium text-slate-900">{product.name}</p></div>
                   <div><span className="text-slate-400">{t("productDetail.shippingFrom")}</span><p className="mt-0.5 font-medium text-slate-900">{t("productDetail.thailand")}</p></div>
-                  <div><span className="text-slate-400">{t("productDetail.category")}</span><p className="mt-0.5 font-medium text-slate-900">{categoryMeta?.label ?? product.categorySlug ?? product.category}</p></div>
+                  <div><span className="text-slate-400">{t("productDetail.category")}</span><p className="mt-0.5 font-medium text-slate-900">{categoryNames.get(categoryKey) ?? categoryMeta?.label ?? product.categorySlug ?? product.category}</p></div>
                   {product.supplier && <div><span className="text-slate-400">{t("productDetail.supplier")}</span><p className="mt-0.5 font-medium text-slate-900">{product.supplier}</p></div>}
                 </div>
               </div>
@@ -1535,7 +1547,7 @@ export default function ShopProductDetail() {
 
       {/* ═══════════ VARIANT BOTTOM SHEET ═══════════ */}
       <Sheet open={variantSheetOpen} onOpenChange={(o) => { setVariantSheetOpen(o); if (!o) setPendingAction(null); }}>
-        <SheetContent side="bottom" className="max-h-[85dvh] rounded-t-2xl border-t border-slate-200 p-0" onOpenAutoFocus={(e) => e.preventDefault()}>
+        <SheetContent side="bottom" className="mx-auto max-h-[85dvh] rounded-t-2xl border-t border-slate-200 p-0 md:max-w-2xl">
           <SheetTitle className="sr-only">{t("productDetail.options")}</SheetTitle>
           <SheetDescription className="sr-only">{product.name}</SheetDescription>
 

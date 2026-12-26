@@ -123,6 +123,8 @@ export default function ShopProducts() {
   const [error, setError] = useState<string | null>(null);
   const [shops, setShops] = useState<ShopRow[]>([]);
   const [queryInput, setQueryInput] = useState(q);
+  useEffect(()=>setQueryInput(q),[q]);
+  const [catNameMap,setCatNameMap]=useState<Map<string,string>>(new Map());
   const { isAuthenticated } = useAuth();
   const wishlist=useWishlist();
   const wishlistIds=wishlist.ids, wishTogglingId=wishlist.busyId;
@@ -198,7 +200,7 @@ export default function ShopProducts() {
           : t("products.seoTitle"),
       description: t("products.seoDesc"),
     });
-  }, [q, category, t]);
+  }, [q, category, t, catNameMap]);
 
   // Initial catalog load — inline so no state is set synchronously in the
   // effect body (the `load` callback above is reused by the retry button).
@@ -229,7 +231,7 @@ export default function ShopProducts() {
     return () => {
       alive = false;
     };
-  }, [catalog, q, category, shopId, minPrice, maxPrice, inStock, sortBy, page, t]);
+  }, [catalog, q, category, shopId, minPrice, maxPrice, inStock, minRating, onSale, sortBy, page, t]);
 
   // CPNS: completed searches + category views are interest signals.
   const lastSearchTracked = useRef("");
@@ -305,7 +307,6 @@ export default function ShopProducts() {
   }, [page, totalPages]);
 
   // Localized category name map (slug → display_name)
-  const [catNameMap, setCatNameMap] = useState<Map<string, string>>(new Map());
   useEffect(() => {
     let alive = true;
     categoryTree({ lang: lang }).then((tree: any[]) => {
@@ -327,7 +328,7 @@ export default function ShopProducts() {
     () =>
       [
         { id: "all" as const, label: t("common.all") },
-        ...(publicOnly ? [...catNameMap].map(([id,label])=>({id:id as StoreProductCategory,label}))
+        ...(catNameMap.size ? [...catNameMap].map(([id,label])=>({id:id as StoreProductCategory,label}))
           : Object.entries(PRODUCT_CATEGORY_META).map(([id, meta]) => ({
           id: id as StoreProductCategory,
           label: catNameMap.get(id) ?? meta.label,
@@ -604,7 +605,7 @@ export default function ShopProducts() {
             <Input
               value={queryInput}
               onChange={(e) => setQueryInput(e.target.value)}
-              placeholder={t("products.searchPlaceholder")}
+              aria-label={t("header.ariaSearch")} placeholder={t("products.searchPlaceholder")}
               className="h-11 rounded-lg border-slate-200 bg-white pl-10 pr-9"
             />
             {queryInput && (

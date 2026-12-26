@@ -10,7 +10,7 @@ import { useTracking } from "@velnox/shared/lib/track";
 import { useCart } from "@/lib/cart";
 import { useLanguage } from "@/lib/i18n";
 import { MessageCircle, Search, ShoppingCart, User } from "lucide-react";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Link, useLocation, useNavigate } from "react-router";
 
 export function ShopHeader() {
@@ -25,18 +25,20 @@ export function ShopHeader() {
   const { count: chatUnread } = useChatUnread("customer");
   const unread = chatUnread != null && chatUnread > 0 ? chatUnread : null;
 
-  const onHome = location.pathname === "/";
+  const loginTo = "/auth?returnTo="+encodeURIComponent(location.pathname+location.search);
   const onProducts = location.pathname === "/products";
   const showSearch = location.pathname === "/";
   const urlQ = onProducts ? (new URLSearchParams(location.search).get("q") ?? "") : "";
   const [query, setQuery] = useState(urlQ);
+  useEffect(()=>setQuery(urlQ),[urlQ]);
 
-  const navItem = (to: string, label: string, active = false) => {
-    const isActive = location.pathname.startsWith(to) || active;
+  const navItem = (to: string, label: string) => {
+    const isActive = to==="/" ? location.pathname==="/" : location.pathname===to || location.pathname.startsWith(to+"/");
     return (
       <Link
         key={to}
         to={to}
+        aria-current={isActive?"page":undefined}
         className={`flex items-center gap-1.5 rounded-md px-3 py-1.5 text-sm font-medium transition-colors ${
           isActive ? "bg-white/20 text-white" : "text-white/80 hover:bg-white/15 hover:text-white"
         }`}
@@ -130,7 +132,7 @@ export function ShopHeader() {
               </Link>
             ) : (
               <Button variant="outline" className="h-9 border-0 bg-white text-brand hover:bg-white/90 hover:text-brand" asChild>
-                <Link to="/auth?returnTo=/">{t("header.login")}</Link>
+                <Link to={loginTo}>{t("header.login")}</Link>
               </Button>
             )}
           </div>
@@ -144,7 +146,7 @@ export function ShopHeader() {
             <Logo tone="light" wordmarkClassName="max-w-[140px] overflow-hidden truncate" />
           </Link>
           <nav className="ml-2 flex items-center gap-1" aria-label={t("nav.home")}>
-            {navItem("/", t("nav.home"), true)}
+            {navItem("/", t("nav.home"))}
             {navItem("/products", t("nav.market"))}
             {navItem("/categories", t("nav.categories"))}
           </nav>
@@ -204,7 +206,7 @@ export function ShopHeader() {
               </Link>
             ) : (
               <Button variant="outline" className="h-9 border-0 bg-white text-brand hover:bg-white/90 hover:text-brand" asChild>
-                <Link to="/auth?returnTo=/">{t("header.login")}</Link>
+                <Link to={loginTo}>{t("header.login")}</Link>
               </Button>
             )}
           </div>

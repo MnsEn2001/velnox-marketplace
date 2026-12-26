@@ -7,6 +7,7 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalConfiguration
 import kotlinx.coroutines.launch
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
@@ -14,13 +15,21 @@ import com.velnox.app.R
 import com.velnox.app.core.customer.*
 import com.velnox.app.ui.components.TopBar
 
-private fun label(s:String)=when(s){
-    "pending_payment"->"รอชำระเงิน";"paid"->"ชำระแล้ว";"processing"->"กำลังดำเนินการ";"shipped"->"จัดส่งแล้ว"
-    "delivered"->"ได้รับแล้ว";"cancelled"->"ยกเลิก";"refunded"->"คืนเงิน";"unpaid"->"ยังไม่ได้ชำระ";"failed"->"ไม่สำเร็จ";else->s
-}
 @Composable
-private fun PaymentOnlyBanner(){
-    Text("การชำระเงินผ่าน Stripe Sandbox เท่านั้น · ไม่ใช่เงินจริง",style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
+private fun label(s: String) = stringResource(when (s) {
+    "pending_payment", "unpaid" -> R.string.orders_status_pending
+    "paid" -> R.string.orders_timeline_paid
+    "processing" -> R.string.orders_status_processing
+    "shipped" -> R.string.orders_timeline_shipped
+    "delivered" -> R.string.orders_timeline_delivered
+    "cancelled" -> R.string.orders_status_cancelled
+    "refunded" -> R.string.primary_order_refunded
+    "failed" -> R.string.primary_order_payment_failed
+    else -> R.string.common_value_placeholder
+})
+@Composable
+private fun PaymentOnlyBanner() {
+    Text(stringResource(R.string.checkout_test_payment), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
 }
 @Composable
 fun PrimaryOrdersReadScreen(owner:String,onOpenOrder:(String)->Unit,onBrowseProducts:()->Unit){
@@ -64,8 +73,8 @@ fun PrimaryOrdersReadScreen(owner:String,onOpenOrder:(String)->Unit,onBrowseProd
                 }
                 if(busy)item{LinearProgressIndicator(Modifier.fillMaxWidth())}
                 if(failed)item{Text(stringResource(R.string.orders_load_failed));OutlinedButton(onClick={request++}){Text(stringResource(R.string.common_retry))}}
-                if(cursor!=null&&!busy&&!failed)item{OutlinedButton(onClick={append=true;request++}){Text("โหลดเพิ่มเติม")}}
-                if(!busy&&!failed)item{OutlinedButton(onClick={append=false;request++}){Text("รีเฟรช")}}
+                if(cursor!=null&&!busy&&!failed)item{OutlinedButton(onClick={append=true;request++}){Text(stringResource(R.string.catalog_load_more))}}
+                if(!busy&&!failed)item{OutlinedButton(onClick={append=false;request++}){Text(stringResource(R.string.primary_orders_refresh))}}
             }
         }
     }
@@ -87,8 +96,8 @@ fun PrimaryOrderDetailReadScreen(owner:String,orderId:String,onBack:()->Unit,onO
             }
             busy=false
         }
-        Column(Modifier.fillMaxSize()){
-            TopBar(title=stringResource(R.string.orders_title),onBack=onBack)
+        Column(Modifier.fillMaxSize().navigationBarsPadding().imePadding()){
+            TopBar(title=stringResource(R.string.orders_detail_title),onBack=onBack)
             LazyColumn(Modifier.weight(1f),contentPadding=PaddingValues(16.dp),verticalArrangement=Arrangement.spacedBy(12.dp)){
                 item{PaymentOnlyBanner()}
                 if(busy)item{LinearProgressIndicator(Modifier.fillMaxWidth())}
@@ -98,8 +107,13 @@ fun PrimaryOrderDetailReadScreen(owner:String,orderId:String,onBack:()->Unit,onO
                         Text(value.shopName,style=MaterialTheme.typography.titleMedium)
                         Text(value.number)
                         Text(label(value.status)+" · "+label(value.paymentStatus))
-                        Text(value.createdAt)
-                        Text("ขนส่งที่ผู้ซื้อเลือก: "+value.carrierName+" · "+value.serviceName)
+                        val locale = LocalConfiguration.current.locales[0]
+                        val createdAt = java.time.format.DateTimeFormatter
+                            .ofLocalizedDateTime(java.time.format.FormatStyle.MEDIUM)
+                            .withLocale(locale).withZone(java.time.ZoneId.systemDefault())
+                            .format(java.time.Instant.parse(value.createdAt))
+                        Text(createdAt)
+                        Text(stringResource(R.string.primary_order_buyer_carrier, value.carrierName, value.serviceName))
                     }}}
                     items(value.items,key={it.id}){line->OutlinedCard(Modifier.fillMaxWidth()){Column(Modifier.padding(14.dp),verticalArrangement=Arrangement.spacedBy(4.dp)){
                         Text(line.productName)
@@ -107,7 +121,9 @@ fun PrimaryOrderDetailReadScreen(owner:String,orderId:String,onBack:()->Unit,onO
                         Text(satangText(line.unitPriceSatang)+" × "+line.quantity)
                         Text(satangText(line.subtotalSatang))
                     }}}
-                    item{Text("ค่าจัดส่ง: "+satangText(value.shippingSatang));Text("ส่วนลด: "+satangText(value.discountSatang));Text("ยอดรวม: "+satangText(value.totalSatang),style=MaterialTheme.typography.titleLarge)}
+                    item{Text(stringResource(R.string.cart_shipping)+": "+satangText(value.shippingSatang))
+                        Text(stringResource(R.string.primary_order_discount)+": "+satangText(value.discountSatang))
+                        Text(stringResource(R.string.checkout_total_payment)+": "+satangText(value.totalSatang),style=MaterialTheme.typography.titleLarge)}
                     item{PrimaryOrderSupportCard(owner,value.id)}
                     if(value.status in setOf("paid","processing","shipped","delivered","cancelled","refunded"))item{PrimaryReorderCard(owner,value.id,onOpenCart)}
                 }

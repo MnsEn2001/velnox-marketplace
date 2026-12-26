@@ -12,7 +12,7 @@ import { useCart } from "@/lib/cart";
 import { useLanguage } from "@/lib/i18n";
 import { formatBaht } from "@velnox/shared/lib/shop";
 import { ImageOff, LogIn, Minus, Plus, ShoppingCart, Trash2, UserPlus } from "lucide-react";
-import { useNavigate } from "react-router";
+import { useLocation, useNavigate } from "react-router";
 
 interface CartDrawerProps {
   open: boolean;
@@ -24,6 +24,8 @@ export function CartDrawer({ open, onOpenChange }: CartDrawerProps) {
   const { isAuthenticated } = useAuth();
   const { t } = useLanguage();
   const navigate = useNavigate();
+  const location=useLocation();
+  const returnTo=encodeURIComponent(location.pathname+location.search);
 
   const goCheckout = () => {
     onOpenChange(false);
@@ -32,7 +34,7 @@ export function CartDrawer({ open, onOpenChange }: CartDrawerProps) {
 
   const goLogin = () => {
     onOpenChange(false);
-    navigate("/auth?returnTo=/");
+    navigate("/auth?returnTo="+returnTo);
   };
 
   return (
@@ -73,7 +75,7 @@ export function CartDrawer({ open, onOpenChange }: CartDrawerProps) {
                 className="gap-1.5 border-slate-200 text-slate-700"
                 onClick={() => {
                   onOpenChange(false);
-                  navigate("/auth?returnTo=/");
+                  navigate("/auth?mode=register&returnTo="+returnTo);
                 }}
               >
                 <UserPlus className="size-4" />

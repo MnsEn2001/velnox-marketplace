@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -38,6 +39,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
@@ -113,7 +115,7 @@ fun VelnoxTextField(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .height(48.dp)
+            .heightIn(min = 48.dp)
             .graphicsLayer { alpha = if (enabled) 1f else 0.6f }
             .clip(shape)
             .background(MaterialTheme.colorScheme.surface)
@@ -156,7 +158,7 @@ fun VelnoxTextField(
                     onSend = { onImeAction() },
                 ),
                 interactionSource = interactionSource,
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
             )
         }
         if (trailing != null) {
@@ -175,7 +177,7 @@ fun PasswordVisibilityToggle(
 ) {
     Box(
         modifier = Modifier
-            .size(44.dp)
+            .size(48.dp)
             .graphicsLayer { alpha = if (enabled) 1f else 0.6f }
             .clip(SquircleXs)
             .velnoxClickable(enabled = enabled, role = Role.Button, onClick = onToggle),
@@ -204,6 +206,7 @@ fun ConsentToggle(
     Row(
         modifier = Modifier
             .fillMaxWidth()
+            .heightIn(min = 48.dp)
             .clip(shape)
             .velnoxToggleable(
                 value = checked,
@@ -263,11 +266,12 @@ fun PrimaryButton(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .height(48.dp)
+            .heightIn(min = 48.dp)
             .clip(shape)
             .background(MaterialTheme.colorScheme.primary)
             .graphicsLayer { alpha = if (active) 1f else 0.6f }
-            .velnoxClickable(enabled = active, role = Role.Button, onClick = onClick),
+            .velnoxClickable(enabled = active, role = Role.Button, onClick = onClick)
+            .padding(horizontal = 12.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.Center,
     ) {
@@ -283,6 +287,7 @@ fun PrimaryButton(
             text = label,
             style = MaterialTheme.typography.titleSmall,
             color = MaterialTheme.colorScheme.onPrimary,
+            textAlign = TextAlign.Center,
         )
     }
 }
@@ -328,7 +333,7 @@ fun SocialButton(
     val shape = Squircle
     Row(
         modifier = modifier
-            .height(48.dp)
+            .heightIn(min = 48.dp)
             .graphicsLayer { alpha = if (enabled) 1f else 0.6f }
             .clip(shape)
             .background(MaterialTheme.colorScheme.surface)

@@ -68,6 +68,7 @@ interface TurnstileRenderOptions {
   /** Named form the challenge was solved for; the backend checks it. */
   action?: string;
   theme?: "light" | "dark" | "auto";
+  size?: "normal" | "compact" | "flexible";
   callback: (token: string) => void;
   "error-callback"?: (errorCode?: string) => boolean | void;
   "expired-callback"?: () => void;
@@ -231,6 +232,8 @@ export function useTurnstile(options: UseTurnstileOptions = {}): UseTurnstileRes
         sitekey: key,
         ...(action ? { action } : {}),
         theme: "light",
+        // Standard/flexible requires at least 300px. Small auth cards use the official compact widget, not clipping or scaling the challenge.
+        size: container.clientWidth < 300 ? "compact" : "flexible",
         callback: (nextToken: string) => {
           if (cancelledRef.current || widgetGeneration.current !== generation) return;
           if (typeof nextToken !== "string" || nextToken.length === 0) {

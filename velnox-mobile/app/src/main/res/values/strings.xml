@@ -264,12 +264,12 @@
     <string name="settings_appearance_body">เลือกโหมดสว่าง มืด หรือตามระบบ</string>
     <string name="settings_notifications_title">การแจ้งเตือน</string>
     <string name="settings_notify_orders">อัปเดตคำสั่งซื้อ</string>
-    <string name="settings_notify_orders_body">แจ้งเตือนเมื่อสถานะคำสั่งซื้อเปลี่ยน</string>
+    <string name="settings_notify_orders_body">แสดงจำนวนแจ้งเตือนคำสั่งซื้อที่ยังไม่ได้อ่านบนหน้าแรก</string>
     <string name="settings_notify_promotions">โปรโมชันและข่าวสาร</string>
-    <string name="settings_notify_promotions_body">ข้อเสนอและสินค้าใหม่จาก Velnox</string>
+    <string name="settings_notify_promotions_body">แสดงจำนวนแจ้งเตือนโปรโมชันที่ยังไม่ได้อ่านบนหน้าแรก</string>
     <string name="settings_notify_security">ความปลอดภัยของบัญชี</string>
-    <string name="settings_notify_security_body">แจ้งเตือนการเข้าสู่ระบบจากอุปกรณ์ใหม่</string>
-    <string name="settings_notifications_local_note">การตั้งค่านี้บันทึกในเครื่องเท่านั้น ยังไม่เชื่อมต่อระบบแจ้งเตือนจริง</string>
+    <string name="settings_notify_security_body">แจ้งเตือนระบบและความปลอดภัยจะแสดงบนหน้าแรกเสมอ</string>
+    <string name="settings_notifications_local_note">ปรับเฉพาะจำนวนแจ้งเตือนที่แสดงบนหน้าแรกของเครื่องนี้ ข้อความทั้งหมดอยู่ในศูนย์แจ้งเตือน ยังไม่รองรับการแจ้งเตือนแบบ Push</string>
     <string name="settings_edit_profile_title">แก้ไขโปรไฟล์</string>
     <string name="settings_edit_profile_body">ข้อมูลนี้ใช้เพื่อการออกแบบเท่านั้น ยังไม่มีการบันทึกขึ้นเซิร์ฟเวอร์</string>
     <string name="settings_field_name">ชื่อที่แสดง</string>
@@ -806,4 +806,9 @@
     <string name="personalization_recommendations">สินค้าตามความสนใจ</string>
     <string name="search_load_failed">โหลดผลค้นหาไม่สำเร็จ กรุณาลองอีกครั้ง</string>
     <string name="search_load_more">แสดงสินค้าเพิ่มเติม</string>
+    <string name="primary_order_refunded">คืนเงินแล้ว</string>
+    <string name="primary_order_payment_failed">การชำระเงินไม่สำเร็จ</string>
+    <string name="primary_orders_refresh">รีเฟรช</string>
+    <string name="primary_order_buyer_carrier">ขนส่งที่ผู้ซื้อเลือก: %1$s · %2$s</string>
+    <string name="primary_order_discount">ส่วนลด</string>
 </resources>

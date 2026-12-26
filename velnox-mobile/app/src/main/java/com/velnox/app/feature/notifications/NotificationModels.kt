@@ -64,6 +64,19 @@ class NotificationsState(
     val unreadCount: Int
         get() = _items.count { it.unread }
 
+    /**
+     * Local preference affects only the Home bell badge, never inbox access,
+     * read state, server delivery, or security/system notices.
+     */
+    fun unreadBadgeCount(showOrders: Boolean, showPromotions: Boolean): Int =
+        _items.count { item ->
+            item.unread && when (item.category) {
+                NotificationCategory.ORDERS -> showOrders
+                NotificationCategory.PROMOTIONS -> showPromotions
+                NotificationCategory.SYSTEM, NotificationCategory.ALL -> true
+            }
+        }
+
     fun unreadCountForCategory(category: NotificationCategory): Int {
         return if (category == NotificationCategory.ALL) {
             unreadCount

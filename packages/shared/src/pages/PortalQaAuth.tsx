@@ -50,6 +50,7 @@ export default function PortalQaAuth({ portal }: { portal: RolePortal }) {
   const th = lang === "th";
   const txt = (a: string,b: string) => th ? a : b;
   const seller = portal === "seller";
+  const unavailableText=seller?txt("ระบบเข้าสู่ระบบผู้ขายยังไม่พร้อม กรุณาลองใหม่","Seller sign-in is temporarily unavailable. Try again."):txt("ระบบเข้าสู่ระบบ VelCenter ยังไม่พร้อม กรุณาลองใหม่หรือติดต่อผู้ดูแลระบบ","VelCenter sign-in is temporarily unavailable. Try again or contact your administrator.");
   const [ready, setReady] = useState(false);
   const [centerProductReview,setCenterProductReview]=useState(false);
   const [primaryReview,setPrimaryReview]=useState(false);
@@ -61,6 +62,7 @@ export default function PortalQaAuth({ portal }: { portal: RolePortal }) {
   const [carrierTariffs,setCarrierTariffs]=useState(false);
   const [centerOverviewRevision,setCenterOverviewRevision]=useState(0);
   const [loading, setLoading] = useState(true);
+  const [readinessRevision,setReadinessRevision]=useState(0);
   const [session, setSession] = useState<PilotUser | null>(null);
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
@@ -80,10 +82,11 @@ export default function PortalQaAuth({ portal }: { portal: RolePortal }) {
     if (status === 400 || status === 415) return txt("ข้อมูลเข้าสู่ระบบไม่ถูกต้อง", "Invalid sign-in details.");
     if (status === 401) return txt("อีเมล รหัสผ่าน หรือรหัสยืนยันไม่ถูกต้อง", "Email, password or verification code is incorrect.");
     if (status === 403) return txt("ไม่สามารถยืนยันการเข้าถึงได้", "Access verification failed.");
-    return t("auth.serviceUnavailable");
+    return unavailableText;
   }
   useEffect(() => {
     let active = true;
+    setLoading(true);
     (async () => {
       try {
         const status = await request(portal, "status");
@@ -106,7 +109,7 @@ export default function PortalQaAuth({ portal }: { portal: RolePortal }) {
       finally { if (active) setLoading(false); }
     })();
     return () => { active = false; };
-  }, [portal, seller]);
+  }, [portal, seller, readinessRevision]);
   useEffect(() => {
     if (!seller || !session) return;
     let active = true;
@@ -136,9 +139,9 @@ export default function PortalQaAuth({ portal }: { portal: RolePortal }) {
       // Confirm the host-only session exists. A response isn't proof of login.
       const me = await request(portal,"me");
       const user = me.ok ? userFrom((me.data as {user?:unknown})?.user,portal) : null;
-      if (!user) {setError(t("auth.serviceUnavailable"));return;}
+      if (!user) {setError(unavailableText);return;}
       setSession(user);
-    } catch {setError(t("auth.serviceUnavailable"));}
+    } catch {setError(unavailableText);}
     finally {setPassword("");setTotp("");if(seller)verification.consume();setBusy(false);inFlight.current=false;}
   }
   async function logout() {
@@ -148,23 +151,23 @@ export default function PortalQaAuth({ portal }: { portal: RolePortal }) {
       const r=await request(portal,"logout",{});
       if (!r.ok) {setError(errorText(r.status,r.code));return;}
       const check=await request(portal,"me");
-      if (check.status !== 401) {setError(t("auth.serviceUnavailable"));return;}
+      if (check.status !== 401) {setError(unavailableText);return;}
       setSession(null);setSellerDataOwner(null);setShops(null);setProducts(null);setEmail("");
-    } catch {setError(t("auth.serviceUnavailable"));}
+    } catch {setError(unavailableText);}
     finally {setBusy(false);inFlight.current=false;}
   }
-  return <div className="min-h-screen flex items-center justify-center bg-background px-4 py-6">
-    <Card className="relative w-full max-w-[380px] gap-0 border py-0 shadow-sm">
+  return <div className={`min-h-[100dvh] flex justify-center bg-background px-3 py-6 ${!seller&&session?"items-start":"items-center"}`}>
+    <Card className={`relative w-full min-w-0 gap-0 border py-0 shadow-sm ${!seller&&session?"max-w-6xl":"max-w-[380px]"}`}>
       <CardHeader className="relative px-4 pb-0.5 pt-3">
         <div className="mb-1.5 flex items-center justify-between gap-2">
-          <a href="https://velshop.pages.dev/" className="-ml-1.5 flex items-center gap-1 rounded-squircle-sm px-1.5 py-1 text-xs text-slate-500 hover:bg-slate-100"><ArrowLeft className="size-3.5"/>{t("auth.back")}</a>
-          <label className="flex items-center gap-1 text-xs text-slate-600"><Globe className="size-3" aria-hidden/><select aria-label={t("auth.languageSelector")} className="rounded-squircle-sm border border-slate-200 bg-white px-2 py-1" value={lang} onChange={e=>setLang(e.target.value as Language)}>{SUPPORTED_LANGUAGES.map(o=><option key={o.code} value={o.code}>{o.label}</option>)}</select></label>
+          <a href="https://velshop.pages.dev/" className="-ml-1.5 flex min-h-11 items-center gap-1 rounded-squircle-sm px-1.5 py-1 text-xs text-slate-500 hover:bg-slate-100"><ArrowLeft className="size-3.5"/>{t("auth.back")}</a>
+          <label className="flex items-center gap-1 text-xs text-slate-600"><Globe className="size-3" aria-hidden/><select aria-label={t("auth.languageSelector")} className="min-h-11 rounded-squircle-sm border border-slate-200 bg-white px-2 py-1" value={lang} onChange={e=>setLang(e.target.value as Language)}>{SUPPORTED_LANGUAGES.map(o=><option key={o.code} value={o.code}>{o.label}</option>)}</select></label>
         </div>
         <div className="mb-1 flex justify-center"><Logo className="scale-[0.92]"/></div>
-        <CardTitle className="text-center text-lg font-bold tracking-tight">{seller?txt("เข้าสู่ระบบ VelSeller","Sign in to VelSeller"):t("auth.centerLoginTitle")}</CardTitle>
-        <CardDescription className="text-center">{seller?txt("บัญชีผู้ขายที่ได้รับอนุญาต","Approved seller accounts"):t("auth.centerLoginDesc")}</CardDescription>
+        <CardTitle className="text-center text-lg font-bold tracking-tight">{!seller&&session?txt("ศูนย์จัดการ VelCenter","VelCenter management"):seller?txt("เข้าสู่ระบบ VelSeller","Sign in to VelSeller"):t("auth.centerLoginTitle")}</CardTitle>
+        <CardDescription className="text-center">{!seller&&session?txt("จัดการฟังก์ชันที่ได้รับสิทธิ์ของบริษัท","Manage enabled company functions"):seller?txt("บัญชีผู้ขายที่ได้รับอนุญาต","Approved seller accounts"):t("auth.centerLoginDesc")}</CardDescription>
       </CardHeader>
-      <CardContent className="grid gap-2.5 px-4 pb-3 pt-2.5">
+      <CardContent className={`grid min-w-0 px-4 pb-3 pt-2.5 ${!seller&&session?"gap-4":"gap-2.5"}`}>
         <div role="status" className="rounded-squircle-sm bg-amber-50 px-3 py-2 text-xs text-amber-900">{primaryIdentity?txt("บัญชีผู้ปฏิบัติงานจริงที่ได้รับอนุญาตและยืนยันตัวตนหลายขั้นตอน (MFA)","Authorized real operators only. Multi-factor authentication required."):txt("ทดสอบก่อนเปิดตัวบนฐานข้อมูลหลัก เฉพาะบัญชีที่ได้รับอนุญาต ยังไม่เปิดฟังก์ชันทั้งหมด","Prelaunch testing on the primary database, approved accounts only. Not all features are enabled.")}</div>
         {loading?<div className="flex justify-center py-3"><Loader2 className="size-5 animate-spin"/></div>:session?
           <>
@@ -182,16 +185,16 @@ export default function PortalQaAuth({ portal }: { portal: RolePortal }) {
             <Button variant="outline" disabled={busy} onClick={logout}>{txt("ออกจากระบบ","Sign out")}</Button>
           </>:
           <form className="grid gap-2.5" onSubmit={login}>
-            {!ready&&<div role="status" className="rounded-squircle-sm bg-slate-100 px-3 py-2 text-xs text-slate-600">{t("auth.serviceUnavailable")}</div>}
-            <Input type="email" aria-label={txt("อีเมล","Email")} placeholder={txt("อีเมล","Email")} autoComplete="username" required disabled={!ready||busy} value={email} onChange={e=>setEmail(e.target.value)} className="h-11 rounded-squircle"/>
-            <div className="relative"><Input type={showPassword?"text":"password"} aria-label={txt("รหัสผ่าน","Password")} placeholder={txt("รหัสผ่าน","Password")} autoComplete="current-password" required minLength={15} maxLength={128} disabled={!ready||busy} value={password} onChange={e=>setPassword(e.target.value)} className="h-11 rounded-squircle pr-10"/>
-              <button type="button" className="absolute right-3 top-3 text-slate-500" aria-label={txt("แสดงหรือซ่อนรหัสผ่าน","Show or hide password")} onClick={()=>setShowPassword(!showPassword)}>{showPassword?<EyeOff className="size-4"/>:<Eye className="size-4"/>}</button></div>
-            {!seller&&<Input type="text" inputMode="numeric" pattern="[0-9]{6}" maxLength={6} autoComplete="one-time-code" placeholder={txt("รหัสแอปยืนยันตัวตน 6 หลัก","Six-digit authenticator code")} aria-label={txt("รหัสแอปยืนยันตัวตน 6 หลัก","Six-digit authenticator code")} required disabled={!ready||busy} value={totp} onChange={e=>setTotp(e.target.value)} className="h-11 rounded-squircle"/>}
-            {seller&&ready&&<div ref={verification.containerRef} className="min-h-[65px] max-w-full overflow-hidden"/>}
+            {!ready&&<div role="status" className="rounded-squircle-sm bg-slate-100 px-3 py-2 text-sm text-slate-700">{unavailableText}<Button type="button" variant="outline" className="mt-2 min-h-11 w-full" onClick={()=>setReadinessRevision(n=>n+1)}>{txt("ลองใหม่","Try again")}</Button></div>}
+            <Input type="email" aria-label={txt("อีเมล","Email")} placeholder={txt("อีเมล","Email")} autoComplete="username" required disabled={!ready||busy} value={email} onChange={e=>setEmail(e.target.value)} className="min-h-11 rounded-squircle"/>
+            <div className="relative"><Input type={showPassword?"text":"password"} aria-label={txt("รหัสผ่าน","Password")} placeholder={txt("รหัสผ่าน","Password")} autoComplete="current-password" required minLength={15} maxLength={128} disabled={!ready||busy} value={password} onChange={e=>setPassword(e.target.value)} className="min-h-11 rounded-squircle pr-12"/>
+              <button type="button" className="absolute inset-y-0 right-0 flex w-11 items-center justify-center text-slate-500" disabled={!ready||busy} aria-label={txt("แสดงหรือซ่อนรหัสผ่าน","Show or hide password")} onClick={()=>setShowPassword(!showPassword)}>{showPassword?<EyeOff className="size-4"/>:<Eye className="size-4"/>}</button></div>
+            {!seller&&<Input type="text" inputMode="numeric" pattern="[0-9]{6}" maxLength={6} autoComplete="one-time-code" placeholder={txt("รหัสแอปยืนยันตัวตน 6 หลัก","Six-digit authenticator code")} aria-label={txt("รหัสแอปยืนยันตัวตน 6 หลัก","Six-digit authenticator code")} required disabled={!ready||busy} value={totp} onChange={e=>setTotp(e.target.value)} className="min-h-11 rounded-squircle"/>}
+            {seller&&ready&&<div ref={verification.containerRef} className="min-h-[65px] min-w-0 max-w-full overflow-x-auto"/>}
             {seller&&ready&&<TurnstileStatus verification={verification} busy={busy}/>}
-            <Button type="submit" disabled={!ready||busy||!email||password.length<15||(seller?!verification.ready&&!verification.peek():!/^\d{6}$/.test(totp))} className="h-11 w-full rounded-squircle bg-brand text-white hover:bg-brand-strong">{busy?<Loader2 className="size-4 animate-spin"/>:<Lock className="size-4"/>}{txt("เข้าสู่ระบบ","Sign in")}</Button>
+            <Button type="submit" disabled={!ready||busy||!email||password.length<15||(seller?!verification.ready&&!verification.peek():!/^\d{6}$/.test(totp))} className="min-h-11 w-full rounded-squircle bg-brand text-white hover:bg-brand-strong">{busy?<Loader2 className="size-4 animate-spin"/>:<Lock className="size-4"/>}{txt("เข้าสู่ระบบ","Sign in")}</Button>
           </form>}
-        {seller&&!session&&<a href="/auth?sandbox=1" className="text-sm text-brand underline">{txt("เข้าสู่ระบบร้านค้า Sandbox","Sandbox seller sign-in")}</a>}
+        {seller&&!session&&<a href="/auth?marketplace=1" className="text-sm text-brand underline">{txt("เข้าสู่ระบบบัญชี Velnox","Velnox account sign-in")}</a>}
         {error&&<p role="alert" className="rounded-squircle-sm bg-red-50 p-2 text-xs text-red-700">{error}</p>}
       </CardContent>
     </Card>

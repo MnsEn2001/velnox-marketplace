@@ -103,12 +103,13 @@ import com.velnox.app.VelnoxApplication
 import com.velnox.app.core.session.LocalSession
 import com.velnox.app.feature.personalization.PersonalizedProducts
 import com.velnox.app.core.catalog.CatalogCategory
-import com.velnox.app.core.catalog.CatalogPage
 import com.velnox.app.core.catalog.CatalogProduct
 import com.velnox.app.core.catalog.CatalogQuery
 import com.velnox.app.core.catalog.CatalogResult
 import com.velnox.app.core.catalog.PriceFormat
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 
 /** Chip id for "All". The API is asked for every category when this is selected. */
@@ -167,16 +168,19 @@ fun HomeScreen(
 
         if (categories.isEmpty()) {
             val loaded = catalog.categories()
+            currentCoroutineContext().ensureActive()
             if (loaded is CatalogResult.Ok) categories = loaded.value
         }
 
         val limit = if (debouncedQuery.isNotBlank()) CatalogQuery.PAGE_SIZE else 40
-        feed = catalog.products(
+        val result = catalog.products(
             CatalogQuery(
                 search = debouncedQuery.takeIf { it.isNotBlank() },
                 limit = limit,
             ),
-        ).toFeed()
+        )
+        currentCoroutineContext().ensureActive()
+        feed = result.toFeed()
     }
 
     val isSearching = query.isNotBlank()
@@ -184,22 +188,20 @@ fun HomeScreen(
     fun loadMore() {
         val current = feed as? HomeFeed.Content ?: return
         if (!current.hasMore || current.loadingMore) return
-        feed = current.copy(loadingMore = true)
+        val pending = current.copy(loadingMore = true, pageFailed = false)
+        val requestQuery = debouncedQuery
+        val requestRevision = reloadKey
+        feed = pending
         scope.launch {
             val next = catalog.products(
                 CatalogQuery(
-                    search = debouncedQuery.takeIf { it.isNotBlank() },
-                    offset = current.items.size,
+                    search = requestQuery.takeIf { it.isNotBlank() },
+                    offset = current.nextOffset,
                 ),
             )
-            feed = when (next) {
-                is CatalogResult.Ok -> current.copy(
-                    items = current.items + next.value.items,
-                    hasMore = next.value.hasMore,
-                    loadingMore = false,
-                )
-                // Keep what is already on screen; the retry row stays available.
-                is CatalogResult.Failed -> current.copy(loadingMore = false, hasMore = false)
+            currentCoroutineContext().ensureActive()
+            if (requestQuery == debouncedQuery && requestRevision == reloadKey) {
+                feed = feed.completePage(pending, next)
             }
         }
     }
@@ -420,6 +422,7 @@ fun HomeScreen(
                             item(key = "load-more", contentType = "state") {
                                 LoadMoreRow(
                                     loading = current.loadingMore,
+                                    failed = current.pageFailed,
                                     onLoadMore = { loadMore() },
                                 )
                             }
@@ -428,26 +431,6 @@ fun HomeScreen(
                 }
             }
         }
-    }
-}
-
-/** The state of the Home feed. One of these is always true; there is no default. */
-private sealed interface HomeFeed {
-    data object Loading : HomeFeed
-    data object Empty : HomeFeed
-    data object Error : HomeFeed
-    data class Content(
-        val items: List<CatalogProduct>,
-        val hasMore: Boolean,
-        val loadingMore: Boolean = false,
-    ) : HomeFeed
-}
-
-private fun CatalogResult<CatalogPage>.toFeed(): HomeFeed = when (this) {
-    is CatalogResult.Failed -> HomeFeed.Error
-    is CatalogResult.Ok -> when {
-        value.items.isEmpty() -> HomeFeed.Empty
-        else -> HomeFeed.Content(items = value.items, hasMore = value.hasMore)
     }
 }
 
@@ -464,7 +447,7 @@ private fun LoadingRow() {
 }
 
 @Composable
-private fun LoadMoreRow(loading: Boolean, onLoadMore: () -> Unit) {
+private fun LoadMoreRow(loading: Boolean, failed: Boolean, onLoadMore: () -> Unit) {
     Box(
         modifier = Modifier
             .fillMaxWidth()
@@ -475,7 +458,7 @@ private fun LoadMoreRow(loading: Boolean, onLoadMore: () -> Unit) {
             CircularProgressIndicator(modifier = Modifier.size(24.dp), strokeWidth = 2.dp)
         } else {
             Text(
-                text = stringResource(R.string.catalog_load_more),
+                text = stringResource(if (failed) R.string.common_retry else R.string.catalog_load_more),
                 style = TextXs.copy(fontWeight = FontWeight.Medium),
                 color = VelnoxBrand,
                 modifier = Modifier
