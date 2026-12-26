@@ -62,10 +62,15 @@ import re,sys,xml.etree.ElementTree as E
 nodes=list(E.parse(sys.argv[1]).iter("node"))
 labels=[("Home","หน้าแรก"),("Market","ตลาด"),("Orders","คำสั่งซื้อ"),("Cart","ตะกร้า"),("Account","บัญชี")]
 bounds=[]
-for pair in labels:
- matches=[n for n in nodes if n.get("clickable")=="true" and n.get("content-desc") in pair]
+for index,pair in enumerate(labels):
+ matches=[n for n in nodes if n.get("content-desc") in pair and n.get("enabled")=="true" and n.get("focusable")=="true"]
  assert len(matches)==1, f"Missing or duplicate compact tab: {pair}"
- box=list(map(int,re.findall(r"\d+",matches[0].get("bounds",""))))
+ node=matches[0]
+ # Compose intentionally marks the already-selected destination non-clickable.
+ # Validate its selected state and require the other four destinations clickable.
+ assert node.get("selected")==("true" if index==0 else "false"), f"Unexpected tab selection: {pair}"
+ assert index==0 or node.get("clickable")=="true", f"Inactive tab not clickable: {pair}"
+ box=list(map(int,re.findall(r"\d+",node.get("bounds",""))))
  assert len(box)==4 and box[3]-box[1]>=96 and box[2]-box[0]>=96, f"Compact tab touch target too small: {pair}"
  bounds.append(box)
 assert all(a[2]<=b[0] for a,b in zip(bounds,bounds[1:])), "Compact tabs overlap"
