@@ -4,7 +4,8 @@ on:
   push:
     branches: [main]
     paths:
-      - velnox-mobile/app/build.gradle.kts
+      - velnox-mobile/**
+      - scripts/verify-signed-android-ui.sh
       - .github/workflows/velnox-android-signed-release.yml
 permissions:
   contents: read

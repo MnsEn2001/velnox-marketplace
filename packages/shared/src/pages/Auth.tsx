@@ -569,7 +569,7 @@ function Auth() {
     const token = passwordChallengeRequired ? resolveTurnstileToken() : "";
     if (passwordChallengeRequired && !token) { requireTurnstile(setError); return; }
     if (verificationSent || directSignup) {
-      if (password.length < (directSignup?8:15) || password.length > 128 || !/[A-Za-z]/.test(password) || !/[0-9]/.test(password)) {setError(t(directSignup?"auth.qaStrongPassword":"auth.strongPassword"));return;}
+      if (password.length < 8 || password.length > 128 || !/[A-Za-z]/.test(password) || !/[0-9]/.test(password)) {setError(t(directSignup?"auth.qaStrongPassword":"auth.strongPassword"));return;}
       if (password !== confirmPassword) {setError(t("auth.passwordMismatch"));return;}
       if (!displayName.trim() || (!directSignup&&!EMAIL_VERIFICATION_CODE.test(verificationCode.trim()))) {
         setError(t("auth.registrationInvalid"));return;

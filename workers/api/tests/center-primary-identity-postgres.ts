@@ -429,7 +429,9 @@ try{
  const enrollmentCounter=Math.floor(Date.now()/30000)-1;
  const enrollmentCode=await staffTotpCode(inviteSeed,enrollmentCounter);
  const badEnrollmentCode=String((Number(enrollmentCode)+123456)%1000000).padStart(6,"0");
- const enrollment={inviteToken,password,seedHex,totp:enrollmentCode};
+ const enrollmentPassword="Local1a!";
+ const enrollment={inviteToken,password:enrollmentPassword,seedHex,totp:enrollmentCode};
+ assert.equal((await req("owner-invite/finish","POST",{...enrollment,password:"Local1!"},{},inviteEnv)).status,400);
  assert.equal((await req("owner-invite/finish","POST",{...enrollment,role:"owner"},{},inviteEnv)).status,400);
  assert.equal((await req("owner-invite/finish","POST",{...enrollment,totp:badEnrollmentCode},{},inviteEnv)).status,401);
  const enrolled=await Promise.all([req("owner-invite/finish","POST",enrollment,{},inviteEnv),req("owner-invite/finish","POST",enrollment,{},inviteEnv)]);
@@ -438,9 +440,10 @@ try{
  assert.equal((await req("owner-invite/info","POST",{inviteToken},{},inviteEnv)).status,401);
  const enrolledUser=(await owner.query("SELECT role,email_verified_at,password_hash FROM users WHERE id=$1",[inviteOwner])).rows[0];
  assert.equal(enrolledUser.role,"owner");assert.equal(enrolledUser.email_verified_at,null);assert.equal(enrolledUser.password_hash,null);
- assert.equal((await req("login","POST",login(inviteEmail,password,enrollmentCode),{},inviteEnv)).status,401);
+ assert.equal((await req("login","POST",login(inviteEmail,enrollmentPassword,enrollmentCode),{},inviteEnv)).status,401);
  const currentCode=await staffTotpCode(inviteSeed,Math.floor(Date.now()/30000));
- const invitedLogin=await req("login","POST",login(inviteEmail,password,currentCode),{},inviteEnv);
+ assert.equal((await req("login","POST",login(inviteEmail,"Local1!",currentCode),{},inviteEnv)).status,400);
+ const invitedLogin=await req("login","POST",login(inviteEmail,enrollmentPassword,currentCode),{},inviteEnv);
  assert.equal(invitedLogin.status,200);
  const invitedCookie=invitedLogin.headers.get("Set-Cookie")!.split(";")[0]!;
  assert.equal((await json(await req("me","GET",undefined,{Cookie:invitedCookie},inviteEnv))).data.user.id,inviteOwner);

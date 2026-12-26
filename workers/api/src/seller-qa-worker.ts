@@ -8,7 +8,7 @@ import { sellerDraftSchema } from "./modules/sellers/seller-draft.js";
 
 const ORIGIN="https://velseller.pages.dev", COOKIE="__Host-velseller_qa", MAX=16*1024;
 const HEX=/^[a-f0-9]{64}$/;
-const LOGIN=z.object({email:z.string().trim().toLowerCase().email().max(254),password:z.string().min(15).max(128),turnstileToken:z.string().min(1).max(2048)}).strict();
+const LOGIN=z.object({email:z.string().trim().toLowerCase().email().max(254),password:z.string().min(8).max(128),turnstileToken:z.string().min(1).max(2048)}).strict();
 const dummyHash="$pbkdf2-sha256$i=600000$"+"00".repeat(16)+"$"+"00".repeat(32);
 const root="/api/seller-qa/";
 type CoreBindings={ENVIRONMENT?:string;SELLER_QA_ENABLED?:string;DATABASE_URL?:string;SELLER_QA_DB_MARKER?:string;SELLER_QA_RATE_KEY?:string;SELLER_TURNSTILE_SECRET_KEY?:string};
