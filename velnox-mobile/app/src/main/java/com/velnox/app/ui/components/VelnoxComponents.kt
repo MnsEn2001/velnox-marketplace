@@ -4,6 +4,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -22,6 +23,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
@@ -171,19 +173,31 @@ fun BrandBadge(text: String, modifier: Modifier = Modifier) {
 /** Compact, sleek trust strip placed cleanly right under the hero banner on Home. */
 @Composable
 fun TrustRow(modifier: Modifier = Modifier) {
-    Row(
+    BoxWithConstraints(
         modifier = modifier
             .fillMaxWidth()
             .clip(SquircleSm)
             .background(MaterialTheme.colorScheme.surface)
             .border(1.dp, MaterialTheme.colorScheme.outline, SquircleSm)
             .padding(horizontal = 10.dp, vertical = 9.dp),
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-        verticalAlignment = Alignment.CenterVertically,
     ) {
-        TrustItem(VelnoxIcons.Truck, stringResource(R.string.home_trust_delivery), Modifier.weight(1f))
-        TrustItem(VelnoxIcons.ShieldCheck, stringResource(R.string.home_trust_secure), Modifier.weight(1f))
-        TrustItem(VelnoxIcons.Headphones, stringResource(R.string.home_trust_support), Modifier.weight(1f))
+        val stacked = maxWidth.value / LocalDensity.current.fontScale < 260f
+        if (stacked) {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                TrustItem(VelnoxIcons.Truck, stringResource(R.string.home_trust_delivery), Modifier.fillMaxWidth())
+                TrustItem(VelnoxIcons.ShieldCheck, stringResource(R.string.home_trust_secure), Modifier.fillMaxWidth())
+                TrustItem(VelnoxIcons.Headphones, stringResource(R.string.home_trust_support), Modifier.fillMaxWidth())
+            }
+        } else {
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                TrustItem(VelnoxIcons.Truck, stringResource(R.string.home_trust_delivery), Modifier.weight(1f))
+                TrustItem(VelnoxIcons.ShieldCheck, stringResource(R.string.home_trust_secure), Modifier.weight(1f))
+                TrustItem(VelnoxIcons.Headphones, stringResource(R.string.home_trust_support), Modifier.weight(1f))
+            }
+        }
     }
 }
 
@@ -208,9 +222,7 @@ private fun TrustItem(
             text = label,
             style = Text2xs,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.padding(start = 5.dp),
-            maxLines = 1,
-            overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f).padding(start = 5.dp),
         )
     }
 }

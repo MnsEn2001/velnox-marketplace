@@ -54,10 +54,41 @@ for spec in '320 640 1280 2.0' '390 780 1688 1.0' '768 1536 2048 1.0'; do
  "$adb" shell am start -W -n "$pkg/.MainActivity" >/dev/null
  sleep 12
  capture "${width}-home"
+ if [[ "$width" == 320 ]]; then
+  # The large-text compact bar exposes five full accessible names, not
+  # clipped visual labels, with actual 48dp minimum click targets.
+  python3 - "$out/${width}-home.xml" <<'PY_NAV'
+import re,sys,xml.etree.ElementTree as E
+nodes=list(E.parse(sys.argv[1]).iter("node"))
+labels=[("Home","หน้าแรก"),("Market","ตลาด"),("Orders","คำสั่งซื้อ"),("Cart","ตะกร้า"),("Account","บัญชี")]
+bounds=[]
+for pair in labels:
+ matches=[n for n in nodes if n.get("clickable")=="true" and n.get("content-desc") in pair]
+ assert len(matches)==1, f"Missing or duplicate compact tab: {pair}"
+ box=list(map(int,re.findall(r"\d+",matches[0].get("bounds",""))))
+ assert len(box)==4 and box[3]-box[1]>=96 and box[2]-box[0]>=96, f"Compact tab touch target too small: {pair}"
+ bounds.append(box)
+assert all(a[2]<=b[0] for a,b in zip(bounds,bounds[1:])), "Compact tabs overlap"
+PY_NAV
+ fi
  tap_label "$out/${width}-home.xml" "ตลาด" "Market"
  capture "${width}-market"
  tap_label "$out/${width}-market.xml" "บัญชี" "Account"
  capture "${width}-account-gate"
+ if [[ "$width" == 320 ]]; then
+  # The account screen must actually scroll to its guest-dismiss control; do
+  # not submit auth, just check navigation is still reachable at 2x font.
+  for attempt in 1 2 3; do
+   "$adb" shell input swipe 320 1080 320 320 400
+   sleep 1
+  done
+  capture "${width}-account-gate-scrolled"
+  python3 - "$out/${width}-account-gate-scrolled.xml" <<'PY_AUTH'
+import sys,xml.etree.ElementTree as E
+labels={"Continue browsing without signing in","กลับไปเลือกซื้อสินค้าโดยไม่เข้าสู่ระบบ"}
+assert any(n.get("text") in labels or n.get("content-desc") in labels for n in E.parse(sys.argv[1]).iter("node")), "Guest dismissal not reachable after scrolling"
+PY_AUTH
+ fi
  # Only screenshots of visible guest screens; no auth submission or CAPTCHA.
  "$adb" shell input keyevent 4
 done

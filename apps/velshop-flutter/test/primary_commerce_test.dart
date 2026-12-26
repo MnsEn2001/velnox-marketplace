@@ -11,6 +11,71 @@ void main() {
   final messenger =
       TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
   tearDown(() => messenger.setMockMethodCallHandler(MobileAuth.channel, null));
+  testWidgets('address form saves trimmed Thai postcode through owner-scoped bridge',
+      (tester) async {
+    Map<String, dynamic>? saved;
+    messenger.setMockMethodCallHandler(MobileAuth.channel, (call) async {
+      final args = Map<String, dynamic>.from(call.arguments as Map);
+      expect(args['ownerId'], owner);
+      if (args['operation'] == 'saveAddress') {
+        saved = Map<String, dynamic>.from(args['input'] as Map);
+      }
+      return {'ownerId': owner, 'testOnly': false, 'items': []};
+    });
+    await tester.pumpWidget(const MaterialApp(
+        home: PrimaryCommerceScreen(addresses: true, ownerId: owner)));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('เพิ่มที่อยู่'));
+    await tester.pumpAndSettle();
+    final fields = find.byType(TextFormField);
+    // The form fields retain the existing API schema.
+    final values = ['บ้าน', 'Buyer', '0812345678', '123 Main Rd', '', '',
+        '', 'Bangkok', ' 10110 '];
+    expect(fields, findsNWidgets(values.length));
+    for (var i = 0; i < values.length; i++) {
+      await tester.ensureVisible(fields.at(i));
+      await tester.enterText(fields.at(i), values[i]);
+    }
+    await tester.tap(find.text('บันทึก'));
+    await tester.pumpAndSettle();
+    expect(saved?['postalCode'], '10110');
+    expect(saved?['country'], 'TH');
+  });
+  testWidgets('cart refreshes from owner-scoped API on delivery return',
+      (tester) async {
+    var cartReads = 0;
+    messenger.setMockMethodCallHandler(MobileAuth.channel, (call) async {
+      final args = Map<String, dynamic>.from(call.arguments as Map);
+      expect(args['ownerId'], owner);
+      if (args['operation'] == 'checkoutStatus') {
+        return {'ownerId': owner, 'testOnly': true,
+          'paymentEnvironment': 'stripe_sandbox', 'enabled': false};
+      }
+      if (args['operation'] == 'cart') {
+        cartReads++;
+        return {
+          'ownerId': owner, 'testOnly': false,
+          'items': cartReads == 1 ? [
+            {'id': other, 'productName': 'Before delivery', 'quantity': 1,
+              'availableStock': 3, 'priceSnapshot': 12.34},
+          ] : [],
+        };
+      }
+      expect(args['operation'], 'addresses');
+      return {'ownerId': owner, 'testOnly': false, 'items': []};
+    });
+    await tester.pumpWidget(const MaterialApp(
+        home: PrimaryCommerceScreen(addresses: false, ownerId: owner)));
+    await tester.pumpAndSettle();
+    expect(find.text('Before delivery'), findsOneWidget);
+    await tester.tap(find.text('เลือกขนส่ง'));
+    await tester.pumpAndSettle();
+    await tester.pageBack();
+    await tester.pumpAndSettle();
+    expect(cartReads, 2);
+    expect(find.text('Before delivery'), findsNothing);
+    expect(find.text('ยังไม่มีข้อมูล'), findsOneWidget);
+  });
   test('sandbox response rejected', () async {
     messenger.setMockMethodCallHandler(MobileAuth.channel,
         (call) async => {'ownerId': owner, 'testOnly': true, 'items': []});

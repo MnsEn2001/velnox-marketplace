@@ -1,6 +1,6 @@
 import { useEffect } from "react";
 import { Link } from "react-router";
-import { ChevronRight, Cookie, FileText, Globe, LifeBuoy, LockKeyhole, MapPin, Settings2, ShieldCheck, UserRound } from "lucide-react";
+import { Bell, ChevronRight, Cookie, FileText, Globe, LifeBuoy, LockKeyhole, MapPin, Settings2, ShieldCheck, UserRound } from "lucide-react";
 import { ShopHeader } from "@/components/shop/ShopHeader";
 import { useCookieConsent } from "@/lib/cookie-consent";
 import { SUPPORTED_LANGUAGES, useLanguage, type Language } from "@/lib/i18n";
@@ -23,6 +23,7 @@ export default function ShopSettings(){
       {to:"/profile/account#personalization",label:tr("ความสนใจและคำแนะนำ","Interests and recommendations","စိတ်ဝင်စားမှုနှင့် အကြံပြုချက်များ"),icon:Settings2},
     ]:[]),
     {to:protectedLink("/addresses"),label:t("profile.addresses"),icon:MapPin},
+    {to:protectedLink("/notifications"),label:t("profile.notifications"),icon:Bell},
     {to:"/cookies",label:t("cookies.pageTitle"),icon:Cookie},
     {to:"/privacy",label:t("profile.privacy"),icon:ShieldCheck},
     {to:"/terms",label:t("profile.terms"),icon:FileText},

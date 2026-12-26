@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -43,9 +44,11 @@ import androidx.compose.ui.focus.FocusDirection
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.tooling.preview.Preview
@@ -322,7 +325,7 @@ fun LoginScreen(
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(44.dp)
+                    .heightIn(min = 48.dp)
                     .clip(Squircle)
                     .velnoxClickable(
                         enabled = !isSubmitting,
@@ -333,6 +336,8 @@ fun LoginScreen(
             ) {
                 Text(
                     text = stringResource(R.string.login_continue_browsing),
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier.padding(8.dp),
                     style = MaterialTheme.typography.bodySmall,
                     fontWeight = FontWeight.SemiBold,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -379,26 +384,32 @@ fun AuthBrandHeader(
     showBadge: Boolean = false,
     trailing: (@Composable () -> Unit)? = null,
 ) {
-    Row(
-        modifier = Modifier.fillMaxWidth(),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        BrandMark(size = 36)
-        Spacer(Modifier.width(10.dp))
-        Text(
-            text = stringResource(R.string.app_name),
-            style = MaterialTheme.typography.titleLarge,
-            color = MaterialTheme.colorScheme.onBackground,
-            modifier = Modifier.weight(1f),
-        )
-        if (showBadge) {
-            BrandBadge(text = stringResource(R.string.login_brand_badge))
-        }
-        if (trailing != null) {
-            if (showBadge) {
-                Spacer(Modifier.width(8.dp))
+    val compact = LocalDensity.current.fontScale >= 1.5f
+    Column(Modifier.fillMaxWidth()) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            BrandMark(size = 36)
+            Spacer(Modifier.width(10.dp))
+            Text(
+                text = stringResource(R.string.app_name),
+                style = MaterialTheme.typography.titleLarge,
+                color = MaterialTheme.colorScheme.onBackground,
+                modifier = Modifier.weight(1f),
+            )
+            if (!compact && showBadge) BrandBadge(text = stringResource(R.string.login_brand_badge))
+            if (!compact && trailing != null) {
+                if (showBadge) Spacer(Modifier.width(8.dp))
+                trailing()
             }
-            trailing()
+        }
+        if (compact) {
+            if (showBadge) BrandBadge(text = stringResource(R.string.login_brand_badge))
+            if (trailing != null) {
+                Spacer(Modifier.height(8.dp))
+                trailing()
+            }
         }
     }
 }
@@ -430,6 +441,7 @@ fun LoginLanguageSelector(
                 .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.7f))
                 .border(1.dp, MaterialTheme.colorScheme.outlineVariant, SquircleSm)
                 .velnoxClickable(role = Role.Button) { expanded = true }
+                .heightIn(min = 48.dp)
                 .padding(horizontal = 10.dp, vertical = 6.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -608,28 +620,47 @@ private fun RememberToggle(
 /** "No account? Sign up" — the entry to registration. */
 @Composable
 private fun SignUpRow(enabled: Boolean, onClick: () -> Unit) {
-    Row(
-        modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.Center,
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
+    val question: @Composable () -> Unit = {
         Text(
             text = stringResource(R.string.login_no_account),
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
+            textAlign = TextAlign.Center,
         )
-        Spacer(Modifier.width(6.dp))
+    }
+    val action: @Composable () -> Unit = {
         Text(
             text = stringResource(R.string.login_signup),
             style = MaterialTheme.typography.bodySmall,
             fontWeight = FontWeight.SemiBold,
             color = VelnoxBrand,
+            textAlign = TextAlign.Center,
             modifier = Modifier
+                .heightIn(min = 48.dp)
                 .graphicsLayer { alpha = if (enabled) 1f else 0.6f }
                 .clip(SquircleXs)
                 .velnoxClickable(enabled = enabled, role = Role.Button, onClick = onClick)
-                .padding(horizontal = 6.dp, vertical = 6.dp),
+                .padding(horizontal = 6.dp, vertical = 8.dp),
         )
+    }
+    if (LocalDensity.current.fontScale >= 1.5f) {
+        Column(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+            question()
+            action()
+        }
+    } else {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.Center,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            question()
+            Spacer(Modifier.width(6.dp))
+            action()
+        }
     }
 }
 

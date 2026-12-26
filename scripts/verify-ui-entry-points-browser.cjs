@@ -22,6 +22,7 @@ for(const width of [320,390,768,1440]){
  const overflow=async()=>assert(await page.locator("html").evaluate(e=>e.scrollWidth<=e.clientWidth+1),"document overflows "+width+" "+page.url());
  await page.goto("https://velshop.pages.dev/settings");
  await page.getByRole("heading",{level:1,name:/ตั้งค่า|Settings/}).waitFor();
+ assert.equal(await page.locator('a[href="/auth?returnTo=%2Fnotifications"]').count(),1);
  const reject=page.getByRole("button",{name:/ปฏิเสธที่ไม่จำเป็น|Reject non-essential/});if(await reject.count())await reject.click();
  await page.getByRole("button",{name:/ตั้งค่าคุกกี้|Cookie settings/}).first().click();
  const dialog=page.getByRole("dialog");await dialog.waitFor();await dialog.getByRole("button",{name:/บันทึก|Save/}).click();await overflow();
