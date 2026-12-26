@@ -36,7 +36,9 @@ async function readBounded(req){
 }
 function enrollmentBody(route,body){
  const finish=route==="owner-invite/finish",token=/^[a-f0-9]{64}$/;
- return !!body&&typeof body==="object"&&!Array.isArray(body)&&Object.keys(body).length===(finish?4:1)&&
+ const hasAlgorithm=!!body&&Object.prototype.hasOwnProperty.call(body,"algorithm");
+ return !!body&&typeof body==="object"&&!Array.isArray(body)&&Object.keys(body).length===(finish?(hasAlgorithm?5:4):1)&&
+ (!hasAlgorithm||finish&&["SHA-1","SHA-256"].includes(body.algorithm))&&
  typeof body.inviteToken==="string"&&token.test(body.inviteToken)&&(!finish||typeof body.password==="string"&&body.password.length>=8&&body.password.length<=128&&typeof body.seedHex==="string"&&token.test(body.seedHex)&&typeof body.totp==="string"&&/^\d{6}$/.test(body.totp));
 }
 function loginBody(body){

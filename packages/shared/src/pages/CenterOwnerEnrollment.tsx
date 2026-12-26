@@ -13,7 +13,7 @@ function base32(bytes:Uint8Array){
 // Local preflight only. The server must still independently verify the TOTP,
  // invitation and rate limits, and make the enrollment atomic.
 async function matchesCurrentCode(seed:Uint8Array,code:string){
- const key=await crypto.subtle.importKey("raw",new Uint8Array(seed),{name:"HMAC",hash:"SHA-256"},false,["sign"]);
+ const key=await crypto.subtle.importKey("raw",new Uint8Array(seed),{name:"HMAC",hash:"SHA-1"},false,["sign"]);
  const counter=Math.floor(Date.now()/30000);
  for(const step of [counter,counter-1,counter+1]){
   const input=new ArrayBuffer(8);new DataView(input).setBigUint64(0,BigInt(step),false);
@@ -28,7 +28,7 @@ export default function CenterOwnerEnrollment({token}:{token:string}){
  const [info,setInfo]=useState<{email:string;name:string}|null>(null);
  const [seed,setSeed]=useState<Uint8Array|null>(null);
  const [password,setPassword]=useState(""),[confirm,setConfirm]=useState(""),[totp,setTotp]=useState("");
- const [busy,setBusy]=useState(false),[error,setError]=useState(""),[done,setDone]=useState(false);
+ const [busy,setBusy]=useState(false),[error,setError]=useState(""),[done,setDone]=useState(false),[copied,setCopied]=useState(false);
  const inFlight=useRef(false);
  useEffect(()=>{
   const controller=new AbortController();
@@ -44,11 +44,11 @@ export default function CenterOwnerEnrollment({token}:{token:string}){
   inFlight.current=true;setBusy(true);setError("");
   try{
    if(!await matchesCurrentCode(seed,totp)){
-    setError("รหัส 6 หลักไม่ตรงกับคีย์บนหน้านี้ ตรวจสอบ SHA-256 (ไม่ใช่ SHA-1), เวลาอัตโนมัติ และลองรหัสใหม่จากแอป Authenticator");
+    setError("รหัส 6 หลักไม่ตรงกับคีย์บนหน้านี้ ตรวจสอบ SHA-1, เวลาอัตโนมัติ และลองรหัสใหม่จากแอป Authenticator");
     return;
    }
    const seedHex=Array.from(seed,x=>x.toString(16).padStart(2,"0")).join("");
-   const r=await fetch("/api/center-qa/owner-invite/finish",{method:"POST",headers:{"Content-Type":"application/json",Accept:"application/json"},credentials:"same-origin",cache:"no-store",redirect:"error",body:JSON.stringify({inviteToken:token,password,seedHex,totp}),signal:AbortSignal.timeout(15000)});
+   const r=await fetch("/api/center-qa/owner-invite/finish",{method:"POST",headers:{"Content-Type":"application/json",Accept:"application/json"},credentials:"same-origin",cache:"no-store",redirect:"error",body:JSON.stringify({inviteToken:token,password,seedHex,totp,algorithm:"SHA-1"}),signal:AbortSignal.timeout(15000)});
    const d=await r.json();if(!r.ok||d.success!==true||d.data?.enrolled!==true)throw Error();
    seed.fill(0);setSeed(null);setPassword("");setConfirm("");setDone(true);
   }catch{setError("ระบบยังไม่สามารถยืนยันบัญชีได้ กรุณาตรวจสอบเวลาบนอุปกรณ์ รอรหัสใหม่ และลองอีกครั้งโดยไม่รีเฟรชหน้านี้");}
@@ -60,10 +60,14 @@ export default function CenterOwnerEnrollment({token}:{token:string}){
     {done?<><p role="status">สร้างบัญชีเจ้าของบริษัทเรียบร้อยแล้ว รอรหัสยืนยันใหม่จากแอป Authenticator ก่อนเข้าสู่ระบบ</p><Button asChild><a href="/auth">เข้าสู่ VelCenter</a></Button></>:info&&seed?
      <form className="grid gap-3" onSubmit={enroll}>
       <p className="text-sm break-all">{info.name} · {info.email}</p>
-      <p className="text-sm">ตั้งรหัสผ่าน 8–128 ตัวอักษร แนะนำรหัสผ่านที่ยาวและไม่ใช้ซ้ำ จากนั้นเพิ่มบัญชีใหม่ในแอป Authenticator ที่รองรับ SHA-256</p>
-      <div className="rounded-lg border p-3 text-sm"><p className="font-medium">คีย์สำหรับ Authenticator (เก็บไว้ในอุปกรณ์ของคุณเท่านั้น)</p><code className="block break-all select-all">{base32(seed)}</code><ol className="mt-2 list-decimal space-y-1 pl-5 text-xs text-muted-foreground">
+      <p className="text-sm">ตั้งรหัสผ่าน 8–128 ตัวอักษร แนะนำรหัสผ่านที่ยาวและไม่ใช้ซ้ำ จากนั้นเพิ่มบัญชีใหม่ด้วย Google Authenticator หรือแอป Authenticator ทั่วไป</p>
+      <div className="rounded-lg border p-3 text-sm"><p className="font-medium">คีย์สำหรับ Authenticator (เก็บไว้ในอุปกรณ์ของคุณเท่านั้น)</p><code className="block break-all select-all">{base32(seed)}</code>
+      <div className="mt-3 flex flex-wrap gap-2">
+       <Button type="button" variant="outline" className="min-h-11" onClick={async()=>{try{if(!navigator.clipboard)throw Error();await navigator.clipboard.writeText(base32(seed));setCopied(true);}catch{setError("คัดลอกอัตโนมัติไม่ได้ กรุณาเลือกคัดลอกคีย์ด้านบน");}}}>{copied?"คัดลอกแล้ว":"คัดลอกคีย์"}</Button>
+       <Button asChild variant="outline" className="min-h-11"><a href={"otpauth://totp/"+encodeURIComponent("Velnox:"+info.email)+"?secret="+base32(seed)+"&issuer=Velnox&algorithm=SHA1&digits=6&period=30"}>เปิดแอป Authenticator</a></Button>
+      </div><ol className="mt-2 list-decimal space-y-1 pl-5 text-xs text-muted-foreground">
        <li>เพิ่มบัญชีใหม่ในแอป Authenticator แบบกรอกคีย์เอง แล้วใส่คีย์จากด้านบนให้ครบ</li>
-       <li>เลือก TOTP (Time-based), อัลกอริทึม SHA-256 (ไม่ใช่ SHA-1), 6 หลัก, ช่วงเวลา 30 วินาที</li>
+       <li>เลือก TOTP (ตามเวลา), SHA-1 (ค่ามาตรฐาน), 6 หลัก, 30 วินาที หากแอปไม่มีตัวเลือก SHA-1 ให้ใช้ค่าเริ่มต้น</li>
        <li>เปิดการตั้งวันที่และเวลาอัตโนมัติ แล้วกรอกรหัส 6 หลักที่เพิ่งแสดงในแอป</li>
       </ol><p className="mt-2 text-xs font-medium">อย่ารีเฟรชหรือเปิดหน้านี้ใหม่ระหว่างตั้งค่า เพราะจะสร้างคีย์ใหม่ หากเปิดใหม่แล้วให้เพิ่มบัญชีด้วยคีย์ปัจจุบันอีกครั้ง</p></div>
       <label className="grid gap-1 text-sm">รหัสผ่านใหม่<Input required minLength={8} maxLength={128} type="password" autoComplete="new-password" value={password} onChange={e=>setPassword(e.target.value)} disabled={busy}/></label>
