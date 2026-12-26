@@ -39,7 +39,7 @@ function validLogin(value:unknown):value is LoginInput{
  if(!value||typeof value!=="object")return false;
  const x=value as Record<string,unknown>;
  return Object.keys(x).length===3&&typeof x.email==="string"&&x.email.length<=254&&/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(x.email.trim())&&
- typeof x.password==="string"&&x.password.length>=15&&x.password.length<=128&&typeof x.totp==="string"&&/^\d{6}$/.test(x.totp);
+ typeof x.password==="string"&&x.password.length>=8&&x.password.length<=128&&typeof x.totp==="string"&&/^\d{6}$/.test(x.totp);
 }
 function principal(row:Pick<StaffRow,"user_id"|"email"|"name"|"assigned_role">):StaffPrincipal{
  return {sub:row.user_id,email:row.email,name:row.name,role:row.assigned_role,audience:CENTER_AUDIENCE,method:"password+totp"};

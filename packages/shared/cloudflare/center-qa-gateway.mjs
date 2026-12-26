@@ -37,11 +37,11 @@ async function readBounded(req){
 function enrollmentBody(route,body){
  const finish=route==="owner-invite/finish",token=/^[a-f0-9]{64}$/;
  return !!body&&typeof body==="object"&&!Array.isArray(body)&&Object.keys(body).length===(finish?4:1)&&
- typeof body.inviteToken==="string"&&token.test(body.inviteToken)&&(!finish||typeof body.password==="string"&&body.password.length>=15&&body.password.length<=128&&typeof body.seedHex==="string"&&token.test(body.seedHex)&&typeof body.totp==="string"&&/^\d{6}$/.test(body.totp));
+ typeof body.inviteToken==="string"&&token.test(body.inviteToken)&&(!finish||typeof body.password==="string"&&body.password.length>=8&&body.password.length<=128&&typeof body.seedHex==="string"&&token.test(body.seedHex)&&typeof body.totp==="string"&&/^\d{6}$/.test(body.totp));
 }
 function loginBody(body){
  return !!body&&typeof body==="object"&&!Array.isArray(body)&&Object.keys(body).length===3&&
- typeof body.email==="string"&&body.email.length<=254&&typeof body.password==="string"&&body.password.length>=15&&body.password.length<=128&&
+ typeof body.email==="string"&&body.email.length<=254&&typeof body.password==="string"&&body.password.length>=8&&body.password.length<=128&&
  typeof body.totp==="string"&&/^\d{6}$/.test(body.totp);
 }
 function safeUser(data){

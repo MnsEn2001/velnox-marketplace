@@ -10,6 +10,20 @@ function base32(bytes:Uint8Array){
  for(const byte of bytes){acc=(acc<<8)|byte;bits+=8;while(bits>=5){bits-=5;output+=alphabet[(acc>>bits)&31];}}
  if(bits)output+=alphabet[(acc<<(5-bits))&31];return output;
 }
+// Local preflight only. The server must still independently verify the TOTP,
+ // invitation and rate limits, and make the enrollment atomic.
+async function matchesCurrentCode(seed:Uint8Array,code:string){
+ const key=await crypto.subtle.importKey("raw",new Uint8Array(seed),{name:"HMAC",hash:"SHA-256"},false,["sign"]);
+ const counter=Math.floor(Date.now()/30000);
+ for(const step of [counter,counter-1,counter+1]){
+  const input=new ArrayBuffer(8);new DataView(input).setBigUint64(0,BigInt(step),false);
+  const mac=new Uint8Array(await crypto.subtle.sign("HMAC",key,input));
+  const offset=mac[mac.length-1]!&15;
+  const value=new DataView(mac.buffer).getUint32(offset,false)&0x7fffffff;
+  if(String(value%1000000).padStart(6,"0")===code)return true;
+ }
+ return false;
+}
 export default function CenterOwnerEnrollment({token}:{token:string}){
  const [info,setInfo]=useState<{email:string;name:string}|null>(null);
  const [seed,setSeed]=useState<Uint8Array|null>(null);
@@ -26,15 +40,19 @@ export default function CenterOwnerEnrollment({token}:{token:string}){
  },[token]);
  async function enroll(e:FormEvent){
   e.preventDefault();
-  if(inFlight.current||!info||!seed||password.length<15||password!==confirm||!/^\d{6}$/.test(totp))return;
+  if(inFlight.current||!info||!seed||password.length<8||password.length>128||password!==confirm||!/^\d{6}$/.test(totp))return;
   inFlight.current=true;setBusy(true);setError("");
   try{
+   if(!await matchesCurrentCode(seed,totp)){
+    setError("รหัส 6 หลักไม่ตรงกับคีย์บนหน้านี้ ตรวจสอบ SHA-256 (ไม่ใช่ SHA-1), เวลาอัตโนมัติ และลองรหัสใหม่จากแอป Authenticator");
+    return;
+   }
    const seedHex=Array.from(seed,x=>x.toString(16).padStart(2,"0")).join("");
    const r=await fetch("/api/center-qa/owner-invite/finish",{method:"POST",headers:{"Content-Type":"application/json",Accept:"application/json"},credentials:"same-origin",cache:"no-store",redirect:"error",body:JSON.stringify({inviteToken:token,password,seedHex,totp}),signal:AbortSignal.timeout(15000)});
    const d=await r.json();if(!r.ok||d.success!==true||d.data?.enrolled!==true)throw Error();
-   seed.fill(0);setSeed(null);setDone(true);
-  }catch{setError("ตั้งค่าบัญชีไม่สำเร็จ กรุณาตรวจสอบรหัสยืนยันและคำเชิญ");}
-  finally{setPassword("");setConfirm("");setTotp("");setBusy(false);inFlight.current=false;}
+   seed.fill(0);setSeed(null);setPassword("");setConfirm("");setDone(true);
+  }catch{setError("ระบบยังไม่สามารถยืนยันบัญชีได้ กรุณาตรวจสอบเวลาบนอุปกรณ์ รอรหัสใหม่ และลองอีกครั้งโดยไม่รีเฟรชหน้านี้");}
+  finally{setTotp("");setBusy(false);inFlight.current=false;}
  }
  return <main className="min-h-screen flex items-center justify-center bg-background px-4 py-8">
   <Card className="w-full max-w-md"><CardHeader><div className="flex justify-center"><Logo/></div><CardTitle>ตั้งค่าบัญชีเจ้าของบริษัท</CardTitle></CardHeader>
@@ -42,12 +60,16 @@ export default function CenterOwnerEnrollment({token}:{token:string}){
     {done?<><p role="status">สร้างบัญชีเจ้าของบริษัทเรียบร้อยแล้ว รอรหัสยืนยันใหม่จากแอป Authenticator ก่อนเข้าสู่ระบบ</p><Button asChild><a href="/auth">เข้าสู่ VelCenter</a></Button></>:info&&seed?
      <form className="grid gap-3" onSubmit={enroll}>
       <p className="text-sm break-all">{info.name} · {info.email}</p>
-      <p className="text-sm">ตั้งรหัสผ่านอย่างน้อย 15 ตัวอักษร และเพิ่มบัญชีในแอป Authenticator ที่รองรับ SHA-256, 6 หลัก, 30 วินาที</p>
-      <div className="rounded-lg border p-3 text-sm"><p className="font-medium">คีย์สำหรับ Authenticator (เก็บไว้ในอุปกรณ์ของคุณเท่านั้น)</p><code className="block break-all select-all">{base32(seed)}</code><p className="mt-2 text-xs text-muted-foreground">เลือก Time-based, SHA-256, 6 digits, 30 seconds</p></div>
-      <label className="grid gap-1 text-sm">รหัสผ่านใหม่<Input required minLength={15} maxLength={128} type="password" autoComplete="new-password" value={password} onChange={e=>setPassword(e.target.value)} disabled={busy}/></label>
-      <label className="grid gap-1 text-sm">ยืนยันรหัสผ่าน<Input required minLength={15} maxLength={128} type="password" autoComplete="new-password" value={confirm} onChange={e=>setConfirm(e.target.value)} disabled={busy}/></label>
+      <p className="text-sm">ตั้งรหัสผ่าน 8–128 ตัวอักษร แนะนำรหัสผ่านที่ยาวและไม่ใช้ซ้ำ จากนั้นเพิ่มบัญชีใหม่ในแอป Authenticator ที่รองรับ SHA-256</p>
+      <div className="rounded-lg border p-3 text-sm"><p className="font-medium">คีย์สำหรับ Authenticator (เก็บไว้ในอุปกรณ์ของคุณเท่านั้น)</p><code className="block break-all select-all">{base32(seed)}</code><ol className="mt-2 list-decimal space-y-1 pl-5 text-xs text-muted-foreground">
+       <li>เพิ่มบัญชีใหม่ในแอป Authenticator แบบกรอกคีย์เอง แล้วใส่คีย์จากด้านบนให้ครบ</li>
+       <li>เลือก TOTP (Time-based), อัลกอริทึม SHA-256 (ไม่ใช่ SHA-1), 6 หลัก, ช่วงเวลา 30 วินาที</li>
+       <li>เปิดการตั้งวันที่และเวลาอัตโนมัติ แล้วกรอกรหัส 6 หลักที่เพิ่งแสดงในแอป</li>
+      </ol><p className="mt-2 text-xs font-medium">อย่ารีเฟรชหรือเปิดหน้านี้ใหม่ระหว่างตั้งค่า เพราะจะสร้างคีย์ใหม่ หากเปิดใหม่แล้วให้เพิ่มบัญชีด้วยคีย์ปัจจุบันอีกครั้ง</p></div>
+      <label className="grid gap-1 text-sm">รหัสผ่านใหม่<Input required minLength={8} maxLength={128} type="password" autoComplete="new-password" value={password} onChange={e=>setPassword(e.target.value)} disabled={busy}/></label>
+      <label className="grid gap-1 text-sm">ยืนยันรหัสผ่าน<Input required minLength={8} maxLength={128} type="password" autoComplete="new-password" value={confirm} onChange={e=>setConfirm(e.target.value)} disabled={busy}/></label>
       <label className="grid gap-1 text-sm">รหัส Authenticator 6 หลัก<Input required inputMode="numeric" autoComplete="one-time-code" pattern="[0-9]{6}" maxLength={6} value={totp} onChange={e=>setTotp(e.target.value)} disabled={busy}/></label>
-      <Button disabled={busy||password.length<15||password!==confirm||!/^\d{6}$/.test(totp)} type="submit">{busy?"กำลังตั้งค่า…":"สร้างบัญชีเจ้าของบริษัท"}</Button>
+      <Button disabled={busy||password.length<8||password.length>128||password!==confirm||!/^\d{6}$/.test(totp)} type="submit">{busy?"กำลังตั้งค่า…":"สร้างบัญชีเจ้าของบริษัท"}</Button>
      </form>:!error?<p role="status">กำลังตรวจคำเชิญ…</p>:null}
     {error&&<p role="alert" className="text-sm text-destructive">{error}</p>}
     {!done&&<a className="text-sm underline" href="/auth">กลับหน้าเข้าสู่ระบบ</a>}

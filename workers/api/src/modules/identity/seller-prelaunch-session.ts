@@ -16,7 +16,7 @@ const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const dummyHash = "$pbkdf2-sha256$i=600000$" + "00".repeat(16) + "$" + "00".repeat(32);
 const loginSchema = z.object({
   email: z.string().email().max(254).transform(s => s.toLowerCase()),
-  password: z.string().min(15).max(128),
+  password: z.string().min(8).max(128),
   turnstileToken: z.string().min(1).max(2048),
 }).strict();
 

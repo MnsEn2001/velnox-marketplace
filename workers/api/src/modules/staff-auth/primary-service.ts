@@ -31,14 +31,14 @@ async function hmac(secret:string,input:string){
 }
 /** Exported for secret-safe offline provisioning; this is input to bcrypt, not a password hash. */
 export async function primaryStaffPasswordPrehash(password:string,pepper:string):Promise<string>{
- if(!validStaffKey(pepper)||password.length<15||password.length>128)throw Error("Invalid primary staff credential.");
+ if(!validStaffKey(pepper)||password.length<8||password.length>128)throw Error("Invalid primary staff credential.");
  return hmac(pepper,"velcenter-primary-password:v1:"+password);
 }
 function validLogin(value:unknown):value is {email:string;password:string;totp:string}{
  if(!value||typeof value!=="object"||Array.isArray(value))return false;
  const x=value as Record<string,unknown>;
  return Object.keys(x).length===3&&typeof x.email==="string"&&x.email.length<=254&&/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(x.email.trim())
-   &&typeof x.password==="string"&&x.password.length>=15&&x.password.length<=128&&typeof x.totp==="string"&&/^\d{6}$/.test(x.totp);
+   &&typeof x.password==="string"&&x.password.length>=8&&x.password.length<=128&&typeof x.totp==="string"&&/^\d{6}$/.test(x.totp);
 }
 function parsePrincipal(row:unknown):StaffPrincipal{
  if(!row||typeof row!=="object"||Array.isArray(row))throw forbidden();
@@ -95,7 +95,7 @@ export class PrimaryStaffAuthService {
   if(!input||typeof input!=="object"||Array.isArray(input))throw forbidden();
   const x=input as Record<string,unknown>,token=x.inviteToken;
   if(Object.keys(x).length!==(finish?4:1)||typeof token!=="string"||!TOKEN.test(token))throw forbidden();
-  if(finish&&(typeof x.password!=="string"||x.password.length<15||x.password.length>128||typeof x.seedHex!=="string"||!TOKEN.test(x.seedHex)||/^0+$/.test(x.seedHex)||typeof x.totp!=="string"||!/^\d{6}$/.test(x.totp)))throw forbidden();
+  if(finish&&(typeof x.password!=="string"||x.password.length<8||x.password.length>128||typeof x.seedHex!=="string"||!TOKEN.test(x.seedHex)||/^0+$/.test(x.seedHex)||typeof x.totp!=="string"||!/^\d{6}$/.test(x.totp)))throw forbidden();
   const digest=await hashToken(token),c=this.config;
   const info=(await this.db.query<{result:unknown}>("SELECT public.center_primary_owner_invite_info($1,$2,$3) AS result",[c.marker,digest,await hmac(c.rateLimitKey!,"primary-owner-invite-ip:"+ip)])).rows[0]?.result as Record<string,unknown>|undefined;
   if(!info||typeof info.ownerId!=="string"||!UUID.test(info.ownerId)||!realCenterEmail(info.email)||!this.allowed(info.email)||typeof info.name!=="string"||info.name.length>120)throw forbidden();

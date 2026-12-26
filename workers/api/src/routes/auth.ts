@@ -105,7 +105,7 @@ authRoutes.get("/status",async c=>c.json({success:true,data:await identityReadin
 const verifyEmailSchema=emailSchema.refine(value=>value.length<=254);
 const completeEmailSchema=z.object({
   token:z.string().regex(/^[a-f0-9]{64}$/),name:z.string().trim().min(1).max(100),
-  password:passwordSchema.min(15,"Use at least 15 characters."),phone:phoneSchema.optional()
+  password:passwordSchema.min(8,"Use at least 8 characters."),phone:phoneSchema.optional()
 });
 authRoutes.post("/email/start",async c=>{
   const body=await c.req.json().catch(()=>null);
