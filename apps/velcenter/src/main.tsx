@@ -10,7 +10,7 @@ import {
 } from "@velnox/shared/lib/app-shell";
 import { siteBasename } from "@velnox/shared/lib/sites";
 import { IdentityMerge } from "@velnox/shared/lib/track";
-import { lazy } from "react";
+import { lazy, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { BrowserRouter, Route, Routes } from "react-router";
 import "../../../packages/shared/src/index.css";
@@ -19,7 +19,16 @@ import { initMonitoring } from "@velnox/shared/lib/monitoring";
 initMonitoring();
 
 const Center = lazy(() => import("@/pages/Center"));
-const AuthPage = lazy(() => import("@velnox/shared/pages/Auth"));
+const SharedAuthPage = lazy(() => import("@velnox/shared/pages/Auth"));
+const CenterPortal = lazy(() => import("@/pages/CenterPortal"));
+
+function AuthPage() {
+  // Preserve the existing one-use enrollment form (which strips the token
+  // from the hash itself), and the legacy/noncanonical deployment path.
+  const canonical = import.meta.env.VITE_PORTAL_QA_AUTH === "1" && window.location.origin === "https://velcenter.pages.dev";
+  const [ownerEnrollment] = useState(() => /^#owner-invite=[a-f0-9]{64}$/.test(window.location.hash));
+  return canonical && !ownerEnrollment ? <CenterPortal /> : <SharedAuthPage />;
+}
 const NotFound = lazy(() => import("@velnox/shared/pages/NotFound"));
 
 createRoot(document.getElementById("root")!).render(

@@ -1,0 +1,21 @@
+/* Canonical marketplace pages keep the same shared theme and brand palette. */
+.primary-seller-page > main {
+  min-width: 0;
+}
+@media (min-width: 1024px) {
+  .primary-seller-page > main {
+    width: calc(100% - 14rem);
+    max-width: none;
+    margin-left: 14rem;
+    margin-right: 0;
+  }
+}
+@media (min-width: 1600px) {
+  .primary-seller-page > main {
+    max-width: 1440px;
+    margin-left: max(14rem, calc((100% - 1440px + 14rem) / 2));
+  }
+}
+.site-app:has(.primary-seller-page) {
+  padding-bottom: env(safe-area-inset-bottom, 0px);
+}

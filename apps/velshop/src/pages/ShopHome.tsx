@@ -34,6 +34,11 @@ import {
   Gem,
   Headphones,
   Heart,
+  LayoutGrid,
+  ReceiptText,
+  Tag,
+  MessageCircle,
+  LifeBuoy,
   Home,
   Laptop,
   Map as MapIcon,
@@ -319,6 +324,26 @@ export default function ShopHome() {
           <AnnouncementCarousel items={announcements} />
         </div>
       </section>
+
+      {/* Discovery and customer-service shortcuts: actual catalogue filters
+          and existing account routes, not dummy promotions or action cards. */}
+      <nav aria-label={lang==="th"?"ทางลัดการช้อป":lang==="my"?"စျေးဝယ်ဖြတ်လမ်း":"Shopping shortcuts"} className="mx-auto w-full max-w-6xl px-4 pt-4 sm:px-6">
+        <div className="grid grid-cols-3 gap-2 rounded-squircle-lg border bg-card p-2 sm:grid-cols-6 sm:p-3">
+          {[
+            {to:"/categories",icon:LayoutGrid,label:t("nav.categories")},
+            {to:"/products?sort=newest&inStock=1",icon:Sparkles,label:t("products.sortNewest")},
+            ...(!publicOnly?[
+              {to:"/products?sale=1",icon:Tag,label:t("products.onSaleOnly")},
+              {to:"/orders",icon:ReceiptText,label:t("nav.orders")},
+              {to:"/wishlist",icon:Heart,label:t("profile.wishlist")},
+              {to:"/chat",icon:MessageCircle,label:t("profile.chat")},
+            ]:[]),
+          ].map(({to,icon:Icon,label})=><Link key={to} to={to} className="flex min-h-20 min-w-0 flex-col items-center justify-center gap-2 rounded-squircle px-1 py-2 text-center text-xs font-medium leading-snug transition-colors hover:bg-secondary focus-visible:outline-2 focus-visible:outline-brand">
+            <span className="flex size-11 items-center justify-center rounded-squircle bg-accent text-brand-strong"><Icon className="size-5" strokeWidth={1.8} aria-hidden/></span>
+            <span className="break-words">{label}</span>
+          </Link>)}
+        </div>
+      </nav>
 
       {/* Top Seller CTA Banner — rounded emerald card, session-dismissible */}
       <TopBanner catalogOnly={publicOnly} />

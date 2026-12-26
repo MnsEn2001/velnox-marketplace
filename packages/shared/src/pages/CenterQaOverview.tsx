@@ -44,10 +44,27 @@ export function CenterQaOverviewSummary({overview,thai}:{overview:CenterOverview
     testPurchaseCount:["รายการจำลอง (ไม่จัดส่ง)","Simulated purchases (non-fulfillable)"],
     testPaidPurchaseCount:["รายการจำลองชำระแล้ว","Paid simulated purchases"],
   };
-  return <dl className="grid grid-cols-1 min-[360px]:grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-2 text-xs">
-    {COUNTERS.map(k=><div key={k} className="rounded-squircle-sm border border-slate-200 p-2"><dt className="text-slate-600">{labels[k][thai?0:1]}</dt><dd className="mt-1 text-lg font-semibold text-slate-900">{overview[k].toLocaleString(thai?"th-TH":"en-US")}</dd></div>)}
-    {overview.scope==="primary_marketplace"&&PRIMARY_COUNTERS.map(k=><div key={k} className="rounded-squircle-sm border border-slate-200 p-2"><dt className="text-slate-600">{extra[k][thai?0:1]}</dt><dd className="mt-1 text-lg font-semibold text-slate-900">{overview[k].toLocaleString(thai?"th-TH":"en-US")}</dd></div>)}
-  </dl>;
+  const locale=thai?"th-TH":"en-US";
+  type Metric=typeof COUNTERS[number]|typeof PRIMARY_COUNTERS[number];
+  const groups:{title:[string,string];keys:Metric[]}[]=[
+    {title:["บัญชีและร้านค้า","Accounts and shops"],keys:["buyerCount","sellerCount","verifiedSellerCount","pendingSellerCount","shopCount","activeShopCount"]},
+    {title:["สินค้าและการเผยแพร่","Catalog and publishing"],keys:["productCount","draftProductCount","pendingProductCount","publishedProductCount",...(overview.scope==="primary_marketplace"?["excludedProductCount" as const]:[])]},
+    {title:["คำสั่งซื้อ","Orders"],keys:["orderCount","paidOrderCount"]},
+  ];
+  if(overview.scope==="primary_marketplace")groups.push({title:["Sandbox และรายการทดสอบ","Sandbox and test activity"],keys:["sandboxOrderCount","sandboxPaidOrderCount","unclassifiedOrderCount","testPurchaseCount","testPaidPurchaseCount"]});
+  const getCount=(key:Metric)=>key in overview?Number((overview as unknown as Record<string,unknown>)[key]):0;
+  const getLabel=(key:Metric)=>(key in labels?labels[key as keyof typeof labels]:extra[key as keyof typeof extra])[thai?0:1];
+  return <div className="space-y-5">
+    {groups.map(group=><section key={group.title[1]} aria-label={group.title[thai?0:1]}>
+      <h3 className="mb-2 text-sm font-semibold text-foreground">{group.title[thai?0:1]}</h3>
+      <dl className="grid grid-cols-2 lg:grid-cols-3 2xl:grid-cols-4 gap-2 sm:gap-2.5">
+        {group.keys.map(k=><div key={k} className="min-w-0 rounded-squircle border bg-card p-2.5 sm:p-3 shadow-soft">
+          <dt className="break-words text-xs leading-relaxed text-muted-foreground">{getLabel(k)}</dt>
+          <dd className="mt-2 text-2xl font-semibold tabular-nums tracking-tight text-foreground">{getCount(k).toLocaleString(locale)}</dd>
+        </div>)}
+      </dl>
+    </section>)}
+  </div>;
 }
 export default function CenterQaOverviewPanel({role,sessionId,thai,onExpired,primary=false}:{primary?:boolean;role:string;sessionId:string;thai:boolean;onExpired:(value:null)=>void}){
   const allowed=canViewCenterQaOverview(role);
@@ -78,12 +95,12 @@ export default function CenterQaOverviewPanel({role,sessionId,thai,onExpired,pri
   if(!allowed)return <p className="text-xs text-slate-500">{t("บัญชีนี้ไม่มีสิทธิ์ดูภาพรวมสำหรับผู้ดูแลระบบ","This account cannot view the administrator overview.")}</p>;
   const current=state.user===sessionId&&(!state.overview||state.overview.scope===(primary?"primary_marketplace":"synthetic_prelaunch"))?state:null;
   const title=primary?t("ภาพรวมฐานข้อมูลตลาด","Marketplace overview"):t("ภาพรวมข้อมูลทดสอบ","Prelaunch test overview");
-  return <section className="rounded-squircle-sm border p-3 text-sm" aria-label={title}>
-    <div className="mb-2 flex items-center justify-between gap-2">
-      <h2 className="font-medium">{title}</h2>
+  return <section className="rounded-squircle-lg border bg-card p-3 sm:p-5 text-sm" aria-label={title}>
+    <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+      <h2 className="text-lg font-semibold text-foreground">{title}</h2>
       <button type="button" className="flex min-h-11 min-w-11 items-center justify-center rounded-squircle-sm text-slate-600 hover:bg-slate-100 disabled:opacity-40" disabled={!current?.overview&&!current?.error} aria-label={t("รีเฟรชภาพรวม","Refresh overview")} onClick={()=>setReload(n=>n+1)}><RefreshCw className="size-4" aria-hidden/></button>
     </div>
-    <p className="mb-2 text-xs text-slate-500">{primary?t("แยกข้อมูลตามโดเมนและป้ายทดสอบที่รู้จัก ไม่ใช่การยืนยันตัวตนหรือยอดรายได้ การชำระ Sandbox และรายการจำลองไม่ใช่เงินจริง","Known fixture domains and product labels are excluded; counts are not identity verification or revenue. Sandbox and simulated payments are not real funds."):t("นับจากบัญชีทดสอบและร้านค้าทดสอบในฐานข้อมูลจริงเท่านั้น ไม่ใช่ยอดรวมทั้งบริษัท","Counts only reserved test accounts and their stores in the real database, not company-wide totals.")}</p>
+    <p className="mb-4 max-w-4xl text-sm text-muted-foreground">{primary?t("แยกข้อมูลตามโดเมนและป้ายทดสอบที่รู้จัก ไม่ใช่การยืนยันตัวตนหรือยอดรายได้ การชำระ Sandbox และรายการจำลองไม่ใช่เงินจริง","Known fixture domains and product labels are excluded; counts are not identity verification or revenue. Sandbox and simulated payments are not real funds."):t("นับจากบัญชีทดสอบและร้านค้าทดสอบในฐานข้อมูลจริงเท่านั้น ไม่ใช่ยอดรวมทั้งบริษัท","Counts only reserved test accounts and their stores in the real database, not company-wide totals.")}</p>
     {current?.overview?<CenterQaOverviewSummary overview={current.overview} thai={thai}/>:current?.error?<p role="alert" className="text-xs text-red-700">{t("ไม่สามารถอ่านภาพรวมได้ ลองรีเฟรชใหม่","Overview unavailable. Try refreshing.")}</p>:<div role="status" className="flex items-center gap-2 text-xs text-slate-500"><Loader2 className="size-4 animate-spin" aria-hidden/>{t("กำลังอ่านข้อมูล","Loading overview")}</div>}
   </section>;
 }

@@ -37,6 +37,8 @@ import {
   Truck,
   ShieldCheck,
   ShoppingBag,
+  ShoppingCart,
+  LockKeyhole,
   UserRound,
   Wallet,
   type LucideIcon,
@@ -76,6 +78,7 @@ interface ProfileRow {
 }
 
 const SHOPPING: ProfileRow[] = [
+  { to: "/cart", labelKey: "nav.cart", descKey: "cart.title", icon: ShoppingCart },
   { to: "/orders", labelKey: "profile.orders", descKey: "profile.ordersDesc", icon: Package },
   { to: "/wishlist", labelKey: "profile.wishlist", descKey: "profile.wishlistDesc", icon: Heart },
   { to: "/addresses", labelKey: "profile.addresses", descKey: "profile.addressesDesc", icon: MapPin },
@@ -105,7 +108,8 @@ export default function ShopProfile() {
   return <ShopProfileOwner key={user?.id??"guest"}/>;
 }
 function ShopProfileOwner() {
-  const { t } = useLanguage();
+  const { t, lang } = useLanguage();
+  const tr=(th:string,en:string,my:string)=>lang==="th"?th:lang==="my"?my:en;
   const { user, isLoading, isAuthenticated, signOut } = useAuth();
   const myProfile = useAction(api.customer.myProfile);
   const myNotifications = useAction(api.customer.myNotifications);
@@ -193,7 +197,7 @@ function ShopProfileOwner() {
   );
 
   const formatMemberSince = (ms: number) =>
-    new Intl.DateTimeFormat("th-TH", { day: "numeric", month: "long", year: "numeric" }).format(
+    new Intl.DateTimeFormat(lang==="th"?"th-TH":lang==="my"?"my-MM":"en-US", { day: "numeric", month: "long", year: "numeric" }).format(
       new Date(ms),
     );
 
@@ -214,7 +218,7 @@ function ShopProfileOwner() {
         </span>
         <span className="min-w-0 flex-1">
           <span className="block text-sm font-semibold text-slate-900">{t(row.labelKey)}</span>
-          <span className="mt-0.5 block truncate text-xs text-slate-400">{t(row.descKey)}</span>
+          <span className="mt-0.5 block break-words text-xs text-slate-500">{t(row.descKey)}</span>
         </span>
         {showBadge > 0 && (
           <span className="flex size-5 shrink-0 items-center justify-center rounded-full bg-brand text-2xs font-bold text-white">
@@ -243,7 +247,8 @@ function ShopProfileOwner() {
     <div className="min-h-screen bg-background text-slate-900">
       <ShopHeader />
 
-      <main className="mx-auto w-full max-w-3xl px-4 py-8 sm:px-6 sm:py-10">
+      <main className="mx-auto w-full max-w-6xl px-4 pb-28 pt-6 sm:px-6 md:pb-10">
+        <div className="mb-5"><h1 className="text-2xl font-bold tracking-tight sm:text-3xl">{tr("บัญชีของฉัน","My account","ကျွန်ုပ်၏အကောင့်")}</h1><p className="mt-1 text-sm text-muted-foreground">{tr("ดูคำสั่งซื้อ จัดการบัญชี และติดต่อร้านค้า","Track orders, manage your account and contact shops","အော်ဒါများ၊ အကောင့်နှင့် ဆိုင်များကို စီမံပါ")}</p></div>
         {isLoading ? (
           <div className="space-y-4">
             <div className="overflow-hidden rounded-3xl border border-slate-200 bg-white">
@@ -328,6 +333,26 @@ function ShopProfileOwner() {
               </div>
             </section>
 
+            {/* Actual order filters in the primary Marketplace account. Legacy
+                account shortcuts remain a single link, never pretending to filter. */}
+            {user?.accountType==="marketplace" && <section className="mt-5 overflow-hidden rounded-squircle-lg border bg-white">
+              <div className="flex flex-wrap items-center justify-between gap-2 border-b px-4 py-3">
+                <h2 className="text-base font-semibold">{t("profile.orders")}</h2>
+                <Link to="/orders" className="flex min-h-11 items-center gap-1 text-sm font-medium text-brand-strong">{t("common.viewAll")} <ChevronRight className="size-4" aria-hidden/></Link>
+              </div>
+              <div className="grid grid-cols-2 divide-x divide-slate-100 sm:grid-cols-4">
+                {[
+                  { icon: Wallet, labelKey: "profile.orderTiles.pendingPayment", status:"pending_payment" },
+                  { icon: Package, labelKey: "profile.orderTiles.toBeShipped", status:"processing" },
+                  { icon: Truck, labelKey: "profile.orderTiles.toReceive", status:"shipped" },
+                  { icon: CircleCheck, labelKey: "profile.orderTiles.completed", status:"delivered" },
+                ].map(({icon:Icon,labelKey,status})=><Link key={status} to={"/orders?status="+status} className="flex min-h-20 flex-col items-center justify-center gap-1.5 px-2 py-3 text-center transition-colors hover:bg-slate-50">
+                  <Icon className="size-6 text-brand" strokeWidth={1.75} aria-hidden/><span className="text-xs font-medium leading-snug">{t(labelKey)}</span>
+                </Link>)}
+              </div>
+            </section>}
+            <div className="grid gap-4 lg:grid-cols-2">
+            <div>
             {/* Shopping */}
             <section className="mt-6">
               <p className="px-1 text-xs font-semibold uppercase tracking-wide text-slate-400">
@@ -363,6 +388,8 @@ function ShopProfileOwner() {
               </div>
             </section>
 
+            </div>
+            <div>
             {/* Account */}
             <section className="mt-6">
               <p className="px-1 text-xs font-semibold uppercase tracking-wide text-slate-400">
@@ -374,30 +401,6 @@ function ShopProfileOwner() {
                     {renderRow(row)}
                   </div>
                 ))}
-              </div>
-            </section>
-
-            {/* Order status — four shortcuts, no fabricated counts */}
-            <section className="mt-6 overflow-hidden rounded-2xl border border-slate-200 bg-white">
-              <div className="grid grid-cols-4 divide-x divide-slate-100">
-                {[
-                  { icon: Wallet, labelKey: "profile.orderTiles.pendingPayment" },
-                  { icon: Package, labelKey: "profile.orderTiles.toBeShipped" },
-                  { icon: Truck, labelKey: "profile.orderTiles.toReceive" },
-                  { icon: CircleCheck, labelKey: "profile.orderTiles.completed" },
-                ].map((tile) => {
-                  const Icon = tile.icon;
-                  return (
-                    <Link
-                      key={tile.labelKey}
-                      to="/orders"
-                      className="flex flex-col items-center gap-1.5 px-1 py-3 text-center transition-colors hover:bg-slate-50 active:bg-slate-100"
-                    >
-                      <Icon className="size-5 text-slate-700" strokeWidth={1.75} />
-                      <span className="text-2xs leading-tight text-slate-600">{t(tile.labelKey)}</span>
-                    </Link>
-                  );
-                })}
               </div>
             </section>
 
@@ -417,6 +420,8 @@ function ShopProfileOwner() {
                 </Button>
               </div>
             </section>
+
+            </div></div>
 
             <p className="mt-6 flex items-center justify-center gap-1.5 text-center text-xs text-slate-400">
               <ShoppingBag className="size-3.5 text-brand" />
