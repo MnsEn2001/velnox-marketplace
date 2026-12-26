@@ -69,7 +69,15 @@ try{
  await owner.query(readFileSync(migrations+"/0052_primary_test_delivery_preview.sql","utf8"));
  const simulated=(await one("SELECT velnox_marketplace_auth.primary_test_delivery_preview($1,'web',$2,$3,null,null,null,'[]'::jsonb) data",[a.token,a.address,[i,j]])).data;
  assert.equal(simulated.testOnly,true);
- const simulatedChoices=simulated.shops.map((s:any)=>({shopId:s.shopId,offerId:s.options[0].offerId}));
+ const simulatedChoices=simulated.shops.map((s:any)=>({shopId:s.shopId,offerId:s.options.find((o:any)=>o.serviceCode===(s.shopId===first.shop?"standard":"express")).offerId}));
+ const preview=async(selections:unknown)=>(await one("SELECT velnox_marketplace_auth.primary_test_delivery_preview($1,'web',$2,$3,null,null,null,$4::jsonb) data",[a.token,a.address,[i,j],JSON.stringify(selections)])).data;
+ assert.equal((await preview(simulatedChoices.slice(0,1))).total,null);
+ assert.equal((await preview(simulatedChoices.map((c:any,index:number)=>({...c,offerId:simulatedChoices[1-index].offerId})))).error,"OFFER_UNAVAILABLE");
+ const combined=await preview(simulatedChoices);
+ assert.equal(combined.shippingTotal,"95.00");assert.equal(combined.total,"446.00");
+ assert.equal(combined.shops.reduce((sum:number,s:any)=>sum+Math.round(Number(s.total)*100),0),44600);
+ assert.equal(combined.shops.find((s:any)=>s.shopId===first.shop).shippingFee,"35.00");
+ assert.equal(combined.shops.find((s:any)=>s.shopId===second.shop).shippingFee,"60.00");
  assert.equal((await issue(a,[i,j],null,null,null,simulatedChoices)).error,"OFFER_UNAVAILABLE");
  await assert.rejects(runtime.query("SELECT velnox_marketplace_auth.primary_test_delivery_preview(null,null,null,null,null,null,null,null)"),/permission denied/);
  // Simulated shipping is never a production quote, stock hold or fulfillment order.
@@ -78,7 +86,7 @@ try{
  await owner.query("CREATE ROLE velnox_primary_test_purchase_buyer LOGIN; CREATE ROLE velnox_primary_test_purchase_reconciler LOGIN; GRANT USAGE ON SCHEMA velnox_marketplace_auth TO velnox_primary_test_purchase_buyer,velnox_primary_test_purchase_reconciler");
  const testBuyer=new Pool({...dbConfig,user:"velnox_primary_test_purchase_buyer"}),testReconciler=new Pool({...dbConfig,user:"velnox_primary_test_purchase_reconciler"});
  try{
-  const args=[a.token,"web",a.id,a.address,[i,j],null,null,null,JSON.stringify(simulatedChoices),randomUUID(),42100];
+  const args=[a.token,"web",a.id,a.address,[i,j],null,null,null,JSON.stringify(simulatedChoices),randomUUID(),44600];
   const tsql="SELECT velnox_marketplace_auth.test_purchase_issue($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11) data";
   const statusSql="SELECT velnox_marketplace_auth.test_purchase_status($1,$2,$3,$4) data";
   const attachSql="SELECT velnox_marketplace_auth.test_purchase_attach($1,$2,$3,$4,$5) data";
@@ -89,31 +97,31 @@ try{
   await owner.query("GRANT EXECUTE ON FUNCTION velnox_marketplace_auth.test_purchase_ready(text,text,uuid),velnox_marketplace_auth.test_purchase_issue(text,text,uuid,uuid,uuid[],uuid,uuid,int,jsonb,uuid,bigint),velnox_marketplace_auth.test_purchase_status(text,text,uuid,uuid),velnox_marketplace_auth.test_purchase_attach(text,text,uuid,uuid,text) TO velnox_primary_test_purchase_buyer; GRANT EXECUTE ON FUNCTION velnox_marketplace_auth.test_purchase_reconcile(text,text,uuid,text,bigint,text,text,text) TO velnox_primary_test_purchase_reconciler");
   await assert.rejects(testBuyer.query("SELECT * FROM velnox_marketplace_auth.test_purchase_batches"),/permission denied/);
   await assert.rejects(testReconciler.query(tsql,args),/permission denied/);
-  assert.equal((await tb(tsql,[...args.slice(0,10),42000])).error,"QUOTE_CHANGED");
+  assert.equal((await tb(tsql,[...args.slice(0,10),44500])).error,"QUOTE_CHANGED");
   assert.equal((await tb(tsql,[b.token,...args.slice(1)])).error,"UNAUTHORIZED");
   assert.equal((await tb(tsql,[qa.token,...args.slice(1)])).error,"UNAUTHORIZED");
   const [t1,t2]=await Promise.all([tb(tsql,args),tb(tsql,args)]);
   assert.equal(t1.id,t2.id);
-  const repeatArgs=[...args.slice(0,9),t1.id,42100];
-  assert.equal((await tb(tsql,repeatArgs)).error,"REQUEST_CONFLICT");assert.equal(t1.amountSatang,42100);assert.equal(t1.fulfillable,false);assert.equal(t1.status,"reserved");
-  assert.equal((await tb(tsql,[...args.slice(0,10),42000])).error,"REQUEST_CONFLICT");
+  const repeatArgs=[...args.slice(0,9),t1.id,44600];
+  assert.equal((await tb(tsql,repeatArgs)).error,"REQUEST_CONFLICT");assert.equal(t1.amountSatang,44600);assert.equal(t1.fulfillable,false);assert.equal(t1.status,"reserved");
+  assert.equal((await tb(tsql,[...args.slice(0,10),44500])).error,"REQUEST_CONFLICT");
   assert.equal((await tb(statusSql,[b.token,"web",b.id,t1.id])).error,"BATCH_NOT_FOUND");
   assert.equal((await tb(attachSql,[a.token,"web",a.id,t1.id,"cs_live_bad"])).error,"SESSION_INVALID");
   const session="cs_test_fixture1";
   assert.equal((await tb(attachSql,[a.token,"web",a.id,t1.id,session])).status,"open");
   assert.equal((await tb(attachSql,[a.token,"web",a.id,t1.id,"cs_test_other"])).error,"SESSION_CONFLICT");
-  const event=["evt_fixture1","checkout.session.completed",t1.id,session,42100,"THB","paid","pi_fixture1"];
+  const event=["evt_fixture1","checkout.session.completed",t1.id,session,44600,"THB","paid","pi_fixture1"];
   await assert.rejects(testBuyer.query(eventSql,event),/permission denied/);
-  assert.equal((await tr([...event.slice(0,4),42000,...event.slice(5)])).error,"EVENT_MISMATCH");
+  assert.equal((await tr([...event.slice(0,4),44500,...event.slice(5)])).error,"EVENT_MISMATCH");
   assert.equal((await tr(event)).result,"recorded");
   assert.equal((await tr(event)).result,"duplicate");
   assert.equal((await tr([...event.slice(0,7),"pi_conflict"])).error,"EVENT_MISMATCH");
   assert.equal((await tb(statusSql,[a.token,"web",a.id,t1.id])).status,"paid");
-  assert.equal((await tb(tsql,[...repeatArgs.slice(0,10),42000])).error,"REQUEST_CONFLICT");
+  assert.equal((await tb(tsql,[...repeatArgs.slice(0,10),44500])).error,"REQUEST_CONFLICT");
   const [successor,retrySuccessor]=await Promise.all([tb(tsql,repeatArgs),tb(tsql,repeatArgs)]);
   assert.notEqual(successor.id,t1.id);assert.equal(successor.id,retrySuccessor.id);assert.equal(successor.status,"reserved");
   assert.equal((await tb(tsql,args)).id,t1.id);
-  assert.equal((await tb(tsql,[...repeatArgs.slice(0,9),successor.id,42100])).error,"REQUEST_CONFLICT");
+  assert.equal((await tb(tsql,[...repeatArgs.slice(0,9),successor.id,44600])).error,"REQUEST_CONFLICT");
   // Exercise browser gateway -> exact private route -> restricted real PG with a fixture-only Stripe transport.
   const db=(p:any):IDatabaseClient=>({async query<T>(sql:string,args?:unknown[]){const r=await p.query(sql,args);return {rows:r.rows as T[],rowCount:r.rowCount??0};},async transaction(){throw Error("No transaction method needed");}});
   const env:any={ENVIRONMENT:"test",AUTH_PRIMARY_MARKETPLACE_ENABLED:"1",PRIMARY_TEST_DELIVERY_PREVIEW_ENABLED:"1",PRIMARY_TEST_PURCHASE_ENABLED:"1",PRIMARY_TEST_PURCHASE_RECONCILE_ENABLED:"1",STRIPE_MODE:"test",PRIMARY_TEST_PURCHASE_DATABASE_URL:"loopback-buyer",PRIMARY_TEST_PURCHASE_RECONCILER_DATABASE_URL:"loopback-reconciler",PRIMARY_TEST_PURCHASE_STRIPE_ACCOUNT:"acct_1UKCn2Kp4iwMdWLy",PRIMARY_TEST_PURCHASE_STRIPE_KEY:"rk_test_Fixture",PRIMARY_TEST_PURCHASE_STRIPE_METHOD_CONFIG:"pmc_Fixture",PRIMARY_TEST_PURCHASE_STRIPE_WEBHOOK_SECRET:"whsec_"+"Fixture".repeat(5)};
@@ -125,13 +133,16 @@ try{
    if(init.method==="POST"){
     posts++;const params=init.body as URLSearchParams;const id=params.get("client_reference_id");
     assert.equal(params.get("metadata[checkout_contract]"),"primary_test_purchase_v1");
+    assert.equal(params.get("line_items[0][price_data][unit_amount]"),"44600");
+    assert.equal(params.get("line_items[0][quantity]"),"1");
+    assert.equal(params.get("line_items[1][quantity]"),null);
     created={id:"cs_test_new_fixture",object:"checkout.session",livemode:false,status:"open",payment_status:"unpaid",mode:"payment",currency:"thb",amount_total:Number(params.get("line_items[0][price_data][unit_amount]")),client_reference_id:id,expires_at:Number(params.get("expires_at")),metadata:{checkout_batch_id:id,checkout_contract:"primary_test_purchase_v1",stripe_account_id:env.PRIMARY_TEST_PURCHASE_STRIPE_ACCOUNT},url:"https://checkout.stripe.com/c/pay/cs_test_new_fixture"};
    }
    return Response.json(created);
   }}));
   const origin="https://velshop.pages.dev",gatewayEnv={...env,VELNOX_API:{fetch:(r:Request)=>app.fetch(r,env)}};
   const req=(op:string,body?:unknown,raw=a.raw,mobile=false,expectedOwner:string|null=a.id)=>primaryTestPurchaseGateway({request:new Request(origin+"/api/"+(mobile?"mobile-auth":"auth")+"/provisional/commerce/test-purchase/"+op,{method:body===undefined?"GET":"POST",headers:{...(expectedOwner?{"X-Velnox-Test-Purchase-Owner":expectedOwner}:{}),...(mobile?{Authorization:"Bearer "+raw}:{Cookie:"velnox_provisional="+raw,Origin:origin}),...(body!==undefined?{"Content-Type":"application/json"}:{})},...(body!==undefined?{body:JSON.stringify(body)}:{})}),env:gatewayEnv});
-  const body={addressId:a.address,cartItemIds:[i,j],selections:simulatedChoices,confirmSimulation:true,requestId:randomUUID(),confirmedAmountSatang:42100};
+  const body={addressId:a.address,cartItemIds:[i,j],selections:simulatedChoices,confirmSimulation:true,requestId:randomUUID(),confirmedAmountSatang:44600};
   const priorCount=Number((await one("SELECT count(*) FROM velnox_marketplace_auth.test_purchase_batches")).count);
   assert.equal((await req("issue",body)).status,503);assert.equal(posts,0);
   assert.equal(Number((await one("SELECT count(*) FROM velnox_marketplace_auth.test_purchase_batches")).count),priorCount);
@@ -149,7 +160,7 @@ try{
   assert.equal((await req("issue",body,mobileRaw,true,b.id)).status,401);
   assert.equal(posts,0);
   assert.equal((await req("issue",{...body,confirmSimulation:false})).status,400);
-  assert.equal((await req("issue",{...body,confirmedAmountSatang:42000})).status,409);
+  assert.equal((await req("issue",{...body,confirmedAmountSatang:44500})).status,409);
   let issueResponse=await req("issue",body);
   assert.equal(issueResponse.status,200);const issued=((await issueResponse.json()) as any).data;
   assert.equal(issued.fulfillable,false);assert.equal(issued.sessionId,undefined);assert.equal(posts,0);
@@ -175,7 +186,10 @@ try{
   assert.equal((await req("receipt",{batchId:issued.id})).status,503);
   await owner.query("REVOKE SELECT ON public.products FROM velnox_primary_test_purchase_buyer");
   const snap=(await one("SELECT snapshot FROM velnox_marketplace_auth.test_purchase_batches WHERE id=$1",[t1.id])).snapshot;
-  assert.equal(snap.lines.length,2);assert.equal(snap.shops.length,2);assert.equal(snap.testOnly,true);assert(!JSON.stringify(snap).includes("Fixture Lane"));
+  assert.equal(snap.lines.length,2);assert.equal(snap.shops.length,2);
+  assert.equal(snap.shops.find((s:any)=>s.shopId===first.shop).selectedOption.serviceCode,"standard");
+  assert.equal(snap.shops.find((s:any)=>s.shopId===second.shop).selectedOption.serviceCode,"express");
+  assert.equal(snap.shops.reduce((sum:number,s:any)=>sum+Math.round(Number(s.total)*100),0),44600);assert.equal(snap.testOnly,true);assert(!JSON.stringify(snap).includes("Fixture Lane"));
   assert.equal(Number((await one("SELECT count(*) FROM public.orders")).count),0);
   assert.equal(Number((await one("SELECT count(*) FROM public.payments")).count),0);
   assert.equal(Number((await one("SELECT count(*) FROM public.inventory_reservations")).count),0);

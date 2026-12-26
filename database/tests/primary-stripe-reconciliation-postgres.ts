@@ -88,13 +88,14 @@ try{
  const rawToken="c".repeat(64),digest=createHash("sha256").update(rawToken).digest("hex");
  assert((await query("SELECT velnox_marketplace_auth.issue_session($1,$2,$3,'web') ok",[buyer,hash,digest])).rows[0].ok);
  const env={ENVIRONMENT:"test",STRIPE_MODE:"test",AUTH_PRIMARY_MARKETPLACE_ENABLED:"1",PRIMARY_CHECKOUT_ENABLED:"1",PRIMARY_CHECKOUT_RECONCILE_ENABLED:"1",PRIMARY_CHECKOUT_DATABASE_URL:"fixture-buyer",PRIMARY_CHECKOUT_RECONCILER_DATABASE_URL:"fixture-reconciler",PRIMARY_CHECKOUT_STRIPE_KEY:"rk_test_Fixture",PRIMARY_CHECKOUT_STRIPE_METHOD_CONFIG:"pmc_Fixture",PRIMARY_CHECKOUT_STRIPE_ACCOUNT:account,PRIMARY_CHECKOUT_STRIPE_WEBHOOK_SECRET:secret} as unknown as Bindings;
- let providerCalls=0,session:any;
+ let providerCalls=0,providerPosts=0,expectedProviderAmount=13000,session:any;
  const send=async(url:string,init:RequestInit)=>{
   providerCalls++;
   if(url.endsWith("/account"))return Response.json({object:"account",id:account,charges_enabled:true});
   if(url.endsWith("/pmc_Fixture"))return Response.json({object:"payment_method_configuration",id:"pmc_Fixture",livemode:false,active:true,card:{available:true,display_preference:{value:"on"}}});
-  if(init.method==="POST"){const p=init.body as URLSearchParams,id=p.get("client_reference_id");assert.equal(p.get("line_items[0][price_data][unit_amount]"),"13000");assert.equal(new Headers(init.headers).get("Idempotency-Key"),"velnox-primary-sandbox-checkout-"+id);
-   session={id:"cs_test_Route",object:"checkout.session",livemode:false,status:"open",payment_status:"unpaid",mode:"payment",currency:"thb",amount_total:13000,client_reference_id:id,expires_at:Number(p.get("expires_at")),metadata:{checkout_batch_id:id,checkout_contract:"primary_checkout_v1",stripe_account_id:account},url:"https://checkout.stripe.com/c/pay/cs_test_Route"};
+  if(init.method==="POST"){providerPosts++;const p=init.body as URLSearchParams,id=p.get("client_reference_id");assert.equal(p.get("line_items[0][price_data][unit_amount]"),String(expectedProviderAmount));assert.equal(p.get("line_items[0][quantity]"),"1");assert.equal(p.get("line_items[1][quantity]"),null);assert.equal(new Headers(init.headers).get("Idempotency-Key"),"velnox-primary-sandbox-checkout-"+id);
+   const sid="cs_test_Route"+id!.replaceAll("-","");
+   session={id:sid,object:"checkout.session",livemode:false,status:"open",payment_status:"unpaid",mode:"payment",currency:"thb",amount_total:expectedProviderAmount,client_reference_id:id,expires_at:Number(p.get("expires_at")),metadata:{checkout_batch_id:id,checkout_contract:"primary_checkout_v1",stripe_account_id:account},url:"https://checkout.stripe.com/c/pay/"+sid};
   }return Response.json(session);
  };
  const routes=createPrimaryCheckoutRoutes({buyerDb:()=>roleDb(buyerRole),reconcileDb:()=>roleDb(reconRole),send});
@@ -170,6 +171,45 @@ try{
  await assert.rejects(roleDb(br).query("SELECT * FROM public.orders"),{code:"42501"});
  await assert.rejects(roleDb(br).query("SELECT velnox_marketplace_auth.primary_order_credits($1,NULL)",[sellerDigest]),{code:"42501"});
  await assert.rejects(roleDb(sr).query("SELECT velnox_marketplace_auth.primary_buyer_orders($1,'web',NULL,NULL)",[digest]),{code:"42501"});
+ // Mandatory MVP checkout contract: two independent shops, distinct buyer-selected shipping,
+ // ONE external Sandbox session, exact per-shop credits and no real payout. A fixture
+ // provider is used here; never run this test against any cloud database or real provider.
+ const secondProduct=randomUUID(),secondVariant=randomUUID();
+ await query("INSERT INTO products(id,shop_id,category_id,name,slug,price,status,total_quantity) VALUES($1,$2,'00000000-0000-0000-0000-000000000001','Fixture second product',$1::uuid::text,20000,'published',10)",[secondProduct,strangerShop]);
+ await query("INSERT INTO product_variants(id,product_id,name,price,stock) VALUES($1,$2,'Fixture second variant',20000,10)",[secondVariant,secondProduct]);
+ const secondOffer=(await query("INSERT INTO platform_delivery_offers(shop_id,carrier_code,service_code,carrier_name,service_name,postal_prefix,fee_satang,min_days,max_days,valid_until,active,is_test) VALUES($1,'fixture2','express','Fixture second carrier','Express','10',6000,1,2,now()+interval '1 hour',true,false) RETURNING id",[strangerShop])).rows[0].id;
+ const cart=(await query("INSERT INTO carts(user_id) VALUES($1) RETURNING id",[buyer])).rows[0].id;
+ const cartItems=(await query("INSERT INTO cart_items(cart_id,product_id,variant_id,quantity) VALUES($1,$2,$3,1),($1,$4,$5,1) RETURNING id",[cart,product,variant,secondProduct,secondVariant])).rows.map(x=>x.id);
+ const multiPayload={addressId:address,cartItemIds:cartItems,selections:[{shopId:shop,offerId:offer},{shopId:strangerShop,offerId:secondOffer}],acceptPaymentTestOnly:true};
+ const missingSelection=await request("quote",{...multiPayload,selections:multiPayload.selections.slice(0,1)});assert.equal(missingSelection.status,400);assert.equal((await missingSelection.json()).error.code,"SELECTION_REQUIRED");
+ const multiQuoteResponse=await request("quote",multiPayload);assert.equal(multiQuoteResponse.status,200,await multiQuoteResponse.clone().text());
+ const multiQuote=(await multiQuoteResponse.json()).data;assert.equal(multiQuote.total,"390.00");
+ expectedProviderAmount=39000;const beforePosts=providerPosts;
+ const multiStart=await request("start",{quoteId:multiQuote.quoteId,acceptPaymentTestOnly:true});assert.equal(multiStart.status,200,await multiStart.clone().text());
+ const multi=(await multiStart.json()).data;assert.equal(multi.amountSatang,39000);assert.equal(multi.testOnly,true);
+ const retry=await request("start",{quoteId:multiQuote.quoteId,acceptPaymentTestOnly:true});assert.equal(retry.status,200);assert.equal((await retry.json()).data.id,multi.id);assert.equal(providerPosts-beforePosts,1);
+ const sessionId=session.id;
+ const multiOrders=(await query("SELECT o.id,o.shop_id,o.total_amount::int total,o.shipping_fee::int shipping,d.offer_id,d.selected_by_user_id,o.status,o.payment_environment FROM sandbox_checkout_batch_orders bo JOIN orders o ON o.id=bo.order_id JOIN order_buyer_delivery d ON d.order_id=o.id WHERE bo.batch_id=$1",[multi.id])).rows;
+ assert.equal(multiOrders.length,2);assert.equal(multiOrders.reduce((sum:number,o:any)=>sum+o.total,0),39000);
+ const orderA=multiOrders.find(o=>o.shop_id===shop),orderB=multiOrders.find(o=>o.shop_id===strangerShop);
+ assert(orderA&&orderB);assert.deepEqual([orderA.total,orderA.shipping,orderA.offer_id],[13000,3000,offer]);assert.deepEqual([orderB.total,orderB.shipping,orderB.offer_id],[26000,6000,secondOffer]);
+ assert(multiOrders.every(o=>o.selected_by_user_id===buyer&&o.status==="pending_payment"&&o.payment_environment==="stripe_sandbox"));
+ const payoutsBefore=(await query("SELECT count(*)::int n FROM seller_settlements")).rows[0].n;
+ const stockBefore=(await query("SELECT total_quantity FROM products WHERE id=$1",[product])).rows[0].total_quantity;
+ assert.equal((await event(multi,sessionId,"evt_multi_paid",completed,true)).result,"recorded");
+ assert.equal((await event(multi,sessionId,"evt_multi_paid",completed,true)).result,"duplicate");
+ const allocations=(await query("SELECT shop_id,credited_satang::int amount FROM sandbox_seller_credits WHERE batch_id=$1",[multi.id])).rows;
+ assert.equal(allocations.length,2);assert.equal(allocations.find(c=>c.shop_id===shop).amount,10000);assert.equal(allocations.find(c=>c.shop_id===strangerShop).amount,20000);
+ assert.equal((await query("SELECT count(*)::int n FROM orders WHERE id=ANY($1::uuid[]) AND status='paid' AND payment_environment='stripe_sandbox'",[[orderA.id,orderB.id]])).rows[0].n,2);
+ assert.equal((await query("SELECT total_quantity FROM products WHERE id=$1",[product])).rows[0].total_quantity,stockBefore-1);
+ assert.equal((await query("SELECT total_quantity FROM products WHERE id=$1",[secondProduct])).rows[0].total_quantity,9);
+ assert.equal((await query("SELECT count(*)::int n FROM seller_settlements")).rows[0].n,payoutsBefore);
+ const creditA=(await (await read("seller-web","order-credits",sellerToken)).json()).data;
+ const creditB=(await (await read("seller-web","order-credits",strangerToken)).json()).data;
+ assert.equal(creditA.totalSatang,"30000");assert.equal(creditB.totalSatang,"20000");assert.equal(creditA.withdrawable,false);assert.equal(creditB.withdrawable,false);
+ assert.equal((await read("seller-web","orders/"+orderB.id,sellerToken)).status,404);
+ assert.equal((await read("seller-web","orders/"+orderA.id,strangerToken)).status,404);
+ console.log("PASS multi-shop: one 390 THB fixture session, distinct 30/60 THB buyer delivery, two exact test-only merchant credits and no settlements");
  console.log("PASS primary order/read routes: buyer web/mobile, seller, credits, cross-owner/cursor denial, gated and no raw rights");
  console.log("PASS real Hono primary route + scoped DB + deterministic Stripe provider fixture: disabled/auth gates, quote, start, replay, signed webhook and paused reconciliation");
  console.log("PASS "+lineage+": primary scoped roles, owner+session isolation, signed webhook, amount denial, paid replay race, late expiry, unknown hold, terminal release, late paid rejection, stock + sandbox credit");
