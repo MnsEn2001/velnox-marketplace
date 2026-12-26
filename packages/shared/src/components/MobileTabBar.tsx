@@ -65,7 +65,7 @@ export function MobileTabBar({
         WebkitTransform: "translateZ(0)",
       }}
     >
-      <div className="pointer-events-auto flex h-[4.25rem] w-full max-w-md items-stretch rounded-2xl border border-slate-200/80 bg-white/95 shadow-overlay backdrop-blur">
+      <div className="pointer-events-auto flex h-[4.25rem] w-full max-w-md items-stretch rounded-squircle-lg border border-border bg-card/95 shadow-overlay backdrop-blur">
         {items.map((item) => {
           const Icon = item.icon;
           const active = item.activeMatch
@@ -76,29 +76,30 @@ export function MobileTabBar({
               key={item.to}
               to={item.to}
               aria-current={active ? "page" : undefined}
+              aria-label={item.badge != null && item.badge > 0 ? `${item.label} (${item.badge})` : item.label}
               className={cn(
-                "relative flex min-w-0 flex-1 flex-col items-center justify-center gap-1 py-1.5 transition-colors",
+                "relative flex min-w-0 flex-1 flex-col items-center justify-center gap-0.5 px-0.5 py-1.5 text-center transition-colors focus-visible:rounded-squircle",
                 active
-                  ? "text-brand"
-                  : "text-slate-400 hover:text-slate-600 active:text-slate-500",
+                  ? "text-brand-deep"
+                  : "text-slate-600 hover:text-slate-900 active:text-slate-700",
               )}
             >
               <span
                 className={cn(
-                  "relative flex h-8 w-14 items-center justify-center rounded-full transition-colors",
+                  "relative flex h-7 w-full max-w-12 shrink-0 items-center justify-center rounded-squircle-sm transition-colors",
                   active && "bg-accent",
                 )}
               >
-                <Icon className="size-[22px]" strokeWidth={active ? 2.4 : 2} />
+                <Icon aria-hidden="true" className="size-[22px]" strokeWidth={active ? 2.4 : 2} />
                 {item.badge != null && item.badge > 0 && (
-                  <span className="absolute -right-1 -top-1 flex h-4 min-w-4 items-center justify-center rounded-full bg-brand px-1 text-2xs font-bold leading-none text-white">
+                  <span aria-hidden="true" className="absolute -right-1 -top-1 flex h-4 min-w-4 items-center justify-center rounded-full bg-brand px-1 text-2xs font-bold leading-none text-white">
                     {item.badge > 99 ? "99+" : item.badge}
                   </span>
                 )}
               </span>
               <span
                 className={cn(
-                  "text-2xs leading-none",
+                  "line-clamp-2 w-full min-w-0 break-words px-0.5 text-2xs leading-tight",
                   active ? "font-semibold" : "font-medium",
                 )}
               >

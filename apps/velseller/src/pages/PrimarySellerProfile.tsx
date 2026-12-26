@@ -62,7 +62,7 @@ export default function PrimarySellerProfile(){
   finally{op.current=false;if(!c.signal.aborted)setBusy(false);}
  }
  const verification=profile?({unverified:txt("ยังไม่ยืนยันตัวตน","Unverified"),pending:txt("รอตรวจสอบ","Pending review"),verified:txt("ยืนยันตัวตนแล้ว","Verified"),rejected:txt("ไม่ผ่านการยืนยัน","Not verified")} as const)[profile.verificationStatus]:"";
- return <div className="min-h-screen bg-background text-slate-900">
+ return <div className="primary-seller-page min-h-screen bg-background text-slate-900">
  <PrimarySellerHeader/>
  <main className="mx-auto w-full max-w-3xl px-4 py-6 sm:px-6 sm:py-8 space-y-5">
  <h1 className="text-xl font-bold">{txt("โปรไฟล์ร้านค้า","Shop profile")}</h1>

@@ -18,6 +18,7 @@ import { lazy } from "react";
 import { createRoot } from "react-dom/client";
 import { BrowserRouter, Navigate, Route, Routes } from "react-router";
 import "../../../packages/shared/src/index.css";
+import "./seller-workspace.css";
 import { initMonitoring } from "@velnox/shared/lib/monitoring";
 
 /** App-like bottom navigation for mobile (velseller) — labels follow the active language. */
@@ -59,6 +60,8 @@ initMonitoring();
 
 const SellerGoals = lazy(() => import("@/pages/SellerGoals"));
 const PrimarySellerProducts=lazy(()=>import("@/pages/PrimarySellerProducts"));
+const PrimarySellerOverview=lazy(()=>import("@/pages/PrimarySellerOverview"));
+const PrimarySellerDispatch=lazy(()=>import("@/pages/PrimarySellerDispatch"));
 const MyShop = lazy(() => import("@/pages/MyShop"));
 const PrimarySellerOrders=lazy(()=>import("@/pages/PrimarySellerOrders"));
 const SellerOrders = lazy(() => import("@/pages/SellerOrders"));
@@ -85,19 +88,22 @@ createRoot(document.getElementById("root")!).render(
       <div className="site-app site-app--tabbar-lg">
       <SiteSuspense>
         <Routes>
-          <Route path="/" element={<Navigate to={canonicalSeller()?"/seller/shop":"/seller/goals"} replace />} />
+          <Route path="/" element={<Navigate to={canonicalSeller()?"/seller/overview":"/seller/goals"} replace />} />
           <Route
             path="/seller/goals"
             element={
-              <RequireRole role="seller">
+              canonicalSeller()?<Navigate to="/seller/overview" replace/>:<RequireRole role="seller">
                 <SellerGoals />
               </RequireRole>
             }
           />
+          <Route path="/seller/overview" element={canonicalSeller()?<PrimarySellerOverview/>:<Navigate to="/seller/goals" replace/>}/>
+          <Route path="/seller/inventory" element={canonicalSeller()?<PrimarySellerProducts key="inventory" inventory/>:<Navigate to="/seller/shop" replace/>}/>
+          <Route path="/seller/fulfillment" element={canonicalSeller()?<PrimarySellerDispatch/>:<Navigate to="/seller/shop" replace/>}/>
           <Route
             path="/seller/shop"
             element={
-              canonicalSeller()?<PrimarySellerProducts/>:<RequireRole role="seller">
+              canonicalSeller()?<PrimarySellerProducts key="products"/>:<RequireRole role="seller">
                 <MyShop />
               </RequireRole>
             }

@@ -36,29 +36,29 @@ export function SectionHeader({
   }[titleVariant];
 
   return (
-    <div className={cn("flex items-center justify-between gap-3 mb-4", className)}>
-      <div className="flex items-center gap-2.5">
+    <div className={cn("flex flex-wrap items-center justify-between gap-x-3 gap-y-2 mb-4", className)}>
+      <div className="flex min-w-0 flex-1 items-start gap-2.5">
         {icon && (
-          <span className="flex size-8 items-center justify-center rounded-xl bg-emerald-50 text-emerald-600">
-            {React.createElement(icon, { className: "size-4", strokeWidth: 2.5 })}
+          <span className="flex size-8 shrink-0 items-center justify-center rounded-squircle-sm bg-accent text-brand-deep">
+            {React.createElement(icon, { className: "size-4", strokeWidth: 2.5, "aria-hidden": true })}
           </span>
         )}
-        <div>
+        <div className="min-w-0">
           <h2 className={cn("text-base font-bold tracking-tight", titleClasses)}>
             {title}
           </h2>
           {description && (
-            <p className="mt-0.5 text-xs text-slate-400">{description}</p>
+            <p className="mt-0.5 text-sm text-muted-foreground">{description}</p>
           )}
         </div>
       </div>
       {viewAllHref && viewAllLabel && (
         <Link
           to={viewAllHref}
-          className="inline-flex shrink-0 items-center gap-1 text-sm font-medium text-emerald-600 hover:text-emerald-700 transition-colors"
+          className="inline-flex min-h-11 shrink-0 items-center gap-1 text-sm font-medium text-brand-deep hover:text-slate-900 transition-colors"
         >
           {viewAllLabel}
-          <ArrowRight className="size-3.5" />
+          <ArrowRight aria-hidden="true" className="size-3.5" />
         </Link>
       )}
     </div>

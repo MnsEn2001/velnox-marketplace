@@ -51,7 +51,8 @@ import { useAuth } from "@velnox/shared/hooks/use-auth";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate, useSearchParams } from "react-router";
 import { toast } from "@velnox/shared/lib/flash-toast";
-import { ProductGrid } from "@velnox/shared/components/shop/ProductGrid";
+import { ProductGridSkeleton } from "@velnox/shared/components/ui/loading-skeleton";
+import { EmptyState } from "@velnox/shared/components/ui/empty-state";
 
 const PAGE_SIZE = 24;
 
@@ -93,8 +94,8 @@ interface CatalogResult {
 /** Normalize catalog response: backend may return array or {items, total}. */
 function normalizeCatalog(raw: unknown): CatalogResult {
   if (Array.isArray(raw)) return { items: raw as StoreProduct[], total: raw.length };
-  if (raw && typeof raw === "object" && "items" in raw) return raw as CatalogResult;
-  return { items: [], total: 0 };
+  if (raw && typeof raw === "object" && "items" in raw && Array.isArray(raw.items) && "total" in raw && Number.isSafeInteger(raw.total) && (raw.total as number)>=0) return raw as CatalogResult;
+  throw Error("Invalid catalogue response");
 }
 
 export default function ShopProducts() {
@@ -116,7 +117,8 @@ export default function ShopProducts() {
   const minRating = params.get("rating") ?? "";
   const onSale = params.get("sale") === "1";
   const sortBy = params.get("sort") ?? "newest";
-  const page = Math.max(1, Number(params.get("page") ?? "1") || 1);
+  const rawPage = Number(params.get("page") ?? "1");
+  const page = !publicOnly && Number.isSafeInteger(rawPage) && rawPage > 0 ? Math.min(rawPage,100000) : 1;
 
   const [data, setData] = useState<CatalogResult | null>(null);
   const [loading, setLoading] = useState(true);
@@ -161,33 +163,37 @@ export default function ShopProducts() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [queryInput]);
 
-  const load = useCallback(async () => {
+  const [revision,setRevision]=useState(0);
+  const load = ()=>setRevision(v=>v+1);
+  // Single request owns both product tiles and total. Every filter/refresh
+  // starts a new generation and late responses cannot overwrite fresh results.
+  useEffect(() => {
+    let alive = true;
     setLoading(true);
     setError(null);
-    try {
-      const raw = await catalog({
-        q: q || undefined,
-        category: category !== "all" ? category : undefined,
-        shopId: shopId || undefined,
-        minPrice: minPrice ? Number(minPrice) : undefined,
-        maxPrice: maxPrice ? Number(maxPrice) : undefined,
-        inStock: inStock || undefined,
-        minRating: minRating ? Number(minRating) : undefined,
-        onSale: onSale || undefined,
-        sortBy,
-        limit: PAGE_SIZE,
-        offset: (page - 1) * PAGE_SIZE,
-      });
-      const catalogData = normalizeCatalog(raw);
-      if (import.meta.env.DEV) console.log("[VelShop Products] catalog:", { count: catalogData.items.length, total: catalogData.total });
-      setData(catalogData);
-    } catch (err) {
-      console.error("Catalog error:", err);
-      setError(err instanceof Error ? err.message : t("products.loadError"));
-    } finally {
-      setLoading(false);
-    }
-  }, [catalog, q, category, shopId, minPrice, maxPrice, inStock, minRating, onSale, sortBy, page, t]);
+    setData(null);
+    (async () => {
+      try {
+        const raw=await catalog({
+          q: q || undefined,
+          category: category !== "all" ? category : undefined,
+          shopId: shopId || undefined,
+          minPrice: minPrice || undefined,
+          maxPrice: maxPrice || undefined,
+          inStock: inStock || undefined,
+          minRating: minRating || undefined,
+          onSale: onSale || undefined,
+          sortBy,
+          limit: PAGE_SIZE,
+          offset: (page - 1) * PAGE_SIZE,
+        });
+        if(alive)setData(normalizeCatalog(raw));
+      } catch {
+        if(alive)setError(t("products.loadError"));
+      } finally {if(alive)setLoading(false);}
+    })();
+    return()=>{alive=false;};
+  },[catalog,q,category,shopId,minPrice,maxPrice,inStock,minRating,onSale,sortBy,page,t,revision]);
 
   useEffect(() => {
     const categoryLabel =
@@ -201,37 +207,6 @@ export default function ShopProducts() {
       description: t("products.seoDesc"),
     });
   }, [q, category, t, catNameMap]);
-
-  // Initial catalog load — inline so no state is set synchronously in the
-  // effect body (the `load` callback above is reused by the retry button).
-  useEffect(() => {
-    let alive = true;
-    (async () => {
-      try {
-        const raw = await catalog({
-          q: q || undefined,
-          category: category !== "all" ? category : undefined,
-          shopId: shopId || undefined,
-          minPrice: minPrice ? Number(minPrice) : undefined,
-          maxPrice: maxPrice ? Number(maxPrice) : undefined,
-          inStock: inStock || undefined,
-          minRating: minRating ? Number(minRating) : undefined,
-          onSale: onSale || undefined,
-          sortBy,
-          limit: PAGE_SIZE,
-          offset: (page - 1) * PAGE_SIZE,
-        });
-        if (alive) setData(normalizeCatalog(raw));
-      } catch (err) {
-        if (alive) setError(err instanceof Error ? err.message : t("products.loadError"));
-      } finally {
-        if (alive) setLoading(false);
-      }
-    })();
-    return () => {
-      alive = false;
-    };
-  }, [catalog, q, category, shopId, minPrice, maxPrice, inStock, minRating, onSale, sortBy, page, t]);
 
   // CPNS: completed searches + category views are interest signals.
   const lastSearchTracked = useRef("");
@@ -282,6 +257,13 @@ export default function ShopProducts() {
     [setParams],
   );
 
+  const updatePrice=useCallback((min:string,max:string)=>{
+    setParams(prev=>{const next=new URLSearchParams(prev);if(min)next.set("min",min);else next.delete("min");if(max)next.set("max",max);else next.delete("max");next.delete("page");return next;},{replace:true});
+  },[setParams]);
+  const goToPage=(nextPage:number)=>{
+    setParams(prev=>{const next=new URLSearchParams(prev);if(nextPage<=1)next.delete("page");else next.set("page",String(nextPage));return next;});
+    window.scrollTo({top:0,behavior:"instant"});
+  };
   const resetFilters = () => {
     setQueryInput("");
     setParams(new URLSearchParams(), { replace: true });
@@ -380,8 +362,7 @@ export default function ShopProducts() {
         key: "price",
         label: lo && hi ? `${lo} – ${hi}` : lo ? t("products.priceOver", { amount: lo }) : t("products.priceUnder", { amount: hi }),
         clear: () => {
-          updateParam("min", null);
-          updateParam("max", null);
+          updatePrice("","");
         },
       });
     }
@@ -411,6 +392,7 @@ export default function ShopProducts() {
     categoryOptions,
     shops,
     updateParam,
+    updatePrice,
     t,
   ]);
 
@@ -479,11 +461,9 @@ export default function ShopProducts() {
                 aria-pressed={active}
                 onClick={() => {
                   if (active) {
-                    updateParam("min", null);
-                    updateParam("max", null);
+                    updatePrice("","");
                   } else {
-                    updateParam("min", band.min || null);
-                    updateParam("max", band.max || null);
+                    updatePrice(band.min,band.max);
                   }
                 }}
                 className={`rounded-squircle-sm px-2.5 py-1.5 text-2xs font-medium transition-colors ${
@@ -642,7 +622,7 @@ export default function ShopProducts() {
         <div className="grid gap-8 lg:grid-cols-[240px_1fr]">
           {/* Sidebar (desktop) */}
           <aside className="hidden lg:block">
-            <div className="sticky top-24 rounded-2xl border border-slate-200 bg-white p-5">{FiltersPanel}</div>
+            <div className="sticky top-32 rounded-2xl border border-slate-200 bg-white p-5">{FiltersPanel}</div>
           </aside>
 
           {/* Results */}
@@ -652,7 +632,7 @@ export default function ShopProducts() {
               <p className="text-sm text-slate-500">
                 {loading ? (
                   t("common.loading")
-                ) : (
+                ) : error ? t("products.loadError") : (
                   <>
                     {t("products.found", { count: data?.total ?? 0 })}
                     {q && (
@@ -664,7 +644,7 @@ export default function ShopProducts() {
                   </>
                 )}
               </p>
-              <div className="flex items-center gap-2">
+              <div className="flex min-w-0 flex-wrap items-center gap-2">
                 {/* Mobile filter (full-screen sheet, safe spacing + sticky apply/reset) */}
                 <Sheet>
                   <SheetTrigger asChild>
@@ -749,43 +729,26 @@ export default function ShopProducts() {
               </div>
             )}
 
-            {/* Grid */}
-            <div className="mt-5">
-              <ProductGrid
-                embedded
-                category={category as StoreProductCategory}
-                query={q}
-                sortBy={sortBy}
-                shopId={shopId}
-                minPrice={minPrice}
-                maxPrice={maxPrice}
-                inStock={inStock}
-                minRating={minRating}
-                onSale={onSale}
-                title={t("products.title")}
-                description={t("products.eyebrow")}
-                onProductClick={(product) => {
-                  track("PRODUCT_CLICK", {
-                    entityId: product.id,
-                    value: product.name,
-                    context: { category: product.category },
-                  });
-                  navigate(`/products/${product.id}`);
-                }}
-                onAddToCart={async (product) => {
-                  if(window.location.origin==="https://velshop.pages.dev"){navigate(`/products/${product.id}`);return;}
-                  const available = product.inventory?.available ?? product.inventory?.quantity ?? 0;
-                  const result=await add(
-                    { id: product.id, name: product.name, unit: product.unit, price: product.price, stock: available },
-                    1,
-                  );
-                  if(!result.ok){toast.error(t(cartAddMessage(result)));return;}
-                  toast.success(t("cart.added"));
-                }}
-                wishlistIds={wishlistIds}
-                onWishlistToggle={handleWishlist}
-                wishTogglingId={wishTogglingId} wishlistDisabled={wishlist.loading||!!wishlist.busyId||(isAuthenticated&&wishlist.rows!==null&&!wishlist.writable)} wishlistUnknown={isAuthenticated&&!wishlist.rows}
-              />
+            {/* Catalogue response is authoritative for cards and pagination. */}
+            <div className="mt-5" aria-busy={loading}>
+              {loading?<ProductGridSkeleton count={8}/>:error?<EmptyState icon={Search} title={t("products.errorTitle")} description={error} action={{label:t("common.retry"),onClick:load,variant:"outline"}} size="lg"/>:
+                !data?.items.length?<EmptyState icon={Search} title={t("products.noResultsTitle")} description={t("products.noResultsDesc")} action={{label:hasFilters?t("products.clearFilters"):t("common.retry"),onClick:hasFilters?resetFilters:load,variant:"outline"}} size="lg"/>:
+                <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 xl:grid-cols-4">
+                  {data.items.map(product=><ProductCard key={product.id} product={product}
+                    onOpen={p=>{track("PRODUCT_CLICK",{entityId:p.id,value:p.name,context:{category:p.category}});navigate(`/products/${p.id}`);}}
+                    onAdd={async(p)=>{
+                      if(window.location.origin==="https://velshop.pages.dev"){navigate(`/products/${p.id}`);return;}
+                      const result=await add({id:p.id,name:p.name,unit:p.unit,price:p.price,stock:p.inventory?.available??p.inventory?.quantity??0},1);
+                      if(!result.ok){toast.error(t(cartAddMessage(result)));return;}toast.success(t("cart.added"));
+                    }} wishlisted={wishlistIds.has(product.id)} onWishlist={handleWishlist} wishToggling={wishTogglingId===product.id}
+                    wishlistDisabled={wishlist.loading||!!wishlist.busyId||(isAuthenticated&&wishlist.rows!==null&&!wishlist.writable)}
+                    wishlistUnknown={isAuthenticated&&!wishlist.rows}/>)}
+                </div>}
+              {!loading&&!error&&totalPages>1&&<nav aria-label={lang==="th"?"หน้าสินค้า":lang==="my"?"ကုန်ပစ္စည်းစာမျက်နှာများ":"Catalogue pages"} className="mt-6 flex flex-wrap items-center justify-center gap-1">
+                <Button variant="outline" className="size-11" aria-label={lang==="th"?"หน้าก่อนหน้า":lang==="my"?"ယခင်":"Previous page"} disabled={page<=1} onClick={()=>goToPage(page-1)}><ChevronLeft className="size-4"/></Button>
+                {pageNumbers.map(n=><Button key={n} variant={n===page?"default":"outline"} className="size-11" aria-current={n===page?"page":undefined} onClick={()=>goToPage(n)}>{n}</Button>)}
+                <Button variant="outline" className="size-11" aria-label={lang==="th"?"หน้าถัดไป":lang==="my"?"နောက်တစ်ခု":"Next page"} disabled={page>=totalPages} onClick={()=>goToPage(page+1)}><ChevronRight className="size-4"/></Button>
+              </nav>}
             </div>
           </div>
         </div>
