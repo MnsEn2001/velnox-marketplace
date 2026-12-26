@@ -1357,7 +1357,10 @@ private fun TabContent(
             onOpenProduct = { onOpenOverlay("product:$it") },
             onOpenMessages = { onOpenOverlay("messages") },
             onOpenNotifications = { onOpenOverlay("notifications") },
-            unreadNotificationsCount = notifications.unreadCount,
+            unreadNotificationsCount = notifications.unreadBadgeCount(
+                showOrders = LocalPreferences.current.current.notifyOrderUpdates,
+                showPromotions = LocalPreferences.current.current.notifyPromotions,
+            ),
             onOpenSearch = { onOpenOverlay("search") },
         )
 

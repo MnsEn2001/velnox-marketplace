@@ -44,7 +44,7 @@ export function CenterQaOverviewSummary({overview,thai}:{overview:CenterOverview
     testPurchaseCount:["รายการจำลอง (ไม่จัดส่ง)","Simulated purchases (non-fulfillable)"],
     testPaidPurchaseCount:["รายการจำลองชำระแล้ว","Paid simulated purchases"],
   };
-  return <dl className="grid grid-cols-2 gap-2 text-xs">
+  return <dl className="grid grid-cols-1 min-[360px]:grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-2 text-xs">
     {COUNTERS.map(k=><div key={k} className="rounded-squircle-sm border border-slate-200 p-2"><dt className="text-slate-600">{labels[k][thai?0:1]}</dt><dd className="mt-1 text-lg font-semibold text-slate-900">{overview[k].toLocaleString(thai?"th-TH":"en-US")}</dd></div>)}
     {overview.scope==="primary_marketplace"&&PRIMARY_COUNTERS.map(k=><div key={k} className="rounded-squircle-sm border border-slate-200 p-2"><dt className="text-slate-600">{extra[k][thai?0:1]}</dt><dd className="mt-1 text-lg font-semibold text-slate-900">{overview[k].toLocaleString(thai?"th-TH":"en-US")}</dd></div>)}
   </dl>;
@@ -81,7 +81,7 @@ export default function CenterQaOverviewPanel({role,sessionId,thai,onExpired,pri
   return <section className="rounded-squircle-sm border p-3 text-sm" aria-label={title}>
     <div className="mb-2 flex items-center justify-between gap-2">
       <h2 className="font-medium">{title}</h2>
-      <button type="button" className="rounded-squircle-sm p-1 text-slate-600 hover:bg-slate-100 disabled:opacity-40" disabled={!current?.overview&&!current?.error} aria-label={t("รีเฟรชภาพรวม","Refresh overview")} onClick={()=>setReload(n=>n+1)}><RefreshCw className="size-4" aria-hidden/></button>
+      <button type="button" className="flex min-h-11 min-w-11 items-center justify-center rounded-squircle-sm text-slate-600 hover:bg-slate-100 disabled:opacity-40" disabled={!current?.overview&&!current?.error} aria-label={t("รีเฟรชภาพรวม","Refresh overview")} onClick={()=>setReload(n=>n+1)}><RefreshCw className="size-4" aria-hidden/></button>
     </div>
     <p className="mb-2 text-xs text-slate-500">{primary?t("แยกข้อมูลตามโดเมนและป้ายทดสอบที่รู้จัก ไม่ใช่การยืนยันตัวตนหรือยอดรายได้ การชำระ Sandbox และรายการจำลองไม่ใช่เงินจริง","Known fixture domains and product labels are excluded; counts are not identity verification or revenue. Sandbox and simulated payments are not real funds."):t("นับจากบัญชีทดสอบและร้านค้าทดสอบในฐานข้อมูลจริงเท่านั้น ไม่ใช่ยอดรวมทั้งบริษัท","Counts only reserved test accounts and their stores in the real database, not company-wide totals.")}</p>
     {current?.overview?<CenterQaOverviewSummary overview={current.overview} thai={thai}/>:current?.error?<p role="alert" className="text-xs text-red-700">{t("ไม่สามารถอ่านภาพรวมได้ ลองรีเฟรชใหม่","Overview unavailable. Try refreshing.")}</p>:<div role="status" className="flex items-center gap-2 text-xs text-slate-500"><Loader2 className="size-4 animate-spin" aria-hidden/>{t("กำลังอ่านข้อมูล","Loading overview")}</div>}

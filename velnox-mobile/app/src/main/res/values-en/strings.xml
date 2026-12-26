@@ -264,12 +264,12 @@
     <string name="settings_appearance_body">Choose light, dark or follow the system.</string>
     <string name="settings_notifications_title">Notifications</string>
     <string name="settings_notify_orders">Order updates</string>
-    <string name="settings_notify_orders_body">Notify you when an order status changes</string>
+    <string name="settings_notify_orders_body">Include unread order updates in the Home badge</string>
     <string name="settings_notify_promotions">Promotions and news</string>
-    <string name="settings_notify_promotions_body">Offers and new products from Velnox</string>
+    <string name="settings_notify_promotions_body">Include unread promotions in the Home badge</string>
     <string name="settings_notify_security">Account security</string>
-    <string name="settings_notify_security_body">Alerts about sign-ins from new devices</string>
-    <string name="settings_notifications_local_note">Saved on this device only · no push service connected yet</string>
+    <string name="settings_notify_security_body">System and security notices always count in the Home badge</string>
+    <string name="settings_notifications_local_note">These device settings affect only the Home badge. All messages remain in the notification center. Push notifications are not available yet.</string>
     <string name="settings_edit_profile_title">Edit profile</string>
     <string name="settings_edit_profile_body">Design preview only · nothing is uploaded to a server</string>
     <string name="settings_field_name">Display name</string>
@@ -806,4 +806,9 @@
     <string name="personalization_recommendations">Personalized products</string>
     <string name="search_load_failed">Could not load search results. Please try again.</string>
     <string name="search_load_more">Show more products</string>
+    <string name="primary_order_refunded">Refunded</string>
+    <string name="primary_order_payment_failed">Payment failed</string>
+    <string name="primary_orders_refresh">Refresh</string>
+    <string name="primary_order_buyer_carrier">Buyer-selected carrier: %1$s · %2$s</string>
+    <string name="primary_order_discount">Discount</string>
 </resources>

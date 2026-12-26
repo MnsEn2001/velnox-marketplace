@@ -5,6 +5,7 @@ package com.velnox.app.feature.settings
 import android.content.Context
 import androidx.compose.animation.AnimatedVisibility
 import com.velnox.app.ui.components.velnoxClickable
+import com.velnox.app.ui.components.velnoxToggleable
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -235,11 +236,13 @@ private fun NotificationsPage() {
             onCheckedChange = preferences.setNotifyPromotions,
         )
         CardDivider()
-        ToggleRow(
+        // System and security notices must remain visible even when marketing
+        // or order badges are muted. This is an informational, non-clickable row.
+        SettingRow(
+            icon = VelnoxIcons.ShieldCheck,
             title = stringResource(R.string.settings_notify_security),
-            body = stringResource(R.string.settings_notify_security_body),
-            checked = current.notifySecurity,
-            onCheckedChange = preferences.setNotifySecurity,
+            subtitle = stringResource(R.string.settings_notify_security_body),
+            showChevron = false,
         )
     }
     Spacer(Modifier.height(10.dp))
@@ -260,7 +263,7 @@ private fun ToggleRow(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .velnoxClickable(role = Role.Switch) { onCheckedChange(!checked) }
+            .velnoxToggleable(value = checked, role = Role.Switch, onValueChange = onCheckedChange)
             .padding(horizontal = 14.dp, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -280,7 +283,7 @@ private fun ToggleRow(
         Spacer(Modifier.width(10.dp))
         Switch(
             checked = checked,
-            onCheckedChange = onCheckedChange,
+            onCheckedChange = null, // The parent is the single TalkBack/touch toggle.
             colors = SwitchDefaults.colors(
                 checkedThumbColor = MaterialTheme.colorScheme.onSecondary,
                 checkedTrackColor = MaterialTheme.colorScheme.secondary,
@@ -309,10 +312,13 @@ private fun EditProfilePage() {
     var saved by remember { mutableStateOf(false) }
     var saving by remember { mutableStateOf(false) }
     var loaded by remember { mutableStateOf(false) }
+    var loadRevision by remember { mutableStateOf(0) }
     var errorMessage by remember { mutableStateOf<String?>(null) }
 
     // The phone number lives only on the server; the session does not carry it.
-    LaunchedEffect(Unit) {
+    LaunchedEffect(loadRevision) {
+        loaded = false
+        errorMessage = null
         when (val result = repository.call { api, token -> api.profile(token) }) {
             is CustomerResult.Ok -> {
                 phone = result.value.phone.orEmpty()
@@ -337,6 +343,7 @@ private fun EditProfilePage() {
             LabeledField(
                 label = stringResource(R.string.settings_field_name),
                 value = name,
+                enabled = loaded && !saving,
                 placeholder = stringResource(R.string.settings_field_name),
                 onValueChange = { name = it; saved = false; errorMessage = null },
             )
@@ -351,6 +358,7 @@ private fun EditProfilePage() {
             LabeledField(
                 label = stringResource(R.string.settings_field_phone),
                 value = phone,
+                enabled = loaded && !saving,
                 placeholder = stringResource(R.string.settings_field_phone_placeholder),
                 keyboardType = KeyboardType.Phone,
                 onValueChange = { phone = it; saved = false; errorMessage = null },
@@ -365,9 +373,13 @@ private fun EditProfilePage() {
             color = MaterialTheme.colorScheme.error,
         )
     }
+    if (!loaded && errorMessage != null) {
+        TextButton(onClick = { loadRevision++ }) { Text(stringResource(R.string.common_retry)) }
+    }
     Spacer(Modifier.height(14.dp))
     PrimaryPill(
         label = stringResource(if (saving) R.string.settings_saving else R.string.settings_save),
+        enabled = loaded && name.isNotBlank() && !saving,
         onClick = {
             if (saving) {
                 // A save is already in flight.
@@ -1618,7 +1630,7 @@ private fun LabeledField(
     Column {
         Text(
             text = label,
-            style = Text2xs,
+            style = MaterialTheme.typography.labelMedium,
             fontWeight = FontWeight.Medium,
             color = if (isError) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
         )
@@ -1628,7 +1640,7 @@ private fun LabeledField(
             onValueChange = onValueChange,
             enabled = enabled,
             singleLine = true,
-            textStyle = MaterialTheme.typography.bodySmall.copy(
+            textStyle = MaterialTheme.typography.bodyMedium.copy(
                 color = MaterialTheme.colorScheme.onSurface,
             ),
             cursorBrush = SolidColor(VelnoxBrand),
@@ -1658,7 +1670,7 @@ private fun LabeledField(
                     if (value.isEmpty()) {
                         Text(
                             text = placeholder,
-                            style = MaterialTheme.typography.bodySmall,
+                            style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
                             maxLines = 1,
                         )

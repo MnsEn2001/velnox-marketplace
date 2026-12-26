@@ -264,12 +264,12 @@
     <string name="settings_appearance_body">အလင်း၊ အမှောင် သို့မဟုတ် စနစ်အတိုင်း ရွေးပါ</string>
     <string name="settings_notifications_title">အသိပေးချက်များ</string>
     <string name="settings_notify_orders">အမှာစာ အပ်ဒိတ်</string>
-    <string name="settings_notify_orders_body">အမှာစာ အခြေအနေ ပြောင်းလဲသည့်အခါ အသိပေးရန်</string>
+    <string name="settings_notify_orders_body">ပင်မစာမျက်နှာတွင် မဖတ်ရသေးသော အမှာစာ အသိပေးချက်အရေအတွက်ကို ပြပါ</string>
     <string name="settings_notify_promotions">ပရိုမိုးရှင်းနှင့် သတင်း</string>
-    <string name="settings_notify_promotions_body">Velnox မှ ကမ်းလှမ်းချက်နှင့် ပစ္စည်းအသစ်များ</string>
+    <string name="settings_notify_promotions_body">ပင်မစာမျက်နှာတွင် မဖတ်ရသေးသော ပရိုမိုးရှင်း အသိပေးချက်အရေအတွက်ကို ပြပါ</string>
     <string name="settings_notify_security">အကောင့် လုံခြုံရေး</string>
-    <string name="settings_notify_security_body">စက်အသစ်မှ ဝင်ရောက်မှု အသိပေးချက်</string>
-    <string name="settings_notifications_local_note">ဤစက်တွင်သာ သိမ်းသည် · အသိပေးချက် ဝန်ဆောင်မှု မချိတ်ဆက်ရသေးပါ</string>
+    <string name="settings_notify_security_body">စနစ်နှင့် လုံခြုံရေး အသိပေးချက်များကို အမြဲ ထည့်တွက်ပါသည်</string>
+    <string name="settings_notifications_local_note">ဤစက်၏ ပင်မစာမျက်နှာ အသိပေးချက်အရေအတွက်ကိုသာ ပြောင်းလဲသည်။ စာအားလုံးကို အသိပေးချက်စင်တာတွင် ကြည့်နိုင်သည်။ Push အသိပေးချက် မရသေးပါ။</string>
     <string name="settings_edit_profile_title">ပရိုဖိုင် ပြင်ဆင်ရန်</string>
     <string name="settings_edit_profile_body">ဒီဇိုင်းပြသရန်သာ · ဆာဗာသို့ မပို့ပါ</string>
     <string name="settings_field_name">ပြသအမည်</string>
@@ -768,4 +768,9 @@
     <string name="settings_security_current_expiry">လက်ရှိဆက်ရှင် သက်တမ်းကုန်ချိန်: %1$s</string>
     <string name="search_load_failed">ရှာဖွေမှုရလဒ် မရရှိပါ။ ထပ်စမ်းပါ။</string>
     <string name="search_load_more">ကုန်ပစ္စည်းများ ထပ်ကြည့်ရန်</string>
+    <string name="primary_order_refunded">ငွေပြန်အမ်းပြီး</string>
+    <string name="primary_order_payment_failed">ငွေပေးချေမှု မအောင်မြင်ပါ</string>
+    <string name="primary_orders_refresh">အသစ်ပြန်တင်ရန်</string>
+    <string name="primary_order_buyer_carrier">ဝယ်သူရွေးချယ်ထားသော ပို့ဆောင်မှု: %1$s · %2$s</string>
+    <string name="primary_order_discount">လျှော့စျေး</string>
 </resources>

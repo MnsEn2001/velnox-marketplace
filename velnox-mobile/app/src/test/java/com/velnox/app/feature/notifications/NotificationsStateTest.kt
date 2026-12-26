@@ -56,6 +56,21 @@ class NotificationsStateTest {
         assertEquals(LoadStatus.Idle, state.status)
     }
 
+    @Test fun localBadgePreferencesDoNotHideInboxOrSecurityNotices() {
+        val state = NotificationsState(listOf(
+            AppNotification("order", NotificationCategory.ORDERS, "Order", "Body", "1m"),
+            AppNotification("promo", NotificationCategory.PROMOTIONS, "Promo", "Body", "2m"),
+            AppNotification("security", NotificationCategory.SYSTEM, "Security", "Body", "3m"),
+            AppNotification("read", NotificationCategory.ORDERS, "Read", "Body", "4m", unread = false),
+        ))
+        assertEquals(3, state.unreadBadgeCount(true, true))
+        assertEquals(2, state.unreadBadgeCount(true, false))
+        assertEquals(2, state.unreadBadgeCount(false, true))
+        assertEquals(1, state.unreadBadgeCount(false, false))
+        assertEquals(3, state.unreadCount)
+        assertEquals(4, state.filterByCategory(NotificationCategory.ALL).size)
+    }
+
     @Test
     fun `load mirrors server notifications, maps categories, and formats time`() = runBlocking {
         val now = 1_767_323_600_000L

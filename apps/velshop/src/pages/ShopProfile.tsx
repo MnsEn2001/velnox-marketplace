@@ -88,6 +88,7 @@ const COMMUNICATION: ProfileRow[] = [
 ];
 
 const ACCOUNT: ProfileRow[] = [
+  { to: "/settings", labelKey: "velcenter.nav.settings", descKey: "cookies.desc", icon: Settings2 },
   { to: "/profile/account", labelKey: "profile.account", descKey: "profile.accountDesc", icon: CircleUserRound },
   { to: "/cookies", labelKey: "profile.cookies", descKey: "profile.cookiesDesc", icon: ShieldCheck },
   { to: "/terms", labelKey: "profile.terms", descKey: "profile.termsDesc", icon: FileText },

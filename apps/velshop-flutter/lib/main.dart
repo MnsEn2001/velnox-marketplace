@@ -359,7 +359,7 @@ class _MarketState extends State<Market> {
       );
 }
 
-/// Account-only QA surface. Existing catalogue and its visual layout stay unchanged.
+/// Signed-in entry to the original marketplace account features.
 class MobileAccountButton extends StatefulWidget {
   const MobileAccountButton({super.key, this.onChanged});
   final VoidCallback? onChanged;
@@ -396,112 +396,12 @@ class _MobileAccountButtonState extends State<MobileAccountButton> {
       }
       if (!mounted || user == null) return;
       final signedUser = user;
-      final logout = await showDialog<bool>(
-        context: context,
-        builder: (dialog) => AlertDialog(
-          title: const Text("บัญชี VelShop"),
-          content: Text(
-              '${signedUser['name'] ?? ''}\n${signedUser['email']}\n${signedUser["emailVerified"] == "false" ? "ยังไม่ได้ยืนยันอีเมล\n" : ""}\nชำระเงินเมื่อระบบพร้อม (Stripe Sandbox เท่านั้น)'),
-          actions: [
-            if (signedUser['accountType'] == 'marketplace') ...[
-              TextButton(
-                  onPressed: () {
-                    Navigator.pop(dialog, false);
-                    Navigator.of(context).push(MaterialPageRoute(
-                        builder: (_) => PrimaryNotificationsScreen(
-                            ownerId: signedUser['id']!)));
-                  },
-                  child: const Text('การแจ้งเตือน')),
-              TextButton(
-                  onPressed: () {
-                    Navigator.pop(dialog, false);
-                    Navigator.of(context).push(MaterialPageRoute(
-                        builder: (_) =>
-                            PrimaryWishlistScreen(ownerId: signedUser['id']!)));
-                  },
-                  child: const Text('รายการโปรด')),
-              TextButton(
-                  onPressed: () {
-                    Navigator.pop(dialog, false);
-                    Navigator.of(context).push(MaterialPageRoute(
-                        builder: (_) =>
-                            PrimaryChatScreen(ownerId: signedUser['id']!)));
-                  },
-                  child: const Text('ข้อความ')),
-              TextButton(
-                  onPressed: () {
-                    Navigator.pop(dialog, false);
-                    Navigator.of(context).push(MaterialPageRoute(
-                        builder: (_) =>
-                            PrimaryOrdersScreen(ownerId: signedUser['id']!)));
-                  },
-                  child: const Text('คำสั่งซื้อ')),
-              TextButton(
-                  onPressed: () {
-                    Navigator.pop(dialog, false);
-                    Navigator.of(context).push(MaterialPageRoute(
-                        builder: (_) =>
-                            PrimaryProfileScreen(ownerId: signedUser['id']!)));
-                  },
-                  child: const Text('แก้ไขโปรไฟล์')),
-              TextButton(
-                  onPressed: () {
-                    Navigator.pop(dialog, false);
-                    Navigator.of(context).push(MaterialPageRoute(
-                        builder: (_) => PrimaryPasswordChangeScreen(
-                            ownerId: signedUser['id']!)));
-                  },
-                  child: const Text('เปลี่ยนรหัสผ่าน')),
-              TextButton(
-                  onPressed: () {
-                    Navigator.pop(dialog, false);
-                    Navigator.of(context).push(MaterialPageRoute(
-                        builder: (_) =>
-                            PrimarySessionsScreen(ownerId: signedUser['id']!)));
-                  },
-                  child: const Text('ความปลอดภัยบัญชี')),
-              TextButton(
-                  onPressed: () {
-                    Navigator.pop(dialog, false);
-                    Navigator.of(context).push(MaterialPageRoute(
-                        builder: (_) => PrimaryCustomerSupportScreen(
-                            ownerId: signedUser['id']!)));
-                  },
-                  child: const Text('ติดต่อฝ่ายช่วยเหลือ')),
-              TextButton(
-                  onPressed: () {
-                    Navigator.pop(dialog, false);
-                    Navigator.of(context)
-                        .push(MaterialPageRoute(
-                            builder: (_) => PersonalizationSettingsScreen(
-                                owner: signedUser['id']!)))
-                        .then((_) => widget.onChanged?.call());
-                  },
-                  child: const Text('การแนะนำและความเป็นส่วนตัว')),
-              TextButton(
-                  onPressed: () {
-                    Navigator.pop(dialog, false);
-                    Navigator.of(context).push(MaterialPageRoute(
-                        builder: (_) => PrimaryCommerceScreen(
-                            addresses: false, ownerId: signedUser['id']!)));
-                  },
-                  child: const Text('รถเข็น')),
-              TextButton(
-                  onPressed: () {
-                    Navigator.pop(dialog, false);
-                    Navigator.of(context).push(MaterialPageRoute(
-                        builder: (_) => PrimaryCommerceScreen(
-                            addresses: true, ownerId: signedUser['id']!)));
-                  },
-                  child: const Text('ที่อยู่จัดส่ง')),
-            ],
-            TextButton(
-                onPressed: () => Navigator.pop(dialog, false),
-                child: const Text('ปิด')),
-            TextButton(
-                onPressed: () => Navigator.pop(dialog, true),
-                child: const Text('ออกจากระบบ')),
-          ],
+      final logout = await Navigator.of(context).push<bool>(
+        MaterialPageRoute(
+          builder: (_) => MobileAccountScreen(
+            signedUser: signedUser,
+            onPersonalizationChanged: widget.onChanged,
+          ),
         ),
       );
       if (logout == true) {
@@ -526,6 +426,140 @@ class _MobileAccountButtonState extends State<MobileAccountButton> {
                 dimension: 20, child: CircularProgressIndicator(strokeWidth: 2))
             : const Icon(Icons.person_outline),
       );
+}
+
+/// A scrollable account/settings hub instead of a dialog with 13 actions.
+/// Authenticated features keep their existing account scope and API adapters.
+class MobileAccountScreen extends StatelessWidget {
+  const MobileAccountScreen(
+      {super.key, required this.signedUser, this.onPersonalizationChanged});
+
+  final Map<String, String> signedUser;
+  final VoidCallback? onPersonalizationChanged;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final isMarketplace = signedUser['accountType'] == 'marketplace';
+    final owner = signedUser['id']!;
+    Widget entry(String title, IconData icon, Widget Function() page,
+            {VoidCallback? onReturn}) =>
+        ListTile(
+            leading: Icon(icon, color: scheme.primary),
+            title: Text(title),
+            trailing: const Icon(Icons.chevron_right),
+            onTap: () async {
+              await Navigator.of(context).push(
+                  MaterialPageRoute(builder: (_) => page()));
+              if (context.mounted) onReturn?.call();
+            });
+
+    Widget section(String title, List<Widget> entries) => Card(
+        margin: const EdgeInsets.only(bottom: 12),
+        clipBehavior: Clip.antiAlias,
+        child: Column(children: [
+          Padding(
+              padding: const EdgeInsets.fromLTRB(16, 14, 16, 4),
+              child: Align(
+                  alignment: Alignment.centerLeft,
+                  child: Text(title,
+                      style: Theme.of(context).textTheme.titleMedium))),
+          ...entries,
+        ]));
+
+    return Scaffold(
+        appBar: AppBar(title: const Text('บัญชี VelShop')),
+        body: SafeArea(
+            child: Center(
+                child: ConstrainedBox(
+                    constraints: const BoxConstraints(maxWidth: 560),
+                    child: ListView(
+                        key: const ValueKey('mobile-account-list'),
+                        padding: const EdgeInsets.fromLTRB(16, 12, 16, 24),
+                        children: [
+                          Card(
+                              margin: const EdgeInsets.only(bottom: 12),
+                              child: Padding(
+                                  padding: const EdgeInsets.all(16),
+                                  child: Column(
+                                      crossAxisAlignment: CrossAxisAlignment.start,
+                                      children: [
+                                        Text(signedUser['name'] ?? '',
+                                            style: Theme.of(context)
+                                                .textTheme
+                                                .titleLarge),
+                                        Text(signedUser['email'] ?? ''),
+                                        if (signedUser['emailVerified'] == 'false')
+                                          const Text('ยังไม่ได้ยืนยันอีเมล'),
+                                        const SizedBox(height: 8),
+                                        Text(
+                                            'ระบบชำระเงินใช้ Stripe Sandbox เท่านั้น ไม่ใช่เงินจริง',
+                                            style: Theme.of(context)
+                                                .textTheme
+                                                .bodySmall),
+                                      ]))),
+                          if (isMarketplace) ...[
+                            section('การซื้อสินค้า', [
+                              entry('คำสั่งซื้อ', Icons.receipt_long_outlined,
+                                  () => PrimaryOrdersScreen(ownerId: owner)),
+                              entry('รถเข็น', Icons.shopping_cart_outlined,
+                                  () => PrimaryCommerceScreen(
+                                      addresses: false, ownerId: owner)),
+                              entry('รายการโปรด', Icons.favorite_border,
+                                  () => PrimaryWishlistScreen(ownerId: owner)),
+                              entry('ที่อยู่จัดส่ง', Icons.location_on_outlined,
+                                  () => PrimaryCommerceScreen(
+                                      addresses: true, ownerId: owner)),
+                            ]),
+                            section('การติดต่อและช่วยเหลือ', [
+                              entry('การแจ้งเตือน', Icons.notifications_outlined,
+                                  () => PrimaryNotificationsScreen(ownerId: owner)),
+                              entry('ข้อความ', Icons.chat_bubble_outline,
+                                  () => PrimaryChatScreen(ownerId: owner)),
+                              entry('ติดต่อฝ่ายช่วยเหลือ', Icons.help_outline,
+                                  () => PrimaryCustomerSupportScreen(ownerId: owner)),
+                            ]),
+                            section('บัญชีและความเป็นส่วนตัว', [
+                              entry('แก้ไขโปรไฟล์', Icons.person_outline,
+                                  () => PrimaryProfileScreen(ownerId: owner)),
+                              entry('เปลี่ยนรหัสผ่าน', Icons.lock_outline,
+                                  () => PrimaryPasswordChangeScreen(ownerId: owner)),
+                              entry('ความปลอดภัยบัญชี', Icons.devices_outlined,
+                                  () => PrimarySessionsScreen(ownerId: owner)),
+                              entry('การแนะนำและความเป็นส่วนตัว',
+                                  Icons.privacy_tip_outlined,
+                                  () => PersonalizationSettingsScreen(owner: owner),
+                                  onReturn: onPersonalizationChanged),
+                            ]),
+                          ],
+                          Card(
+                              margin: EdgeInsets.zero,
+                              child: ListTile(
+                                  leading: Icon(Icons.logout, color: scheme.error),
+                                  title: Text('ออกจากระบบ',
+                                      style: TextStyle(color: scheme.error)),
+                                  onTap: () async {
+                                    final confirmed = await showDialog<bool>(
+                                      context: context,
+                                      builder: (dialog) => AlertDialog(
+                                        title: const Text('ออกจากระบบ?'),
+                                        content: const Text('คุณสามารถเข้าสู่ระบบใหม่ได้ทุกเมื่อ'),
+                                        actions: [
+                                          TextButton(
+                                              onPressed: () => Navigator.pop(dialog, false),
+                                              child: const Text('ยกเลิก')),
+                                          TextButton(
+                                              onPressed: () => Navigator.pop(dialog, true),
+                                              child: const Text('ออกจากระบบ')),
+                                        ],
+                                      ),
+                                    );
+                                    if (confirmed == true && context.mounted) {
+                                      Navigator.of(context).pop(true);
+                                    }
+                                  })),
+                        ])))));
+  }
 }
 
 class MobileCredentialsDialog extends StatefulWidget {

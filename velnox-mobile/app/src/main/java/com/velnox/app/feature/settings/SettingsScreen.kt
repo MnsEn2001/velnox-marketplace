@@ -145,7 +145,7 @@ fun SettingsScreen(
                 title = stringResource(R.string.settings_app_version),
                 value = versionName,
                 showChevron = false,
-                onClick = {},
+                onClick = null,
             )
             CardDivider()
             SettingRow(

@@ -302,6 +302,10 @@ export default function Center() {
   // Drawer behaviour: Escape closes it and the page behind must not scroll.
   useEffect(() => {
     if (!navOpen) return;
+    const desktop=window.matchMedia("(min-width: 768px)");
+    if(desktop.matches){setNavOpen(false);return;}
+    const handleDesktop=(event:MediaQueryListEvent)=>{if(event.matches)setNavOpen(false);};
+    desktop.addEventListener("change",handleDesktop);
     const onKey = (event: KeyboardEvent) => {
       if (event.key === "Escape") setNavOpen(false);
     };
@@ -310,6 +314,7 @@ export default function Center() {
     document.body.style.overflow = "hidden";
     return () => {
       document.removeEventListener("keydown", onKey);
+      desktop.removeEventListener("change",handleDesktop);
       document.body.style.overflow = previousOverflow;
     };
   }, [navOpen]);
@@ -1136,7 +1141,7 @@ export default function Center() {
               aria-label="เมนู"
               aria-expanded={navOpen}
               aria-controls="center-nav"
-              className="flex size-9 items-center justify-center rounded-lg text-white hover:bg-white/15 md:hidden"
+              className="flex size-11 items-center justify-center rounded-lg text-white hover:bg-white/15 md:hidden"
             >
               <Menu className="size-5" />
             </button>
@@ -1157,11 +1162,11 @@ export default function Center() {
 
       <main className="mx-auto w-full max-w-6xl px-4 py-8 sm:px-6 sm:py-10">
         <div>
-          <p className="flex items-center gap-1.5 text-sm font-medium text-slate-400">
+          <p className="flex flex-wrap min-w-0 items-center gap-1.5 text-sm font-medium text-slate-400">
             <ShieldCheck className="size-4 text-brand" />
             velcenter · ศูนย์กลางบริษัท
             {userRole && (
-              <Badge className="ml-1 gap-1 rounded-full bg-sky-50 text-sky-700 ring-1 ring-inset ring-sky-600/15">
+              <Badge className="ml-1 max-w-full whitespace-normal gap-1 rounded-full bg-sky-50 text-sky-700 ring-1 ring-inset ring-sky-600/15">
                 {userRole === "owner" ? (
                   <>
                     <Crown className="size-3" />
@@ -1203,6 +1208,7 @@ export default function Center() {
         )}
 
         <Tabs
+          orientation="vertical"
           value={tab}
           onValueChange={(v) => selectTab(v as Tab)}
           className={`mt-6 md:grid md:items-start md:gap-6 md:[&>[role=tabpanel]]:col-start-2 md:[&>[role=tabpanel]]:min-w-0 ${
@@ -1228,7 +1234,7 @@ export default function Center() {
                   type="button"
                   onClick={() => setNavOpen(false)}
                   aria-label="ปิดเมนู"
-                  className="flex size-8 items-center justify-center rounded-lg text-slate-500 hover:bg-slate-100"
+                  className="flex size-11 items-center justify-center rounded-lg text-slate-500 hover:bg-slate-100"
                 >
                   <X className="size-4" />
                 </button>
@@ -1239,7 +1245,7 @@ export default function Center() {
             aria-label={t("velcenter.nav.sections")}
             className={`flex h-auto w-full flex-col items-stretch gap-0.5 [&_[role=tab]]:w-full [&_[role=tab]]:justify-start [&_[role=tab]]:px-3 [&_[role=tab]]:min-h-11 ${
               navCollapsed
-                ? "[&_[role=tab]]:justify-center [&_[role=tab]_.nav-label]:sr-only"
+                ? "md:[&_[role=tab]]:justify-center md:[&_[role=tab]_.nav-label]:sr-only"
                 : ""
             }`}>
             {/* R5: min-h-11 keeps every nav row at the 44px touch target

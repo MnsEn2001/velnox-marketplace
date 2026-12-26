@@ -46,7 +46,7 @@ import {
   MessageCircle,
 } from "lucide-react";
 import { Suspense, useCallback, useEffect, useRef, useState } from "react";
-import { useNavigate, useSearchParams } from "react-router";
+import { Link, useNavigate, useSearchParams } from "react-router";
 import { provisionalPrefix, provisionalAvailable, provisionalUser, registrationAccepted, type ProvisionalUser } from "@velnox/shared/lib/provisional-auth";
 import { useTurnstile } from "@velnox/shared/hooks/use-turnstile";
 import {TurnstileStatus} from "@velnox/shared/components/TurnstileStatus";
@@ -221,7 +221,7 @@ function Auth() {
     }
   };
 
-  const [mode, setMode] = useState<"login" | "register">("login");
+  const [mode, setMode] = useState<"login" | "register">(()=>currentSite()!=="velcenter"&&searchParams.get("mode")==="register"?"register":"login");
   const [googleIntent,setGoogleIntent]=useState(false);
   const [error, setError] = useState<string | null>(null);
   const [readiness, setReadiness] = useState(unavailableAuth);
@@ -271,6 +271,7 @@ function Auth() {
 
   // An action-specific token must not survive a signup step or login mode change.
   const isCenter = currentSite() === "velcenter";
+  useEffect(()=>{document.title=(isCenter?t("auth.centerLoginTitle"):t(`auth.${mode}.title`))+" | Velnox";},[isCenter,mode,t]);
   const qaPasswordSignup=qaPilot&&readiness.qaPasswordSignup===true;
   const directSignup=qaPasswordSignup||provisional;
   const modeAvailable = !isCenter && (provisional ? provisionalEnabled : mode === "login" ? readiness.passwordLogin : readiness.verifiedSignup || qaPasswordSignup);
@@ -651,7 +652,7 @@ function Auth() {
     <div className="w-full">
       <div
         ref={turnstileRef}
-        className="flex min-h-0 w-full items-center justify-center overflow-hidden"
+        className="flex min-h-0 w-full min-w-0 items-center justify-center overflow-x-auto"
         data-testid="turnstile-widget"
         data-state={turnstile.state}
       />
@@ -670,7 +671,7 @@ function Auth() {
     <button
       type="button"
       onClick={onToggle}
-      className="absolute right-2 top-1/2 -translate-y-1/2 rounded-squircle-sm p-1.5 text-slate-400 transition-colors hover:text-slate-600"
+      className="absolute inset-y-0 right-0 flex w-11 items-center justify-center rounded-squircle-sm text-slate-400 transition-colors hover:text-slate-600"
       aria-label={label}
     >
       {shown ? <EyeOff className="size-4" /> : <Eye className="size-4" />}
@@ -779,7 +780,7 @@ function Auth() {
                   role="tab"
                   aria-selected={mode === "login"}
                   onClick={() => { setProvisionalNotice(false); setGoogleIntent(false); setMode("login"); setError(null); setRegistrationNotice(null); setVerificationSent(false); setVerificationCode(""); }}
-                  className={`flex-1 rounded-squircle-sm py-1.5 text-xs font-medium transition-colors ${
+                  className={`flex-1 min-h-11 rounded-squircle-sm py-1.5 text-sm font-medium transition-colors ${
                     mode === "login" ? "bg-white text-slate-900 shadow-sm" : "text-slate-500 hover:text-slate-700"
                   }`}
                 >
@@ -789,7 +790,7 @@ function Auth() {
                   role="tab"
                   aria-selected={mode === "register"}
                   onClick={() => { setProvisionalNotice(false); setGoogleIntent(false); setMode("register"); setError(null); setRegistrationNotice(null); }}
-                  className={`flex-1 rounded-squircle-sm py-1.5 text-xs font-medium transition-colors ${
+                  className={`flex-1 min-h-11 rounded-squircle-sm py-1.5 text-sm font-medium transition-colors ${
                     mode === "register" ? "bg-white text-slate-900 shadow-sm" : "text-slate-500 hover:text-slate-700"
                   }`}
                 >
@@ -798,11 +799,11 @@ function Auth() {
               </div>
             )}
 
-            <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+            <div className="grid grid-cols-1 gap-2">
               <Button
                 type="button"
                 variant="outline"
-                className="h-11 w-full gap-2.5 rounded-squircle border-slate-300 bg-white text-sm font-medium text-slate-700 shadow-sm transition-colors hover:bg-slate-50"
+                className="min-h-11 h-auto w-full whitespace-normal gap-2.5 rounded-squircle border-slate-300 bg-white text-sm font-medium text-slate-700 shadow-sm transition-colors hover:bg-slate-50"
                 onClick={handleGoogleSignIn}
                 disabled={!googleReady||busy||(googleIntent&&!challengePassed)}
               >
@@ -821,7 +822,7 @@ function Auth() {
               <Button
                 type="button"
                 variant="outline"
-                className="h-11 w-full gap-2.5 rounded-squircle border-[#06C755] bg-[#06C755] text-sm font-semibold text-white shadow-sm transition-colors hover:bg-[#05b34c]"
+                className="min-h-11 h-auto w-full whitespace-normal gap-2.5 rounded-squircle border-[#06C755] bg-[#06C755] text-sm font-semibold text-white shadow-sm transition-colors hover:bg-[#05b34c]"
                 onClick={handleLineSignIn}
                 disabled
               >
@@ -829,6 +830,7 @@ function Auth() {
                 LINE Login
               </Button>
             </div>
+            {!googleReady&&<p className="text-xs text-slate-600">{lang==="th"?"เข้าสู่ระบบด้วย Google หรือ LINE ยังไม่พร้อม ใช้อีเมลและรหัสผ่านได้เมื่อระบบบัญชีพร้อม":"Google and LINE sign-in are unavailable. Use email and password when the account service is ready."}</p>}
             {googleIntent&&googleReady&&<div role="status" className="text-xs text-muted-foreground">
               {t("auth.googleVerifyFirst")}
               <button type="button" className="ml-2 text-brand underline" disabled={busy} onClick={()=>{setGoogleIntent(false);setError(null);setTurnstileBlockedMessage(false);}}>{t("auth.usePasswordInstead")}</button>
@@ -866,7 +868,7 @@ function Auth() {
                     onChange={(e) => setMemberPassword(e.target.value)}
                     placeholder={t("auth.memberPasswordPlaceholder")}
                     aria-label={t("auth.memberPasswordPlaceholder")}
-                    className="h-11 rounded-squircle border-slate-200 bg-white pl-3 pr-10 text-sm placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-brand/40"
+                    className="h-11 rounded-squircle border-slate-200 bg-white pl-3 pr-12 text-base placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-brand/40"
                     autoComplete="current-password"
                     required
                     disabled
@@ -880,7 +882,7 @@ function Auth() {
 
                 <Button
                   type="submit"
-                  className="h-11 w-full rounded-squircle bg-brand text-sm font-medium text-white hover:bg-brand-strong disabled:opacity-50"
+                  className="min-h-11 w-full rounded-squircle bg-brand text-sm font-medium text-white hover:bg-brand-strong disabled:opacity-50"
                   disabled
                 >
                   {memberLoading ? (
@@ -905,7 +907,7 @@ function Auth() {
                   onChange={(e) => { setEmail(e.target.value); setVerificationSent(false); setVerificationCode(""); setRegistrationNotice(null); }}
                   placeholder={t(`auth.${mode}.email`)}
                   aria-label={t(`auth.${mode}.email`)}
-                  className="h-11 w-full rounded-squircle border border-slate-200 bg-white px-3 text-sm placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-brand/40"
+                  className="min-h-11 w-full rounded-squircle border border-slate-200 bg-white px-3 text-sm placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-brand/40"
                   autoComplete="email"
                   required
                   disabled={busy || !modeAvailable}
@@ -927,7 +929,7 @@ function Auth() {
                       onChange={(e) => setPassword(e.target.value)}
                       placeholder={t(`auth.${mode}.password`)}
                       aria-label={t(`auth.${mode}.password`)}
-                      className="h-11 w-full rounded-squircle border border-slate-200 bg-white pl-3 pr-10 text-sm placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-brand/40"
+                      className="min-h-11 w-full rounded-squircle border border-slate-200 bg-white pl-3 pr-12 text-base placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-brand/40"
                       autoComplete={mode === "login" ? "current-password" : "new-password"}
                       required
                       disabled={busy || !modeAvailable}
@@ -936,7 +938,7 @@ function Auth() {
                   </div>
                   {mode === "register" && <p className="text-2xs text-slate-500">{t(directSignup?"auth.qaStrongPassword":"auth.strongPassword")}</p>}
                   {mode === "login" && (
-                    <span aria-disabled="true" className="justify-self-end text-2xs font-medium text-slate-400">{t("auth.login.forgotPassword")}</span>
+                    <span aria-disabled="true" className="justify-self-end text-xs font-medium text-slate-500">{t("auth.login.forgotPassword")} ({lang==="th"?"ยังไม่เปิดให้บริการ":"Unavailable"})</span>
                   )}
                 </div>}
 
@@ -950,7 +952,7 @@ function Auth() {
                         onChange={(e) => setConfirmPassword(e.target.value)}
                         placeholder={t("auth.register.confirmPassword")}
                         aria-label={t("auth.register.confirmPassword")}
-                        className="h-11 w-full rounded-squircle border border-slate-200 bg-white pl-3 pr-10 text-sm placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-brand/40"
+                        className="min-h-11 w-full rounded-squircle border border-slate-200 bg-white pl-3 pr-12 text-base placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-brand/40"
                         autoComplete="new-password"
                         required
                         disabled={busy || !modeAvailable}
@@ -972,7 +974,7 @@ function Auth() {
 
                 <Button
                   type="submit"
-                  className="h-11 w-full rounded-squircle bg-brand text-sm font-medium text-white hover:bg-brand-strong disabled:opacity-50"
+                  className="min-h-11 w-full rounded-squircle bg-brand text-sm font-medium text-white hover:bg-brand-strong disabled:opacity-50"
                   disabled={submitDisabled}
                 >
                   {submitting ? (
@@ -1011,6 +1013,7 @@ function Auth() {
                 </p>
               </>
             )}
+            {currentSite()==="velshop"&&<Link to="/settings" className="min-h-11 flex items-center justify-center text-sm text-brand underline">{lang==="th"?"ตั้งค่าและความเป็นส่วนตัว":lang==="my"?"ဆက်တင်များနှင့် ကိုယ်ရေးကိုယ်တာ":"Settings and privacy"}</Link>}
           </CardContent>
         </Card>
       </div>

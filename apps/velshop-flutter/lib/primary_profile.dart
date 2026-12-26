@@ -93,16 +93,28 @@ class _ProfileState extends State<PrimaryProfileScreen> {
       if (read == null || read['id'] != widget.ownerId)
         throw const FormatException('Wrong owner');
       Uint8List? a, c;
-      if (read['avatarUrl'] is String)
-        a = await widget.api.media(read['avatarUrl'] as String);
-      if (read['coverUrl'] is String)
-        c = await widget.api.media(read['coverUrl'] as String);
+      bool mediaFailed = false;
+      if (read['avatarUrl'] is String) {
+        try {
+          a = await widget.api.media(read['avatarUrl'] as String);
+        } catch (_) {
+          mediaFailed = true;
+        }
+      }
+      if (read['coverUrl'] is String) {
+        try {
+          c = await widget.api.media(read['coverUrl'] as String);
+        } catch (_) {
+          mediaFailed = true;
+        }
+      }
       if (mounted) {
         evict();
         setState(() {
           profile = read;
           avatar = a;
           cover = c;
+          if (mediaFailed) error = 'โหลดรูปภาพไม่ได้ กรุณาลองรีเฟรช';
           name.text = read['name'] as String;
           phone.text = read['phone']?.toString() ?? '';
         });
@@ -160,8 +172,14 @@ class _ProfileState extends State<PrimaryProfileScreen> {
           FilledButton(
               onPressed: busy
                   ? null
-                  : () => load('update',
-                      {'name': name.text.trim(), 'phone': phone.text.trim()}),
+                  : () {
+                      if (name.text.trim().isEmpty) {
+                        setState(() => error = 'กรุณากรอกชื่อ');
+                        return;
+                      }
+                      load('update',
+                          {'name': name.text.trim(), 'phone': phone.text.trim()});
+                    },
               child: const Text('บันทึก'))
         ]
       ]));

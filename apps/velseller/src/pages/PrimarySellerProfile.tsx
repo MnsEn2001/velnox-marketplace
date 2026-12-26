@@ -1,13 +1,12 @@
 import {useEffect,useRef,useState,type FormEvent} from "react";
 import {Link,useNavigate} from "react-router";
-import {Store,UserCircle,ShieldCheck,Save,Loader2,ShoppingBag,MessageCircle,Wallet,ImageOff} from "lucide-react";
-import {Logo} from "@velnox/shared/components/Logo";
+import {Store,ShieldCheck,Save,Loader2,ImageOff} from "lucide-react";
 import {Button} from "@velnox/shared/components/ui/button";
 import {Input} from "@velnox/shared/components/ui/input";
 import {Textarea} from "@velnox/shared/components/ui/textarea";
 import {useLanguage} from "@velnox/shared/lib/i18n";
 import {primarySellerRequest,primarySession,dataOf,id} from "@/lib/primary-seller-products";
-import PrimarySellerNotificationBell from "./PrimarySellerNotificationBell";
+import PrimarySellerHeader from "@/components/PrimarySellerHeader";
 
 type Profile={id:string;name:string;description:string;slug:string;status:"active";verificationStatus:"unverified"|"pending"|"verified"|"rejected";revision:string};
 function decodeProfile(raw:unknown,shop:string):Profile|null{
@@ -19,7 +18,7 @@ function decodeProfile(raw:unknown,shop:string):Profile|null{
  return {id:v.id,name:v.name,description:v.description,slug:v.slug,status:"active",verificationStatus:v.verificationStatus as Profile["verificationStatus"],revision:v.revision};
 }
 export default function PrimarySellerProfile(){
- const {t,lang}=useLanguage(),th=lang==="th",txt=(a:string,b:string)=>th?a:b,navigate=useNavigate();
+ const {lang}=useLanguage(),th=lang==="th",txt=(a:string,b:string)=>th?a:b,navigate=useNavigate();
  const [profile,setProfile]=useState<Profile|null>(null),[name,setName]=useState(""),[description,setDescription]=useState("");
  const [loading,setLoading]=useState(true),[busy,setBusy]=useState(false),[error,setError]=useState(""),[notice,setNotice]=useState("");
  const op=useRef(false),controller=useRef<AbortController|null>(null);
@@ -64,7 +63,7 @@ export default function PrimarySellerProfile(){
  }
  const verification=profile?({unverified:txt("ยังไม่ยืนยันตัวตน","Unverified"),pending:txt("รอตรวจสอบ","Pending review"),verified:txt("ยืนยันตัวตนแล้ว","Verified"),rejected:txt("ไม่ผ่านการยืนยัน","Not verified")} as const)[profile.verificationStatus]:"";
  return <div className="min-h-screen bg-background text-slate-900">
- <header className="sticky top-0 z-40 border-b border-white/15 bg-brand text-white"><div className="mx-auto max-w-6xl px-4 sm:px-6"><div className="flex h-16 items-center justify-between"><Link to="/seller/shop"><Logo tone="light"/></Link><div className="flex items-center gap-1"><PrimarySellerNotificationBell/><Link to="/auth?marketplace=1&account=1" aria-label={txt("เข้าสู่บัญชีและออกจากระบบ","Account and sign out")}><UserCircle className="size-6"/></Link></div></div><nav className="flex gap-2 overflow-auto pb-2">{[{to:"/seller/shop",label:t("sellerNav.shop"),Icon:Store},{to:"/seller/orders",label:t("sellerNav.orders"),Icon:ShoppingBag},{to:"/seller/chat",label:t("sellerNav.chat"),Icon:MessageCircle},{to:"/seller/income",label:t("sellerNav.income"),Icon:Wallet},{to:"/seller/profile",label:t("sellerNav.profile"),Icon:UserCircle}].map(({to,label,Icon})=><Link key={to} to={to} aria-current={to==="/seller/profile"?"page":undefined} className="flex shrink-0 items-center gap-1.5 rounded-md px-3 py-2 text-sm font-medium hover:bg-white/20"><Icon className="size-4"/>{label}</Link>)}</nav></div></header>
+ <PrimarySellerHeader/>
  <main className="mx-auto w-full max-w-3xl px-4 py-6 sm:px-6 sm:py-8 space-y-5">
  <h1 className="text-xl font-bold">{txt("โปรไฟล์ร้านค้า","Shop profile")}</h1>
  {loading&&<p role="status" className="flex items-center gap-2"><Loader2 className="size-4 animate-spin"/>{txt("กำลังโหลดข้อมูล","Loading profile")}</p>}

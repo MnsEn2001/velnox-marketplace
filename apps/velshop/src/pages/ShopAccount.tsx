@@ -25,7 +25,7 @@ import {
 } from "lucide-react";
 import { useEffect, useState } from "react";
 import {useAuth} from "@velnox/shared/hooks/use-auth";
-import { Link } from "react-router";
+import { Link, useLocation } from "react-router";
 import { toast } from "@velnox/shared/lib/flash-toast";
 
 interface ProfileData {
@@ -42,12 +42,14 @@ export default function ShopAccount() {
   return <ShopAccountOwner key={user?.id??"guest"} expectedOwner={user?.accountType==="marketplace"?user.id:undefined}/>;
 }
 function ShopAccountOwner({expectedOwner}:{expectedOwner?:string}) {
-  const { t } = useLanguage();
+  const { t,lang } = useLanguage();
+  const location=useLocation();
   const myProfile = useAction(api.customer.myProfile);
   const updateProfile = useAction(api.customer.updateProfileAction);
 
   const [profile, setProfile] = useState<ProfileData | null>(null);
   const [loading, setLoading] = useState(true);
+  const [reloadCount,setReloadCount]=useState(0);
   const [name, setName] = useState("");
   const [phone, setPhone] = useState("");
   const [saving, setSaving] = useState(false);
@@ -59,6 +61,7 @@ function ShopAccountOwner({expectedOwner}:{expectedOwner?:string}) {
 
   useEffect(() => {
     let alive = true;
+    setLoading(true);setProfile(null);
     myProfile(expectedOwner?{expectedOwner}:undefined)
       .then((res) => {
         if (!alive) return;
@@ -70,6 +73,7 @@ function ShopAccountOwner({expectedOwner}:{expectedOwner?:string}) {
           coverUrl: string | null;
           memberSince: number;
         };
+        if(!data||typeof data!=="object"||typeof data.email!=="string"||!data.email)throw new Error("Profile unavailable");
         setProfile({
           name: data.name,
           email: data.email,
@@ -89,11 +93,14 @@ function ShopAccountOwner({expectedOwner}:{expectedOwner?:string}) {
     return () => {
       alive = false;
     };
-  }, [myProfile,expectedOwner]);
+  }, [myProfile,expectedOwner,reloadCount]);
+
+  useEffect(()=>{if(loading||!profile||!location.hash)return;const id=location.hash.slice(1);if(!["password","sessions","personalization"].includes(id))return;const frame=requestAnimationFrame(()=>document.getElementById(id)?.scrollIntoView({block:"start"}));return()=>cancelAnimationFrame(frame);},[loading,profile,location.hash]);
 
   const dirty = name.trim() !== (profile?.name ?? "") || phone.trim() !== (profile?.phone ?? "");
 
   const handleSave = async () => {
+    if(!profile||loading||saving)return;
     const trimmedName = name.trim();
     if (trimmedName.length < 2 || trimmedName.length > 80) {
       toast.error(t("account.nameError"));
@@ -146,7 +153,7 @@ function ShopAccountOwner({expectedOwner}:{expectedOwner?:string}) {
   };
 
   const memberSince = profile?.memberSince
-    ? new Intl.DateTimeFormat("th-TH", { day: "numeric", month: "long", year: "numeric" }).format(
+    ? new Intl.DateTimeFormat(lang==="th"?"th-TH":lang==="my"?"my-MM":"en-US", { day: "numeric", month: "long", year: "numeric" }).format(
         new Date(profile.memberSince),
       )
     : null;
@@ -173,6 +180,8 @@ function ShopAccountOwner({expectedOwner}:{expectedOwner?:string}) {
             <Skeleton className="h-24 rounded-2xl" />
             <Skeleton className="h-64 rounded-2xl" />
           </div>
+        ) : !profile ? (
+          <section role="alert" className="mt-8 rounded-2xl border p-5 bg-white"><p className="text-sm text-slate-700">{lang==="th"?"อ่านข้อมูลบัญชีไม่ได้ กรุณาลองใหม่":lang==="my"?"အကောင့်အချက်အလက် မရနိုင်ပါ။ ထပ်ကြိုးစားပါ။":"Account details could not be loaded. Please try again."}</p><Button variant="outline" className="mt-3 min-h-11" onClick={()=>setReloadCount(n=>n+1)}>{lang==="th"?"ลองใหม่":lang==="my"?"ထပ်ကြိုးစားပါ":"Try again"}</Button></section>
         ) : (
           <>
             {/* ── Cover + Avatar section ────────────────────────────── */}

@@ -39,7 +39,7 @@ export function PersonalizationSettings({owner}:{owner:string}){
  }
  useEffect(()=>{void load();return()=>{current.current?.abort();current.current=null;}},[owner]);
  const region=tr("การแนะนำและความเป็นส่วนตัว","Recommendations and privacy");
- return <section id="personalization" className="rounded-2xl border border-slate-200 bg-white p-4 sm:p-5 space-y-3" aria-label={region}>
+ return <section id="personalization" className="scroll-mt-24 rounded-2xl border border-slate-200 bg-white p-4 sm:p-5 space-y-3" aria-label={region}>
   <h2 className="font-semibold">{region}</h2>
   <p className="text-sm text-slate-600">{tr("ปิดไว้เป็นค่าเริ่มต้น หากเปิด ระบบจะใช้เฉพาะสินค้าที่คุณเปิดดูเพื่อแนะนำสินค้าจากหมวดที่สนใจใน 30 วันที่ผ่านมา ไม่เก็บข้อมูลที่อยู่ ข้อมูลชำระเงิน หรือคำค้น คุณปิดหรือล้างประวัติได้ตลอดเวลา","Off by default. When enabled, only product views from the last 30 days are used to recommend related products. No addresses, payment details or search terms are collected. You can disable or clear history at any time.")}</p>
   {error?<p role="alert" className="text-sm text-red-700">{tr("ไม่สามารถตรวจสอบสถานะได้","Unable to read preferences.")}</p>:data?<p role="status" className="text-sm font-medium">{data.enabled?tr("เปิดการแนะนำตามความสนใจ","Personalized recommendations enabled"):tr("ปิดการแนะนำตามความสนใจ","Personalized recommendations disabled")}</p>:<p role="status">{tr("กำลังโหลด","Loading")}</p>}

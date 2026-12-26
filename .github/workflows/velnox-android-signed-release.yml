@@ -12,7 +12,7 @@ jobs:
   signed-release:
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
-    timeout-minutes: 35
+    timeout-minutes: 50
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
@@ -81,4 +81,43 @@ jobs:
             release/Velnox.apk
             release/SHA256SUMS.txt
           if-no-files-found: error
+          retention-days: 7
+
+      - name: Attempt real signed APK guest UI smoke on emulator
+        continue-on-error: true
+        timeout-minutes: 17
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p release/ui-evidence
+          echo "BLOCKED: emulator smoke did not complete" > release/ui-evidence/status.txt
+          if [ ! -e /dev/kvm ]; then
+            echo "BLOCKED: hosted runner has no KVM acceleration" > release/ui-evidence/status.txt
+            exit 1
+          fi
+          sudo chgrp "$(id -gn)" /dev/kvm
+          sudo chmod g+rw /dev/kvm
+          sdkmanager="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+          "$sdkmanager" --sdk_root="$ANDROID_HOME" "platform-tools" "emulator" "system-images;android-35;google_apis;x86_64"
+          "$ANDROID_HOME/cmdline-tools/latest/bin/avdmanager" create avd -n velnox-visual -k "system-images;android-35;google_apis;x86_64" -f <<< "no"
+          "$ANDROID_HOME/emulator/emulator" -avd velnox-visual -no-window -noaudio -no-boot-anim -no-snapshot -gpu swiftshader_indirect > "$RUNNER_TEMP/velnox-emulator.log" 2>&1 &
+          emulator_pid=$!
+          trap 'kill "$emulator_pid" 2>/dev/null || true' EXIT
+          adb="$ANDROID_HOME/platform-tools/adb"
+          timeout 180 "$adb" wait-for-device
+          booted=0
+          for i in $(seq 1 60); do
+            if [ "$("$adb" shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" = 1 ]; then booted=1; break; fi
+            sleep 2
+          done
+          test "$booted" = 1
+          "$adb" shell input keyevent 82
+          bash scripts/verify-signed-android-ui.sh release/Velnox.apk release/ui-evidence
+      - name: Upload emulator visual audit evidence
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: Velnox-Android-UI-evidence
+          path: release/ui-evidence/
+          if-no-files-found: warn
           retention-days: 7

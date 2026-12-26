@@ -44,7 +44,7 @@ export default function ShopCategories() {
     } finally {
       setLoading(false);
     }
-  }, [categoryStats]);
+  }, [categoryStats,lang]);
 
   useEffect(() => {
     setSeo({

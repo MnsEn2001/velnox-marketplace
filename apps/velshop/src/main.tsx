@@ -94,6 +94,7 @@ const ShopNotifications = lazy(() => import("@/pages/ShopNotifications"));
 const ShopChat = lazy(() => import("@/pages/ShopChat"));
 const PrimaryBuyerChat=lazy(()=>import("@/pages/PrimaryBuyerChat"));
 function BuyerChatSurface(){const {user,isLoading}=useAuth();return isLoading?null:user?.accountType==="marketplace"?<PrimaryBuyerChat/>:<ShopChat/>;}
+const ShopSettings=lazy(()=>import("@/pages/ShopSettings"));
 const CookiePolicy = lazy(() => import("@/pages/CookiePolicy"));
 const PrelaunchPolicy = lazy(() => import("@/pages/PrelaunchPolicy"));
 const AuthPage = lazy(() => import("@velnox/shared/pages/Auth"));
@@ -120,6 +121,7 @@ createRoot(document.getElementById("root")!).render(
           <Route path="/categories" element={<ShopCategories />} />
           <Route path="/terms" element={<PrelaunchPolicy kind="terms" />} />
           <Route path="/privacy" element={<PrelaunchPolicy kind="privacy" />} />
+          <Route path="/settings" element={<ShopSettings/>}/>
           {!publicOnly && <><Route path="/products/:productId" element={<ShopProductDetail />} />
           <Route path="/shops/:shopId" element={<ShopDetail />} />
           <Route path="/cart" element={<SandboxReturn><ShopCart /></SandboxReturn>} />

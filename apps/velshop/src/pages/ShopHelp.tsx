@@ -131,7 +131,7 @@ export default function ShopHelp() {
             <h1 className="mt-1 text-2xl font-bold tracking-tight text-white sm:text-3xl">
               {t("help.title")}
             </h1>
-            <p className="mt-1.5 text-sm leading-6 text-emerald-50/90">{t("help.desc")}</p>
+            <p className="mt-1.5 text-sm leading-6 text-emerald-50/90">{t("help.desc")}</p><Link to="/settings" className="mt-2 inline-flex min-h-11 items-center text-sm font-medium text-white underline">{lang==="th"?"ตั้งค่าและความเป็นส่วนตัว":lang==="my"?"ဆက်တင်များနှင့် ကိုယ်ရေးကိုယ်တာ":"Settings and privacy"}</Link>
             <div className="relative mt-5 max-w-md">
               <Search className="absolute left-3 top-1/2 size-4 -translate-y-1/2 text-slate-400" />
               <Input

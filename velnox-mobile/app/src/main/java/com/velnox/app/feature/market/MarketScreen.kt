@@ -38,6 +38,7 @@ import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -225,6 +226,8 @@ fun MarketScreen(
     var nextOffset by remember { mutableStateOf(0) }
     var isLoading by remember { mutableStateOf(true) }
     var isLoadingMore by remember { mutableStateOf(false) }
+    var loadMoreFailed by remember { mutableStateOf(false) }
+    var pageRetry by remember { mutableIntStateOf(0) }
     var isError by remember { mutableStateOf(false) }
     var reloadKey by remember { mutableIntStateOf(0) }
 
@@ -270,6 +273,7 @@ fun MarketScreen(
         isLoading = true
         isError = false
         isLoadingMore = false
+        loadMoreFailed = false
         nextOffset = 0
         products = emptyList()
         hasMore = false
@@ -310,9 +314,10 @@ fun MarketScreen(
         }
     }
 
-    LaunchedEffect(shouldLoadMore, nextOffset, debouncedQuery, sort, filterState, reloadKey) {
-        if (!shouldLoadMore || isLoading || isLoadingMore) return@LaunchedEffect
+    LaunchedEffect(shouldLoadMore, nextOffset, debouncedQuery, sort, filterState, reloadKey, pageRetry) {
+        if (!shouldLoadMore || isLoading || isLoadingMore || loadMoreFailed) return@LaunchedEffect
         isLoadingMore = true
+        try {
         val nextQuery = filterState.toQuery(
             search = debouncedQuery,
             sort = sort,
@@ -327,11 +332,13 @@ fun MarketScreen(
                 val combined = (products + filtered).distinctBy { it.id }
                 products = if (com.velnox.app.BuildConfig.PRIMARY_MARKETPLACE_MODE) combined else combined.sortedByMode(sort)
                 nextOffset += result.value.items.size
-                hasMore = result.value.hasMore
+                hasMore = result.value.hasMore && result.value.items.isNotEmpty()
             }
-            is CatalogResult.Failed -> {}
+            is CatalogResult.Failed -> { loadMoreFailed = true }
         }
-        isLoadingMore = false
+        } finally {
+            isLoadingMore = false
+        }
     }
 
     val availableShops = remember(products) {
@@ -544,7 +551,7 @@ fun MarketScreen(
                         }
 
                         // Pagination loading footer
-                        if (isLoadingMore) {
+                        if (isLoadingMore || loadMoreFailed) {
                             item(key = "loading_more") {
                                 Box(
                                     modifier = Modifier
@@ -552,10 +559,16 @@ fun MarketScreen(
                                         .padding(vertical = VelnoxSpacing.md),
                                     contentAlignment = Alignment.Center,
                                 ) {
-                                    CircularProgressIndicator(
-                                        modifier = Modifier.size(24.dp),
-                                        strokeWidth = 2.dp,
-                                    )
+                                    if (isLoadingMore) {
+                                        CircularProgressIndicator(
+                                            modifier = Modifier.size(24.dp),
+                                            strokeWidth = 2.dp,
+                                        )
+                                    } else {
+                                        TextButton(onClick = { loadMoreFailed = false; pageRetry++ }) {
+                                            Text(stringResource(R.string.common_retry))
+                                        }
+                                    }
                                 }
                             }
                         }

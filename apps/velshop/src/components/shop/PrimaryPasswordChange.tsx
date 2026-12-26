@@ -39,7 +39,7 @@ export default function PrimaryPasswordChange({owner}:{owner:string}){
   finally{lock.current=false;if(!c.signal.aborted)setBusy(false);}
  }
  if(!enabled&&!error)return null;
- return <section className="mt-5 rounded-2xl border bg-white p-4 sm:p-5" aria-label={txt("ความปลอดภัยบัญชี","Account security")}>
+ return <section id="password" className="scroll-mt-24 mt-5 rounded-2xl border bg-white p-4 sm:p-5" aria-label={txt("ความปลอดภัยบัญชี","Account security")}>
  <h2 className="flex items-center gap-2 text-sm font-bold text-slate-900"><LockKeyhole className="size-4"/>{txt("เปลี่ยนรหัสผ่าน","Change password")}</h2>
  <p className="mt-2 text-xs text-slate-600">{txt("เมื่อบันทึกสำเร็จ จะออกจากระบบบนทุกอุปกรณ์และต้องเข้าสู่ระบบด้วยรหัสผ่านใหม่","After saving, all devices will be signed out. Sign in with your new password.")}</p>
  {enabled&&<form className="mt-4 grid gap-3" onSubmit={change}>

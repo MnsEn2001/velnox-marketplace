@@ -12,6 +12,8 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -28,6 +30,11 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.style.TextOverflow
+import com.velnox.app.R
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
@@ -66,7 +73,9 @@ fun StandaloneScreen(
     Column(
         modifier = modifier
             .fillMaxSize()
-            .background(MaterialTheme.colorScheme.background),
+            .background(MaterialTheme.colorScheme.background)
+            .navigationBarsPadding()
+            .imePadding(),
     ) {
         TopBar(
             title = title,
@@ -119,7 +128,7 @@ fun TopBar(
             if (onBack != null) {
                 IconActionButton(
                     icon = VelnoxIcons.ChevronLeft,
-                    contentDescription = title,
+                    contentDescription = stringResource(R.string.common_back),
                     onClick = onBack,
                 )
                 Spacer(Modifier.size(4.dp))
@@ -131,7 +140,8 @@ fun TopBar(
                     text = title,
                     style = MaterialTheme.typography.titleLarge,
                     color = MaterialTheme.colorScheme.onSurface,
-                    maxLines = 1,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
                 )
                 if (subtitle != null) {
                     Text(
@@ -201,8 +211,8 @@ fun SectionCard(
 }
 
 /**
- * One row in a settings list. Uses a 44dp minimum touch target and a single
- * line of supporting text (localisation-safe truncation).
+ * Settings rows allow localized text and larger fonts to wrap. Read-only
+ * rows do not expose an actionable accessibility role.
  */
 @Composable
 fun SettingRow(
@@ -214,7 +224,7 @@ fun SettingRow(
     danger: Boolean = false,
     selected: Boolean = false,
     showChevron: Boolean = true,
-    onClick: () -> Unit,
+    onClick: (() -> Unit)? = null,
 ) {
     val contentColor = if (danger) {
         MaterialTheme.colorScheme.error
@@ -235,7 +245,7 @@ fun SettingRow(
         modifier = modifier
             .fillMaxWidth()
             .heightIn(min = 56.dp)
-            .velnoxClickable(role = Role.Button, onClick = onClick)
+            .then(if (onClick != null) Modifier.velnoxClickable(role = Role.Button, onClick = onClick) else Modifier)
             .padding(horizontal = 14.dp, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -260,7 +270,6 @@ fun SettingRow(
                 style = MaterialTheme.typography.bodyMedium,
                 fontWeight = FontWeight.Medium,
                 color = contentColor,
-                maxLines = 1,
             )
             if (subtitle != null) {
                 Text(
@@ -275,11 +284,13 @@ fun SettingRow(
                 text = value,
                 style = TextXs,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(start = 8.dp),
-                maxLines = 1,
+                modifier = Modifier.weight(0.7f, fill = false).padding(start = 8.dp),
+                textAlign = TextAlign.End,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
             )
         }
-        if (showChevron) {
+        if (showChevron && onClick != null) {
             Icon(
                 imageVector = VelnoxIcons.ChevronRight,
                 contentDescription = null,
@@ -419,17 +430,18 @@ fun PrimaryPill(
 ) {
     Row(
         modifier = modifier
-            .height(48.dp)
+            .heightIn(min = 48.dp)
             .clip(Squircle)
             .background(if(enabled)MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceVariant)
             .velnoxClickable(role = Role.Button, enabled=enabled, onClick = onClick)
-            .padding(horizontal = 18.dp),
+            .padding(horizontal = 18.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.Center,
     ) {
         Text(
             text = label,
-            style = TextXs.copy(fontWeight = FontWeight.SemiBold),
+            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
+            textAlign = TextAlign.Center,
             color = if(enabled)MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant,
         )
     }
@@ -449,6 +461,7 @@ fun ChoiceRow(
             .fillMaxWidth()
             .heightIn(min = 56.dp)
             .velnoxClickable(role = Role.RadioButton, onClick = onClick)
+            .semantics { this.selected = selected }
             .padding(horizontal = 14.dp, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -623,6 +636,8 @@ fun DetailLine(label: String, value: String, strong: Boolean = false) {
                 TextXs.copy(fontWeight = FontWeight.Medium)
             },
             color = MaterialTheme.colorScheme.onSurface,
+            modifier = Modifier.weight(1f).padding(start = 8.dp),
+            textAlign = TextAlign.End,
         )
     }
 }
