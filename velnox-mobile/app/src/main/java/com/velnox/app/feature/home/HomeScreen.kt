@@ -60,6 +60,7 @@ import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.selected
@@ -769,14 +770,15 @@ private fun SeasonalBanner(
                 center = Offset(size.width * 0.10f, size.height * 0.95f),
             )
         }
+        val compact = LocalDensity.current.fontScale >= 1.5f
         Column(
-            modifier = Modifier.padding(VelnoxSpacing.xl),
+            modifier = Modifier.padding(if (compact) VelnoxSpacing.md else VelnoxSpacing.xl),
         ) {
             BrandBadge(text = stringResource(R.string.home_hero_badge))
             Spacer(Modifier.height(VelnoxSpacing.md))
             Text(
                 text = stringResource(R.string.home_hero_title),
-                style = MaterialTheme.typography.headlineMedium,
+                style = if (compact) MaterialTheme.typography.titleLarge else MaterialTheme.typography.headlineMedium,
                 color = Color.White,
                 modifier = Modifier.widthIn(max = 240.dp),
             )
@@ -800,6 +802,7 @@ private fun SeasonalBanner(
                     text = stringResource(R.string.home_hero_cta),
                     style = TextXs.copy(fontWeight = FontWeight.SemiBold),
                     color = Color.White,
+                    modifier = Modifier.weight(1f, fill = false).padding(vertical = 8.dp),
                 )
                 Icon(
                     imageVector = VelnoxIcons.ArrowRight,

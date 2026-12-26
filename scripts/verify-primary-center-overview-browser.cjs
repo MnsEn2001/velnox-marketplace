@@ -7,12 +7,12 @@ const counters={scope:"primary_marketplace",buyerCount:8,sellerCount:2,verifiedS
 (async()=>{
  const browser=await chromium.launch({executablePath:process.env.CHROMIUM_EXECUTABLE||undefined,args:["--no-sandbox"]});
  try{
- const ctx=await browser.newContext({viewport:{width:390,height:844},serviceWorkers:"block"});let response=counters, enabled=true,requests=0;
+ const ctx=await browser.newContext({viewport:{width:390,height:844},serviceWorkers:"block"});let response=counters, enabled=true,requests=0,role=actor.role;
  await ctx.route("**/*",async route=>{
   const req=route.request(),url=new URL(req.url());if(url.origin!==origin)return route.abort();
   const json=data=>route.fulfill({status:200,json:{success:true,data}});
   if(url.pathname==="/api/center-qa/status")return json({serviceConfigured:true,staffLogin:true,identityScope:"primary_marketplace",primaryOverview:enabled});
-  if(url.pathname==="/api/center-qa/me")return json({user:actor});
+  if(url.pathname==="/api/center-qa/me")return json({user:{...actor,role}});
   if(url.pathname==="/api/center-qa/overview"){requests++;assert.equal(req.headers()["x-velnox-center-actor"],actor.id);return json(response);}
   if(url.pathname.startsWith("/api/"))return route.fulfill({status:404});
   let file=path.resolve(base,"."+decodeURIComponent(url.pathname));if(!file.startsWith(base+"/"))return route.abort();
@@ -23,6 +23,10 @@ const counters={scope:"primary_marketplace",buyerCount:8,sellerCount:2,verifiedS
  const page=await ctx.newPage();await page.goto(origin+"/auth");
  const panel=page.getByRole("region",{name:/ภาพรวมฐานข้อมูลตลาด|Marketplace overview/});
  await panel.getByText(/ชำระแล้ว \(โหมดจริง\)|Paid live-classified orders/).waitFor();
+ const nav=page.getByRole("navigation",{name:/เมนูจัดการบริษัท|Company management navigation/});
+ await nav.getByRole("button",{name:/^ภาพรวม$|^Overview$/}).click();
+ assert(await page.locator("#center-overview").evaluate(el=>document.activeElement===el));
+ assert.equal(await nav.getByRole("button").count(),1);
  assert.equal(await panel.locator("dd").count(),18);
  assert.equal(await panel.locator("dd").nth(11).innerText(),"0");
  assert.equal(await panel.locator("dd").nth(14).innerText(),"1");
@@ -31,7 +35,8 @@ const counters={scope:"primary_marketplace",buyerCount:8,sellerCount:2,verifiedS
  assert.equal(await panel.locator("dd").count(),0);
  response={...counters,testPaidPurchaseCount:6};await panel.getByRole("button",{name:/รีเฟรชภาพรวม|Refresh overview/}).click();await panel.getByRole("alert").waitFor();assert.equal(await panel.locator("dd").count(),0);
  response=counters;await panel.getByRole("button",{name:/รีเฟรชภาพรวม|Refresh overview/}).click();await panel.locator("dd").first().waitFor();
- enabled=false;const prior=requests;await page.reload();await page.getByText(actor.email).first().waitFor();assert.equal(await panel.count(),0);assert.equal(requests,prior);
+ enabled=false;const prior=requests;await page.reload();await page.getByText(actor.email).first().waitFor();assert.equal(await panel.count(),0);assert.equal(await nav.count(),0);assert.equal(requests,prior);
+ enabled=true;role="center_staff";await page.reload();await page.getByText(actor.email).first().waitFor();assert.equal(await nav.count(),0);assert.equal(requests,prior);
  console.log("PASS compiled VelCenter: explicit primary capability, correct live/Sandbox/simulation counts, rejects wrong scope and impossible totals, owner header, 320/390/768/1440");
  }finally{await browser.close();}
 })().catch(e=>{console.error(e);process.exitCode=1});

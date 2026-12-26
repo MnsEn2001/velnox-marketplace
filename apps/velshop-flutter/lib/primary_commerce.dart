@@ -226,16 +226,19 @@ class _PrimaryCommerceState extends State<PrimaryCommerceScreen> {
               child: FilledButton(
                   onPressed: busy
                       ? null
-                      : () => Navigator.of(context).push(MaterialPageRoute(
-                          builder: (_) => DeliveryPreviewScreen(
-                              ownerId: owner,
-                              displayLines: rows
-                                  .map(CheckoutReviewLine.fromCart)
-                                  .whereType<CheckoutReviewLine>()
-                                  .toList(),
-                              cartIds: rows
-                                  .map((r) => r['id'] as String)
-                                  .toList()))),
+                      : () async {
+                          await Navigator.of(context).push(MaterialPageRoute(
+                              builder: (_) => DeliveryPreviewScreen(
+                                  ownerId: owner,
+                                  displayLines: rows
+                                      .map(CheckoutReviewLine.fromCart)
+                                      .whereType<CheckoutReviewLine>()
+                                      .toList(),
+                                  cartIds: rows
+                                      .map((r) => r['id'] as String)
+                                      .toList())));
+                          if (mounted) await load();
+                        },
                   child: const Text('เลือกขนส่ง'))),
         if (!widget.addresses)
           const Padding(
@@ -289,6 +292,11 @@ class _AddressFormState extends State<_AddressForm> {
                       TextFormField(
                           controller: fields[e.key],
                           decoration: InputDecoration(labelText: e.value),
+                          keyboardType: e.key == 'postalCode'
+                              ? TextInputType.number
+                              : e.key == 'phone'
+                                  ? TextInputType.phone
+                                  : TextInputType.text,
                           validator: (v) {
                             if ([
                                   'label',
@@ -300,7 +308,7 @@ class _AddressFormState extends State<_AddressForm> {
                                 ].contains(e.key) &&
                                 (v ?? '').trim().isEmpty) return 'กรุณาระบุ';
                             if (e.key == 'postalCode' &&
-                                !RegExp(r'^\d{5}$').hasMatch(v ?? ''))
+                                !RegExp(r'^\d{5}$').hasMatch((v ?? '').trim()))
                               return 'รหัสไปรษณีย์ 5 หลัก';
                             return null;
                           }),
