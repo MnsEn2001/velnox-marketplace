@@ -427,12 +427,13 @@ try{
  assert.deepEqual((await json(await req("owner-invite/info","POST",{inviteToken},{},inviteEnv))).data,{email:inviteEmail,name:"Invited fixture"});
  const inviteSeed=crypto.getRandomValues(new Uint8Array(32)),seedHex=Array.from(inviteSeed,n=>n.toString(16).padStart(2,"0")).join("");
  const enrollmentCounter=Math.floor(Date.now()/30000)-1;
- const enrollmentCode=await staffTotpCode(inviteSeed,enrollmentCounter);
+ const enrollmentCode=await staffTotpCode(inviteSeed,enrollmentCounter,6,"SHA-1");
  const badEnrollmentCode=String((Number(enrollmentCode)+123456)%1000000).padStart(6,"0");
  const enrollmentPassword="Local1a!";
- const enrollment={inviteToken,password:enrollmentPassword,seedHex,totp:enrollmentCode};
+ const enrollment={inviteToken,password:enrollmentPassword,seedHex,totp:enrollmentCode,algorithm:"SHA-1"};
  assert.equal((await req("owner-invite/finish","POST",{...enrollment,password:"Local1!"},{},inviteEnv)).status,400);
  assert.equal((await req("owner-invite/finish","POST",{...enrollment,role:"owner"},{},inviteEnv)).status,400);
+ assert.equal((await req("owner-invite/finish","POST",{...enrollment,algorithm:"NONE"},{},inviteEnv)).status,400);
  assert.equal((await req("owner-invite/finish","POST",{...enrollment,totp:badEnrollmentCode},{},inviteEnv)).status,401);
  const enrolled=await Promise.all([req("owner-invite/finish","POST",enrollment,{},inviteEnv),req("owner-invite/finish","POST",enrollment,{},inviteEnv)]);
  assert.deepEqual(enrolled.map(x=>x.status).sort(),[200,401]);
@@ -441,7 +442,7 @@ try{
  const enrolledUser=(await owner.query("SELECT role,email_verified_at,password_hash FROM users WHERE id=$1",[inviteOwner])).rows[0];
  assert.equal(enrolledUser.role,"owner");assert.equal(enrolledUser.email_verified_at,null);assert.equal(enrolledUser.password_hash,null);
  assert.equal((await req("login","POST",login(inviteEmail,enrollmentPassword,enrollmentCode),{},inviteEnv)).status,401);
- const currentCode=await staffTotpCode(inviteSeed,Math.floor(Date.now()/30000));
+ const currentCode=await staffTotpCode(inviteSeed,Math.floor(Date.now()/30000),6,"SHA-1");
  assert.equal((await req("login","POST",login(inviteEmail,"Local1!",currentCode),{},inviteEnv)).status,400);
  const invitedLogin=await req("login","POST",login(inviteEmail,enrollmentPassword,currentCode),{},inviteEnv);
  assert.equal(invitedLogin.status,200);

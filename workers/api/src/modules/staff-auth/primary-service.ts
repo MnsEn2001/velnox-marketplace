@@ -3,7 +3,7 @@ import type { IDatabaseClient } from "../../core/database/db-client.js";
 import { identityError, identityUnavailable } from "../../core/security/identity-policy.js";
 import { generateSecureToken, hashToken } from "../../core/security/password.js";
 import { CENTER_ORIGIN, createStaffCookie, clearStaffCookie, type StaffPrincipal } from "./service.js";
-import { decryptStaffTotpSeed, encryptStaffTotpSeed, matchStaffTotpCounter, validStaffKey } from "./totp.js";
+import { decryptPrimaryStaffTotpSeed, encryptStaffTotpSeed, matchStaffTotpCounter, validStaffKey } from "./totp.js";
 
 const TOKEN=/^[0-9a-f]{64}$/;
 const UUID=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -94,7 +94,9 @@ export class PrimaryStaffAuthService {
   if(restricted?.ok!==true)throw identityUnavailable();
   if(!input||typeof input!=="object"||Array.isArray(input))throw forbidden();
   const x=input as Record<string,unknown>,token=x.inviteToken;
-  if(Object.keys(x).length!==(finish?4:1)||typeof token!=="string"||!TOKEN.test(token))throw forbidden();
+  const hasAlgorithm=Object.hasOwn(x,"algorithm");
+  if(Object.keys(x).length!==(finish?(hasAlgorithm?5:4):1)||typeof token!=="string"||!TOKEN.test(token)||hasAlgorithm&&(!finish||x.algorithm!=="SHA-1"&&x.algorithm!=="SHA-256"))throw forbidden();
+  const algorithm=x.algorithm==="SHA-1"?"SHA-1":"SHA-256";
   if(finish&&(typeof x.password!=="string"||x.password.length<8||x.password.length>128||typeof x.seedHex!=="string"||!TOKEN.test(x.seedHex)||/^0+$/.test(x.seedHex)||typeof x.totp!=="string"||!/^\d{6}$/.test(x.totp)))throw forbidden();
   const digest=await hashToken(token),c=this.config;
   const info=(await this.db.query<{result:unknown}>("SELECT public.center_primary_owner_invite_info($1,$2,$3) AS result",[c.marker,digest,await hmac(c.rateLimitKey!,"primary-owner-invite-ip:"+ip)])).rows[0]?.result as Record<string,unknown>|undefined;
@@ -102,10 +104,10 @@ export class PrimaryStaffAuthService {
   if(!finish)return {email:info.email,name:info.name};
   const seed=new Uint8Array((x.seedHex as string).match(/../g)!.map(n=>parseInt(n,16)));
   try{
-   const counter=await matchStaffTotpCounter(seed,x.totp as string,Date.now(),-1);
+   const counter=await matchStaffTotpCounter(seed,x.totp as string,Date.now(),-1,algorithm);
    if(counter===null)throw forbidden();
    const prehash=await primaryStaffPasswordPrehash(x.password as string,c.passwordPepper!);
-   const box=await encryptStaffTotpSeed(seed,info.ownerId,c.encryptionKey!);
+   const box=await encryptStaffTotpSeed(seed,info.ownerId,c.encryptionKey!,algorithm);
    const result=(await this.db.query<{ok:boolean}>("SELECT public.center_primary_owner_invite_finish($1,$2,$3,$4,$5,$6) AS ok",[c.marker,digest,info.ownerId,prehash,box,counter])).rows[0];
    if(result?.ok!==true)throw forbidden();
    return {enrolled:true};
@@ -128,8 +130,8 @@ export class PrimaryStaffAuthService {
     ||typeof result.totpSecretBox!=="string"||!Number.isSafeInteger(Number(result.lastTotpCounter)))throw forbidden();
   let counter:number|null;
   try{
-    const seed=await decryptStaffTotpSeed(result.totpSecretBox,result.userId,c.encryptionKey!);
-    try{counter=await matchStaffTotpCounter(seed,input.totp,Date.now(),Number(result.lastTotpCounter));}finally{seed.fill(0);}
+    const {seed,algorithm}=await decryptPrimaryStaffTotpSeed(result.totpSecretBox,result.userId,c.encryptionKey!);
+    try{counter=await matchStaffTotpCounter(seed,input.totp,Date.now(),Number(result.lastTotpCounter),algorithm);}finally{seed.fill(0);}
   }catch{throw forbidden();}
   if(counter===null)throw forbidden();
   const token=generateSecureToken(),row=(await this.db.query<{result:unknown}>("SELECT public.center_primary_staff_finish($1,$2,$3,$4) AS result",

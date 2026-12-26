@@ -9,8 +9,8 @@ function testSeed(base32){
 }
 function code(seed,step){
  const buffer=Buffer.alloc(8);buffer.writeBigUInt64BE(BigInt(step));
- const mac=createHmac("sha256",seed).update(buffer).digest();
- return String((mac.readUInt32BE(mac[31]&15)&0x7fffffff)%1000000).padStart(6,"0");
+ const mac=createHmac("sha1",seed).update(buffer).digest();
+ return String((mac.readUInt32BE(mac[mac.length-1]&15)&0x7fffffff)%1000000).padStart(6,"0");
 }
 (async()=>{
  const browser=await chromium.launch({executablePath:process.env.CHROMIUM_EXECUTABLE||undefined,args:["--no-sandbox"]});
@@ -30,7 +30,7 @@ function code(seed,step){
  const page=await ctx.newPage();await page.goto(origin+"/auth#owner-invite="+token);
  await page.getByText("Fixture owner · fixture@example.test").waitFor();
  assert(!page.url().includes(token),"invite must leave address bar");
- const setupKey=await page.locator("code").textContent();assert.match(setupKey,/^[A-Z2-7]{52}$/);
+ const setupKey=await page.locator("code").textContent();assert.match(setupKey,/^[A-Z2-7]{52}$/);const uri=await page.getByRole("link",{name:"เปิดแอป Authenticator"}).getAttribute("href");assert.equal(new URL(uri).searchParams.get("secret"),setupKey);assert.equal(new URL(uri).searchParams.get("algorithm"),"SHA1");
  for(const width of [320,390,768,1440]){await page.setViewportSize({width,height:844});assert(await page.locator("html").evaluate(el=>el.scrollWidth<=el.clientWidth+1),"overflow "+width);}
  const pass=page.getByLabel("รหัสผ่านใหม่",{exact:true}),confirm=page.getByLabel("ยืนยันรหัสผ่าน",{exact:true}),otp=page.getByLabel("รหัส Authenticator 6 หลัก");
  const button=page.getByRole("button",{name:"สร้างบัญชีเจ้าของบริษัท",exact:true});
@@ -46,7 +46,7 @@ function code(seed,step){
  assert.equal(finish,1);assert.equal(await pass.inputValue(),"valid123");assert.equal(await otp.inputValue(),"");
  await otp.fill(code(seed,Math.floor(Date.now()/30000)));await button.click();
  await page.getByText(/สร้างบัญชีเจ้าของบริษัทเรียบร้อยแล้ว/).waitFor();
- assert.equal(finish,2);assert.deepEqual(Object.keys(body).sort(),["inviteToken","password","seedHex","totp"]);assert.equal(body.inviteToken,token);assert.equal(body.seedHex,seed.toString("hex"));assert.equal(body.password,"valid123");
+ assert.equal(finish,2);assert.deepEqual(Object.keys(body).sort(),["algorithm","inviteToken","password","seedHex","totp"]);assert.equal(body.algorithm,"SHA-1");assert.equal(body.inviteToken,token);assert.equal(body.seedHex,seed.toString("hex"));assert.equal(body.password,"valid123");
  assert.equal(await page.locator("code").count(),0);
  const store=await page.evaluate(()=>[localStorage,sessionStorage].flatMap(s=>Array.from({length:s.length},(_,i)=>s.getItem(s.key(i)))));
  assert(!JSON.stringify(store).includes(token)&&!JSON.stringify(store).includes(body.seedHex)&&!JSON.stringify(store).includes(body.password));
