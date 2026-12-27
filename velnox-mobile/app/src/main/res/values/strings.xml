@@ -811,4 +811,26 @@
     <string name="primary_orders_refresh">รีเฟรช</string>
     <string name="primary_order_buyer_carrier">ขนส่งที่ผู้ซื้อเลือก: %1$s · %2$s</string>
     <string name="primary_order_discount">ส่วนลด</string>
+    <string name="primary_orders_search">ค้นหาเลขคำสั่งซื้อ ร้านค้า หรือสินค้า</string>
+    <string name="primary_orders_loaded_count">ตรงกับตัวกรอง %1$d จาก %2$d รายการที่โหลดแล้ว</string>
+    <string name="primary_orders_no_match">ไม่พบคำสั่งซื้อในรายการที่โหลดแล้ว</string>
+    <string name="primary_orders_more_results">โหลดรายการเพิ่มเติมเพื่อค้นหาเพิ่ม</string>
+    <string name="primary_orders_clear">ล้างตัวกรอง</string>
+    <string name="primary_orders_more_items">สินค้าอื่นอีก %1$d รายการ</string>
+    <string name="primary_order_view_product">ดูสินค้า</string>
+    <string name="primary_order_stage_note">แสดงสถานะจากคำสั่งซื้อเท่านั้น ไม่ใช่ประวัติการสแกนพัสดุจริง</string>
+    <string name="primary_order_current_stage">ปัจจุบัน</string>
+    <string name="primary_faq_payment_q">ชำระเงินได้อย่างไร?</string>
+    <string name="primary_faq_payment_a">ระบบชำระเงินอยู่ในโหมด Stripe Sandbox เท่านั้น ไม่ตัดเงินจริงหรือส่งพัสดุจริง อย่าใช้ข้อมูลบัตรจริงเพื่อทดสอบ หากพบข้อผิดพลาด อย่ากดชำระซ้ำ ให้ติดต่อฝ่ายช่วยเหลือ</string>
+    <string name="primary_faq_cancel_q">ยื่นขอยกเลิกคำสั่งซื้ออย่างไร?</string>
+    <string name="primary_faq_cancel_a">เปิดรายละเอียดคำสั่งซื้อ และตรวจสอบว่ามีปุ่มขอยกเลิกหรือไม่ เลือกเหตุผลแล้วส่งคำขอ ระบบบันทึกคำขอ ไม่ยกเลิกคำสั่งซื้อหรือคืนเงินอัตโนมัติ</string>
+    <string name="primary_faq_delivery_q">ใครเป็นผู้เลือกขนส่ง?</string>
+    <string name="primary_faq_delivery_a">ผู้ซื้อเลือกบริการขนส่งของแต่ละร้านจากตัวเลือกที่ระบบแสดงก่อนชำระเงิน อัตราทดสอบไม่ใช่ข้อเสนอจัดส่งจริง</string>
+    <string name="primary_faq_tracking_q">ตรวจสอบสถานะคำสั่งซื้อได้ที่ไหน?</string>
+    <string name="primary_faq_tracking_a">เปิดเมนูคำสั่งซื้อ เลือกสถานะหรือค้นหาเลขคำสั่งซื้อ แล้วเปิดรายละเอียดเพื่อดูสถานะและขนส่งที่เลือก ขณะนี้ยังไม่ใช่ข้อมูลสแกนพัสดุจริง</string>
+    <string name="primary_faq_return_q">ขอคืนสินค้าหรือคืนเงินอย่างไร?</string>
+    <string name="primary_faq_return_a">หากคำสั่งซื้อมีสิทธิ์ ระบบจะแสดงปุ่มขอคืนสินค้าในรายละเอียดคำสั่งซื้อ การยื่นคำขอไม่ได้คืนเงินหรือจัดส่งกลับอัตโนมัติ</string>
+    <string name="primary_faq_support_q">ติดต่อฝ่ายช่วยเหลือได้อย่างไร?</string>
+    <string name="primary_faq_support_a">เปิด ตั้งค่า แล้วเลือก ติดต่อฝ่ายช่วยเหลือ เพื่อส่งคำร้องและติดตามการตอบกลับ ไม่ต้องส่งข้อมูลรหัสผ่านหรือบัตรชำระเงิน</string>
+    <string name="primary_faq_no_match">ไม่พบหัวข้อคำถามที่ค้นหา</string>
 </resources>

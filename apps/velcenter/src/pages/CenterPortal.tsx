@@ -1,5 +1,6 @@
 import { Button } from "@velnox/shared/components/ui/button";
 import { Input } from "@velnox/shared/components/ui/input";
+import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle, DialogTrigger } from "@velnox/shared/components/ui/dialog";
 import { Logo } from "@velnox/shared/components/Logo";
 import { useLanguage, SUPPORTED_LANGUAGES, type Language } from "@velnox/shared/lib/i18n";
 import CenterQaOverviewPanel, { canViewCenterQaOverview } from "@velnox/shared/pages/CenterQaOverview";
@@ -10,7 +11,7 @@ import { CenterCustomerSupportPanel } from "@velnox/shared/pages/CustomerSupport
 import {
   ArrowLeft, ArrowRight, ChartNoAxesCombined, Check, ChevronDown, ChevronRight,
   CircleHelp, ClipboardList, Eye, EyeOff, Globe, LifeBuoy, Loader2, Lock,
-  LogOut, PackageCheck, ShieldCheck, Truck, UserRound,
+  LogOut, PackageCheck, Search, ShieldCheck, Truck, UserRound,
 } from "lucide-react";
 import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 import { useSearchParams } from "react-router";
@@ -101,6 +102,48 @@ function LanguageSelect() {
       {SUPPORTED_LANGUAGES.map(o => <option key={o.code} value={o.code}>{o.label}</option>)}
     </select>
   </label>;
+}
+
+/** A page finder, not a record search. It never queries or indexes customer data. */
+function WorkspaceSearch({available,onSelect,thai}:{available:ReturnType<typeof availableSections>;onSelect:(id:SectionKey)=>void;thai:boolean}) {
+  const [open,setOpen]=useState(false), [query,setQuery]=useState("");
+  const trigger=useRef<HTMLButtonElement>(null), input=useRef<HTMLInputElement>(null), pending=useRef<SectionKey|null>(null);
+  const tr=(a:string,b:string)=>thai?a:b;
+  const normalized=query.trim().toLocaleLowerCase();
+  const matches=available.filter(section=>[...section.title,...section.description,section.id].some(value=>value.toLocaleLowerCase().includes(normalized)));
+  function changeOpen(value:boolean) {
+    setOpen(value);
+    if(!value)setQuery("");
+    else pending.current=null;
+  }
+  function choose(id:SectionKey){pending.current=id;changeOpen(false);}
+  useEffect(()=>{
+    function shortcut(event:KeyboardEvent){
+      if((event.ctrlKey||event.metaKey)&&event.key.toLowerCase()==="k"){
+        event.preventDefault();pending.current=null;setOpen(true);
+      }
+    }
+    window.addEventListener("keydown",shortcut);
+    return()=>window.removeEventListener("keydown",shortcut);
+  },[]);
+  return <Dialog open={open} onOpenChange={changeOpen}>
+    <DialogTrigger asChild>
+      <Button ref={trigger} variant="outline" className="min-h-11 min-w-11 justify-start gap-1.5 rounded-squircle bg-white px-2 sm:px-3 text-sm text-muted-foreground lg:min-w-56" aria-label={tr("ค้นหาเมนูจัดการ","Search management pages")}>
+        <Search className="size-4 shrink-0" aria-hidden/><span className="flex-1 text-left">{tr("ค้นหา","Find")}</span><kbd className="hidden rounded-squircle-xs bg-muted px-1.5 py-1 text-xs sm:inline">Ctrl K</kbd>
+      </Button>
+    </DialogTrigger>
+    <DialogContent className="max-h-[85dvh] overflow-y-auto rounded-squircle-lg bg-card p-4 sm:p-6" onOpenAutoFocus={event=>{event.preventDefault();input.current?.focus();}} onCloseAutoFocus={event=>{event.preventDefault();const id=pending.current;pending.current=null;if(id)onSelect(id);else trigger.current?.focus();}}>
+      <DialogHeader className="pr-6 text-left">
+        <DialogTitle>{tr("ไปยังหน้าจัดการ","Go to a management page")}</DialogTitle>
+        <DialogDescription>{tr("ค้นหาเฉพาะเมนูที่บัญชีของคุณมีสิทธิ์เปิด","Find only the pages available to your account.")}</DialogDescription>
+      </DialogHeader>
+      <div className="relative"><Search className="absolute left-3 top-3.5 size-4 text-slate-500" aria-hidden/><Input ref={input} autoComplete="off" className="min-h-11 rounded-squircle pl-9" aria-label={tr("พิมพ์ชื่อเมนู","Type a page name")} placeholder={tr("เช่น คำสั่งซื้อ","e.g. Orders")} value={query} onChange={event=>setQuery(event.target.value)} onKeyDown={event=>{if(event.key==="Enter"&&matches.length===1){event.preventDefault();choose(matches[0].id);}}}/></div>
+      <ul className="max-h-[50dvh] overflow-y-auto space-y-1">
+        {matches.map(section=><li key={section.id}><Button type="button" variant="ghost" className="w-full min-h-12 h-auto items-start justify-start gap-3 rounded-squircle p-2.5 text-left whitespace-normal" onClick={()=>choose(section.id)}><section.icon className="mt-0.5 size-5 shrink-0 text-brand-strong" aria-hidden/><span className="min-w-0 flex-1"><span className="block font-semibold">{section.title[thai?0:1]}</span><span className="mt-0.5 block text-xs font-normal leading-5 text-slate-500">{section.description[thai?0:1]}</span></span><ChevronRight className="mt-1 size-4 shrink-0 text-slate-400" aria-hidden/></Button></li>)}
+      </ul>
+      {!matches.length&&<p role="status" className="rounded-squircle bg-muted p-3 text-sm text-muted-foreground">{tr("ไม่พบเมนูที่ได้รับสิทธิ์","No matching accessible pages.")}</p>}
+    </DialogContent>
+  </Dialog>;
 }
 
 /** This is a host-local workspace backed by the existing gateway. No credentials,
@@ -291,7 +334,8 @@ export default function CenterPortal() {
     <header className="sticky top-0 z-30 border-b bg-white">
       <div className="mx-auto max-w-[1600px] min-w-0 flex flex-wrap items-center justify-between gap-2 px-3 py-2 sm:px-6 min-h-16">
         <div className="flex min-w-0 flex-wrap items-center gap-2 sm:gap-3"><Logo/><span className="h-5 w-px bg-border" aria-hidden/><span className="text-sm font-semibold text-slate-700">VelCenter</span></div>
-        <div className="flex min-w-0 items-center gap-2 sm:gap-3">
+        <div className="flex min-w-0 items-center flex-wrap gap-2 sm:gap-3">
+          {available.length>0&&<WorkspaceSearch key={actor.id} available={available} onSelect={selectSection} thai={thai}/>}
           <span className="hidden items-center gap-1.5 text-xs font-medium text-emerald-800 sm:flex"><ShieldCheck className="size-4"/>{tr("ยืนยันเซสชันจริงแล้ว","Live session verified")}</span>
           <LanguageSelect/>
           <Button variant="outline" className="min-h-11 min-w-11 rounded-squircle px-2 sm:px-3" disabled={busy} onClick={()=>void logout()} aria-label={tr("ออกจากระบบ","Sign out")}>{busy?<Loader2 className="size-4 animate-spin"/>:<LogOut className="size-4"/>}<span className="hidden sm:inline">{tr("ออกจากระบบ","Sign out")}</span></Button>
@@ -331,7 +375,11 @@ export default function CenterPortal() {
           <span className="inline-flex items-center gap-1.5 rounded-squircle-xs bg-accent px-2.5 py-1 text-xs font-medium text-emerald-800"><Check className="size-3.5"/>{tr("ยืนยันเซสชันจริงแล้ว","Live session verified")}</span>
         </div>
         {error&&<p role="alert" className="mb-4 rounded-squircle bg-red-50 px-4 py-3 text-sm text-red-700">{error}</p>}
-        <div id={currentKey?"center-"+currentKey:"center-account"} tabIndex={-1} className="scroll-mt-[88px] min-w-0 focus-visible:outline-brand focus-visible:outline-2">
+        {currentKey==="overview"&&available.length>1&&<section className="mb-6" aria-label={tr("ไปยังงานที่ได้รับสิทธิ์","Available workflows")}>
+          <h2 className="mb-3 text-base font-semibold">{tr("ไปยังงานที่ได้รับสิทธิ์","Available workflows")}</h2>
+          <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">{available.filter(section=>section.id!=="overview").map(section=><button key={section.id} type="button" onClick={()=>selectSection(section.id)} className="flex gap-3 min-h-24 min-w-0 rounded-squircle border bg-white p-4 text-left hover:border-emerald-300 hover:shadow-soft focus-visible:outline-brand focus-visible:outline-2"><span className="grid size-10 shrink-0 place-items-center rounded-squircle bg-accent"><section.icon className="size-5 text-brand-strong"/></span><span className="min-w-0 flex-1"><span className="block text-sm font-semibold">{section.title[thai?0:1]}</span><span className="mt-1 block text-xs leading-5 text-slate-500">{section.description[thai?0:1]}</span></span><ArrowRight className="size-4 shrink-0 text-slate-400"/></button>)}</div>
+        </section>}
+        <div id={currentKey?"center-"+currentKey:"center-account"} tabIndex={-1} className="scroll-mt-36 sm:scroll-mt-[88px] min-w-0 focus-visible:outline-brand focus-visible:outline-2">
           {currentKey==="overview"&&<CenterQaOverviewPanel {...panelProps} primary={status.primary} key={actor.id+":"+overviewRevision}/>}
           {currentKey==="customer-support"&&<CenterCustomerSupportPanel {...panelProps} key={actor.id}/>}
           {currentKey==="order-support"&&<CenterPrimaryOrderSupport {...panelProps} key={actor.id}/>}
@@ -339,10 +387,6 @@ export default function CenterPortal() {
           {currentKey==="product-review"&&<CenterQaProductReview {...panelProps} key={actor.id} primary={status.primaryReview} mediaReview={status.mediaReview} onChanged={()=>setOverviewRevision(n=>n+1)}/>}
           {!currentKey&&<div className="rounded-squircle border bg-white p-5"><ShieldCheck className="size-6 text-brand-strong"/><h2 className="mt-3 text-base font-semibold">{tr("บัญชีพร้อมใช้งาน","Account is active")}</h2><p className="mt-1 text-sm text-slate-600">{tr("ฟังก์ชันจัดการจะแสดงเมื่อเปิดใช้งานและคุณได้รับสิทธิ์","Management modules appear when enabled and granted to your account.")}</p></div>}
         </div>
-        {currentKey==="overview"&&available.length>1&&<section className="mt-6" aria-label={tr("ไปยังงานที่ได้รับสิทธิ์","Available workflows")}>
-          <h2 className="mb-3 text-base font-semibold">{tr("ไปยังงานที่ได้รับสิทธิ์","Available workflows")}</h2>
-          <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">{available.filter(section=>section.id!=="overview").map(section=><button key={section.id} type="button" onClick={()=>selectSection(section.id)} className="flex gap-3 min-h-24 min-w-0 rounded-squircle border bg-white p-4 text-left hover:border-emerald-300 hover:shadow-soft focus-visible:outline-brand focus-visible:outline-2"><span className="grid size-10 shrink-0 place-items-center rounded-squircle bg-accent"><section.icon className="size-5 text-brand-strong"/></span><span className="min-w-0 flex-1"><span className="block text-sm font-semibold">{section.title[thai?0:1]}</span><span className="mt-1 block text-xs leading-5 text-slate-500">{section.description[thai?0:1]}</span></span><ArrowRight className="size-4 shrink-0 text-slate-400"/></button>)}</div>
-        </section>}
         <p className="mt-6 flex gap-2 text-xs leading-5 text-slate-500"><ShieldCheck className="size-4 shrink-0"/>{tr("แสดงเฉพาะฟังก์ชันที่เปิดใช้งานและได้รับสิทธิ์ การจัดการระบบส่วนอื่นยังไม่เปิด","Only provisioned capabilities are available. Other management functions are not yet enabled.")}</p>
       </main>
     </div>

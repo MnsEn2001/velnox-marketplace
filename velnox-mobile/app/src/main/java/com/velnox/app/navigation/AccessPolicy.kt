@@ -3,6 +3,7 @@ package com.velnox.app.navigation
 import androidx.annotation.StringRes
 import com.velnox.app.R
 import com.velnox.app.core.session.SessionState
+import com.velnox.app.feature.settings.SettingsPage
 
 /**
  * Why the Login screen was opened.
@@ -101,7 +102,7 @@ object AccessPolicy {
         key == "search" -> null
         key == "notifications" -> null
 
-        key == "checkout" -> LoginReason.Checkout
+        key == "checkout" || key == "delivery-buy-now" -> LoginReason.Checkout
         key.startsWith("order:") -> LoginReason.Orders
         key == "messages" || key.startsWith("thread:") || key.startsWith("chat-shop:") -> LoginReason.Messages
         key == "settings" || key.startsWith("settings/") -> LoginReason.Account
@@ -109,6 +110,23 @@ object AccessPolicy {
 
         else -> LoginReason.Account
     }
+
+    /** Primary mode exposes only real implemented destinations, not legacy placeholder routes.
+     * All SettingsPage entries have concrete screens (local settings or authenticated API reads).
+     * Notification inbox data in primary mode is owner-scoped, unlike the legacy inbox.
+     */
+    fun primarySupportsOverlay(key: String): Boolean =
+        reasonForOverlay(key) == null || key == "settings" || SettingsPage.fromKey(key) != null ||
+            key in setOf("checkout", "delivery-buy-now", "wishlist", "messages") ||
+            key.startsWith("order:") || key.startsWith("thread:") || key.startsWith("chat-shop:")
+
+    fun primaryReasonForOverlay(key: String): LoginReason? =
+        if (key == "notifications") LoginReason.Account else reasonForOverlay(key)
+
+    /** Authorization still comes from the verified session; a provisional account cannot
+     * accidentally open marketplace-owned data or replay a pending protected destination. */
+    fun primaryMarketplaceAllowed(state: SessionState): Boolean =
+        isAllowed(state) && state.user?.accountType == "marketplace"
 
     /**
      * The reason to show for a blocked destination.

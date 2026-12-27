@@ -153,6 +153,31 @@ fun LoginScreen(
             SignInReasonCard(reason = reason)
         }
 
+        if (onDismiss != null) {
+            Spacer(Modifier.height(14.dp))
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 48.dp)
+                    .clip(Squircle)
+                    .velnoxClickable(
+                        enabled = !isSubmitting,
+                        role = Role.Button,
+                        onClick = onDismiss,
+                    ),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(
+                    text = stringResource(R.string.login_continue_browsing),
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier.padding(8.dp),
+                    style = MaterialTheme.typography.bodySmall,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        }
+
         Spacer(Modifier.height(20.dp))
 
         Column(
@@ -320,30 +345,7 @@ fun LoginScreen(
         }
 
         }
-        if (onDismiss != null) {
-            Spacer(Modifier.height(14.dp))
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .heightIn(min = 48.dp)
-                    .clip(Squircle)
-                    .velnoxClickable(
-                        enabled = !isSubmitting,
-                        role = Role.Button,
-                        onClick = onDismiss,
-                    ),
-                contentAlignment = Alignment.Center,
-            ) {
-                Text(
-                    text = stringResource(R.string.login_continue_browsing),
-                    textAlign = TextAlign.Center,
-                    modifier = Modifier.padding(8.dp),
-                    style = MaterialTheme.typography.bodySmall,
-                    fontWeight = FontWeight.SemiBold,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
-        }
+
     }
 }
 

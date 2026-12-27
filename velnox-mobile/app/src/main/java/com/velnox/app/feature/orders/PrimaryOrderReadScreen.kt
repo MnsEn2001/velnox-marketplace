@@ -3,6 +3,10 @@ package com.velnox.app.feature.orders
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
@@ -32,56 +36,143 @@ private fun PaymentOnlyBanner() {
     Text(stringResource(R.string.checkout_test_payment), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
 }
 @Composable
-fun PrimaryOrdersReadScreen(owner:String,onOpenOrder:(String)->Unit,onBrowseProducts:()->Unit){
-    key(owner){
-        val api=rememberCustomerRepository()
-        var rows by remember{mutableStateOf<List<PrimaryOrderRead>>(emptyList())}
-        var cursor by remember{mutableStateOf<String?>(null)}
-        var busy by remember{mutableStateOf(true)}
-        var failed by remember{mutableStateOf(false)}
-        var request by remember{mutableIntStateOf(0)}
-        var append by remember{mutableStateOf(false)}
-        LaunchedEffect(request){
-            busy=true;failed=false
-            val c=if(append)cursor else null
-            if(!append){rows=emptyList();cursor=null}
-            when(val r=api.call{a,t->a.primaryOrders(t,c)}){
-                is CustomerResult.Ok->{
-                    if((c!=null&&r.value.nextCursor==c)||r.value.items.any{x->rows.any{it.id==x.id}}){failed=true}
-                    else{rows=rows+r.value.items;cursor=r.value.nextCursor}
-                }
-                else->{failed=true;if(!append){rows=emptyList();cursor=null}}
+fun PrimaryOrdersReadScreen(
+    owner: String,
+    onOpenOrder: (String) -> Unit,
+    onBrowseProducts: () -> Unit,
+    initialFilter: OrdersFilter = OrdersFilter.All,
+) {
+    key(owner) {
+        val api = rememberCustomerRepository()
+        var rows by remember { mutableStateOf<List<PrimaryOrderRead>>(emptyList()) }
+        var cursor by remember { mutableStateOf<String?>(null) }
+        var busy by remember { mutableStateOf(true) }
+        var failed by remember { mutableStateOf(false) }
+        var request by remember { mutableIntStateOf(0) }
+        var append by remember { mutableStateOf(false) }
+        var filter by remember(initialFilter) { mutableStateOf(initialFilter) }
+        var query by remember { mutableStateOf("") }
+        val visible = rows.filter { primaryOrderMatches(it, filter, query) }
+        LaunchedEffect(request) {
+            busy = true
+            failed = false
+            val c = if (append) cursor else null
+            if (!append) {
+                rows = emptyList()
+                cursor = null
             }
-            busy=false
+            try {
+                when (val r = api.call { a, t -> a.primaryOrders(t, c) }) {
+                    is CustomerResult.Ok -> {
+                        if ((c != null && r.value.nextCursor == c) || r.value.items.any { x -> rows.any { it.id == x.id } }) {
+                            failed = true
+                        } else {
+                            rows = rows + r.value.items
+                            cursor = r.value.nextCursor
+                        }
+                    }
+                    is CustomerResult.Failed -> {
+                        failed = true
+                        if (!append) { rows = emptyList(); cursor = null }
+                    }
+                }
+            } finally { busy = false }
         }
-        Column(Modifier.fillMaxSize()){
-            TopBar(title=stringResource(R.string.orders_title))
-            LazyColumn(Modifier.weight(1f),contentPadding=PaddingValues(16.dp),verticalArrangement=Arrangement.spacedBy(12.dp)){
-                item{PaymentOnlyBanner()}
-                if(rows.isEmpty()&&!busy&&!failed){item{Text(stringResource(R.string.orders_empty_title));OutlinedButton(onClick=onBrowseProducts){Text(stringResource(R.string.orders_empty_action))}}}
-                items(rows,key={it.id}){row->
-                    OutlinedCard(onClick={onOpenOrder(row.id)},modifier=Modifier.fillMaxWidth()){
-                        Column(Modifier.padding(14.dp),verticalArrangement=Arrangement.spacedBy(6.dp)){
-                            Text(row.shopName,style=MaterialTheme.typography.titleMedium)
-                            Text(row.number,style=MaterialTheme.typography.bodySmall)
-                            Text(label(row.status)+" · "+label(row.paymentStatus),color=MaterialTheme.colorScheme.primary)
-                            Text(row.items.first().productName)
-                            Text(row.carrierName+" · "+row.serviceName,style=MaterialTheme.typography.bodySmall)
-                            Text(satangText(row.totalSatang),style=MaterialTheme.typography.titleMedium)
+        Column(Modifier.fillMaxSize()) {
+            TopBar(title = stringResource(R.string.orders_title))
+            LazyColumn(
+                Modifier.weight(1f),
+                contentPadding = PaddingValues(16.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                item { PaymentOnlyBanner() }
+                item {
+                    OutlinedTextField(
+                        value = query, onValueChange = { query = it.take(200) },
+                        label = { Text(stringResource(R.string.primary_orders_search)) },
+                        singleLine = true,
+                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    Spacer(Modifier.height(8.dp))
+                    // Scrollable labels stay legible at 320dp/200% text scale.
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        items(OrdersFilter.entries) { candidate ->
+                            FilterChip(
+                                selected = filter == candidate,
+                                onClick = { filter = candidate },
+                                label = { Text(stringResource(candidate.labelRes)) },
+                            )
+                        }
+                    }
+                    if (rows.isNotEmpty()) {
+                        Text(
+                            stringResource(R.string.primary_orders_loaded_count, visible.size, rows.size),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
+                if (visible.isEmpty() && !busy && !failed) {
+                    item {
+                        OutlinedCard(Modifier.fillMaxWidth()) {
+                            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                if (rows.isEmpty() && cursor == null) {
+                                    Text(stringResource(R.string.orders_empty_title), style = MaterialTheme.typography.titleMedium)
+                                    Text(stringResource(R.string.orders_empty_body))
+                                    OutlinedButton(onClick = onBrowseProducts) { Text(stringResource(R.string.orders_empty_action)) }
+                                } else {
+                                    Text(stringResource(R.string.primary_orders_no_match), style = MaterialTheme.typography.titleMedium)
+                                    if (cursor != null) Text(stringResource(R.string.primary_orders_more_results), style = MaterialTheme.typography.bodySmall)
+                                    OutlinedButton(onClick = { filter = OrdersFilter.All; query = "" }) {
+                                        Text(stringResource(R.string.primary_orders_clear))
+                                    }
+                                }
+                            }
                         }
                     }
                 }
-                if(busy)item{LinearProgressIndicator(Modifier.fillMaxWidth())}
-                if(failed)item{Text(stringResource(R.string.orders_load_failed));OutlinedButton(onClick={request++}){Text(stringResource(R.string.common_retry))}}
-                if(cursor!=null&&!busy&&!failed)item{OutlinedButton(onClick={append=true;request++}){Text(stringResource(R.string.catalog_load_more))}}
-                if(!busy&&!failed)item{OutlinedButton(onClick={append=false;request++}){Text(stringResource(R.string.primary_orders_refresh))}}
+                items(visible, key = { it.id }) { row ->
+                    OutlinedCard(onClick = { onOpenOrder(row.id) }, modifier = Modifier.fillMaxWidth()) {
+                        Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Text(row.shopName, style = MaterialTheme.typography.titleMedium)
+                            Text(row.number, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Text(label(row.status) + " · " + label(row.paymentStatus), color = MaterialTheme.colorScheme.primary)
+                            Text(row.items.first().productName, style = MaterialTheme.typography.bodyLarge)
+                            if (row.items.size > 1) Text(
+                                stringResource(R.string.primary_orders_more_items, row.items.size - 1),
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                style = MaterialTheme.typography.bodySmall,
+                            )
+                            HorizontalDivider()
+                            Text(stringResource(R.string.primary_order_buyer_carrier, row.carrierName, row.serviceName), style = MaterialTheme.typography.bodySmall)
+                            Text(stringResource(R.string.checkout_total_payment) + ": " + satangText(row.totalSatang), style = MaterialTheme.typography.titleMedium)
+                            Text(stringResource(R.string.orders_detail_open), style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
+                        }
+                    }
+                }
+                if (busy) item { LinearProgressIndicator(Modifier.fillMaxWidth()) }
+                if (failed) item {
+                    Text(stringResource(R.string.orders_load_failed), color = MaterialTheme.colorScheme.error)
+                    OutlinedButton(onClick = { request++ }) { Text(stringResource(R.string.common_retry)) }
+                }
+                if (cursor != null && !busy && !failed) item {
+                    OutlinedButton(onClick = { append = true; request++ }, modifier = Modifier.fillMaxWidth()) {
+                        Text(stringResource(R.string.catalog_load_more))
+                    }
+                }
+                if (!busy && !failed) item {
+                    OutlinedButton(onClick = { append = false; request++ }, modifier = Modifier.fillMaxWidth()) {
+                        Text(stringResource(R.string.primary_orders_refresh))
+                    }
+                }
             }
         }
     }
 }
 
 @Composable
-fun PrimaryOrderDetailReadScreen(owner:String,orderId:String,onBack:()->Unit,onOpenCart:()->Unit){
+fun PrimaryOrderDetailReadScreen(owner:String,orderId:String,onBack:()->Unit,onOpenCart:()->Unit,onOpenProduct:(String)->Unit){
     key(owner,orderId){
         val api=rememberCustomerRepository()
         var row by remember{mutableStateOf<PrimaryOrderRead?>(null)}
@@ -115,17 +206,62 @@ fun PrimaryOrderDetailReadScreen(owner:String,orderId:String,onBack:()->Unit,onO
                         Text(createdAt)
                         Text(stringResource(R.string.primary_order_buyer_carrier, value.carrierName, value.serviceName))
                     }}}
+                    item { PrimaryOrderProgress(value.status) }
+                    item { Text(stringResource(R.string.orders_detail_items), style = MaterialTheme.typography.titleMedium) }
                     items(value.items,key={it.id}){line->OutlinedCard(Modifier.fillMaxWidth()){Column(Modifier.padding(14.dp),verticalArrangement=Arrangement.spacedBy(4.dp)){
                         Text(line.productName)
                         line.variantName?.let{Text(it)}
                         Text(satangText(line.unitPriceSatang)+" × "+line.quantity)
                         Text(satangText(line.subtotalSatang))
+                        TextButton(onClick = { onOpenProduct(line.productId) }) { Text(stringResource(R.string.primary_order_view_product)) }
                     }}}
-                    item{Text(stringResource(R.string.cart_shipping)+": "+satangText(value.shippingSatang))
-                        Text(stringResource(R.string.primary_order_discount)+": "+satangText(value.discountSatang))
-                        Text(stringResource(R.string.checkout_total_payment)+": "+satangText(value.totalSatang),style=MaterialTheme.typography.titleLarge)}
+                    item {
+                        OutlinedCard(Modifier.fillMaxWidth()) {
+                            Column(Modifier.padding(14.dp),verticalArrangement=Arrangement.spacedBy(6.dp)) {
+                                Text(stringResource(R.string.orders_detail_summary), style = MaterialTheme.typography.titleMedium)
+                                Text(stringResource(R.string.cart_shipping)+": "+satangText(value.shippingSatang))
+                                Text(stringResource(R.string.primary_order_discount)+": "+satangText(value.discountSatang))
+                                HorizontalDivider()
+                                Text(stringResource(R.string.checkout_total_payment)+": "+satangText(value.totalSatang),style=MaterialTheme.typography.titleLarge)
+                            }
+                        }
+                    }
                     item{PrimaryOrderSupportCard(owner,value.id)}
                     if(value.status in setOf("paid","processing","shipped","delivered","cancelled","refunded"))item{PrimaryReorderCard(owner,value.id,onOpenCart)}
+                }
+            }
+        }
+    }
+}
+
+/** Show the current status as a stage, not made-up carrier scans or dates. */
+@Composable
+private fun PrimaryOrderProgress(status: String) {
+    val stage = primaryOrderCurrentStage(status)
+    val stages = listOf(
+        R.string.orders_tab_pending, R.string.orders_timeline_processing,
+        R.string.orders_timeline_shipped, R.string.orders_timeline_delivered,
+    )
+    OutlinedCard(Modifier.fillMaxWidth()) {
+        Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text(stringResource(R.string.orders_detail_timeline), style = MaterialTheme.typography.titleMedium)
+            Text(stringResource(R.string.primary_order_stage_note), style = MaterialTheme.typography.bodySmall)
+            if (stage == null) {
+                Text(label(status), color = MaterialTheme.colorScheme.onSurface)
+            } else {
+                stages.forEachIndexed { index, res ->
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Text(
+                            text = (index + 1).toString(),
+                            color = if (index == stage) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                            style = MaterialTheme.typography.labelLarge,
+                        )
+                        Text(
+                            stringResource(res), modifier = Modifier.weight(1f),
+                            style = if (index == stage) MaterialTheme.typography.titleSmall else MaterialTheme.typography.bodySmall,
+                        )
+                        if (index == stage) Text(stringResource(R.string.primary_order_current_stage), color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.labelSmall)
+                    }
                 }
             }
         }

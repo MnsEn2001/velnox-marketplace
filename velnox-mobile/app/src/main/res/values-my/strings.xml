@@ -773,4 +773,26 @@
     <string name="primary_orders_refresh">အသစ်ပြန်တင်ရန်</string>
     <string name="primary_order_buyer_carrier">ဝယ်သူရွေးချယ်ထားသော ပို့ဆောင်မှု: %1$s · %2$s</string>
     <string name="primary_order_discount">လျှော့စျေး</string>
+    <string name="primary_orders_search">အော်ဒါနံပါတ်၊ ဆိုင် သို့မဟုတ် ပစ္စည်းကို ရှာပါ</string>
+    <string name="primary_orders_loaded_count">ရယူထားသော %2$d အော်ဒါမှ %1$d ခု တွေ့ရှိသည်</string>
+    <string name="primary_orders_no_match">ကိုက်ညီသော အော်ဒါ မတွေ့ပါ</string>
+    <string name="primary_orders_more_results">ထပ်မံရှာရန် အော်ဒါများ ထပ်ရယူပါ</string>
+    <string name="primary_orders_clear">စစ်ထုတ်မှု ရှင်းပါ</string>
+    <string name="primary_orders_more_items">နောက်ထပ် ပစ္စည်း %1$d ခု</string>
+    <string name="primary_order_view_product">ကုန်ပစ္စည်း ကြည့်ရန်</string>
+    <string name="primary_order_stage_note">လက်ရှိ အော်ဒါအဆင့်သာ ဖြစ်ပြီး ပို့ဆောင်သူ၏ တိုက်ရိုက်မှတ်တမ်း မဟုတ်ပါ။</string>
+    <string name="primary_order_current_stage">လက်ရှိ</string>
+    <string name="primary_faq_payment_q">မည်သို့ ငွေပေးချေရမည်နည်း။</string>
+    <string name="primary_faq_payment_a">Stripe Sandbox စမ်းသပ်မှုသာ ဖြစ်သည်။ ငွေအမှန် မဖြတ်ပါ၊ ပစ္စည်းအမှန် မပို့ပါ။ စမ်းသပ်ရာတွင် ကတ်အချက်အလက်အမှန် မသုံးပါနှင့်။ ပြဿနာရှိပါက ထပ်မံငွေမပေးဘဲ အကူအညီတောင်းပါ။</string>
+    <string name="primary_faq_cancel_q">အော်ဒါပယ်ဖျက်ရန် မည်သို့ တောင်းဆိုရမည်နည်း။</string>
+    <string name="primary_faq_cancel_a">အော်ဒါအသေးစိတ်တွင် ပယ်ဖျက်ရန် ခလုတ်ရှိမရှိ စစ်ဆေးပါ။ အကြောင်းပြချက်ရွေး၍ တောင်းဆိုပါ။ အလိုအလျောက် ပယ်ဖျက်ခြင်း သို့မဟုတ် ငွေပြန်အမ်းခြင်း မဟုတ်ပါ။</string>
+    <string name="primary_faq_delivery_q">ပို့ဆောင်သူကို မည်သူ ရွေးချယ်သနည်း။</string>
+    <string name="primary_faq_delivery_a">ငွေပေးချေခြင်းမပြုမီ ဝယ်သူက ဆိုင်တစ်ဆိုင်စီအတွက် ပို့ဆောင်မှုကို ရွေးချယ်သည်။ စမ်းသပ်နှုန်းထားများသည် အမှန်တကယ် ပို့ဆောင်မှုနှုန်းထား မဟုတ်ပါ။</string>
+    <string name="primary_faq_tracking_q">အော်ဒါအခြေအနေကို ဘယ်မှာ စစ်ဆေးနိုင်သနည်း။</string>
+    <string name="primary_faq_tracking_a">အော်ဒါများတွင် အခြေအနေရွေးပါ သို့မဟုတ် နံပါတ်ရှာ၍ အသေးစိတ်နှင့် ရွေးထားသော ပို့ဆောင်သူကို ကြည့်ပါ။ ပစ္စည်း၏ တိုက်ရိုက်မှတ်တမ်း မရရှိသေးပါ။</string>
+    <string name="primary_faq_return_q">ပြန်ပို့ရန် သို့မဟုတ် ငွေပြန်အမ်းရန် မည်သို့ တောင်းဆိုရမည်နည်း။</string>
+    <string name="primary_faq_return_a">သတ်မှတ်ချက်နှင့်ကိုက်ညီပါက အော်ဒါအသေးစိတ်တွင် ပြန်ပို့ရန် ခလုတ်ပေါ်လာမည်။ တောင်းဆိုမှုသည် အလိုအလျောက် ငွေပြန်အမ်းခြင်း မဟုတ်ပါ။</string>
+    <string name="primary_faq_support_q">အကူအညီဌာနကို မည်သို့ ဆက်သွယ်ရမည်နည်း။</string>
+    <string name="primary_faq_support_a">ဆက်တင်တွင် အကူအညီ ဆက်သွယ်ရန်ကို ဖွင့်၍ တောင်းဆိုချက်နှင့် အဖြေကို ကြည့်နိုင်ပါသည်။ စကားဝှက်နှင့် ကတ်အချက်အလက် မထည့်ပါနှင့်။</string>
+    <string name="primary_faq_no_match">ကိုက်ညီသော အကူအညီ အကြောင်းအရာ မတွေ့ပါ</string>
 </resources>

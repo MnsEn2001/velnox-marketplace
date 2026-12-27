@@ -811,4 +811,26 @@
     <string name="primary_orders_refresh">Refresh</string>
     <string name="primary_order_buyer_carrier">Buyer-selected carrier: %1$s · %2$s</string>
     <string name="primary_order_discount">Discount</string>
+    <string name="primary_orders_search">Search order number, store, or item</string>
+    <string name="primary_orders_loaded_count">%1$d of %2$d loaded orders match</string>
+    <string name="primary_orders_no_match">No matching loaded orders</string>
+    <string name="primary_orders_more_results">Load more orders to search further</string>
+    <string name="primary_orders_clear">Clear filters</string>
+    <string name="primary_orders_more_items">%1$d more items</string>
+    <string name="primary_order_view_product">View product</string>
+    <string name="primary_order_stage_note">Shows the current order stage, not live carrier scans.</string>
+    <string name="primary_order_current_stage">Current</string>
+    <string name="primary_faq_payment_q">How can I pay?</string>
+    <string name="primary_faq_payment_a">Checkout is Stripe Sandbox only, with no real charge or shipment. Do not use real card details for testing. If payment fails, avoid duplicate attempts and contact support.</string>
+    <string name="primary_faq_cancel_q">How do I request cancellation?</string>
+    <string name="primary_faq_cancel_a">Open the order details and check whether a cancellation request is available. Select a reason and submit it. This records a request, not an automatic cancellation or refund.</string>
+    <string name="primary_faq_delivery_q">Who chooses shipping?</string>
+    <string name="primary_faq_delivery_a">The buyer chooses a shipping service for each shop from the options shown before payment. Test rates are not real shipping quotes.</string>
+    <string name="primary_faq_tracking_q">Where can I check my order status?</string>
+    <string name="primary_faq_tracking_a">Open Orders, select a status or search by order number, then view details and the selected carrier. Live parcel scans are not available.</string>
+    <string name="primary_faq_return_q">How do I request a return or refund?</string>
+    <string name="primary_faq_return_a">If the order qualifies, its details show a return request option. Submitting a request does not automatically refund money or send a parcel back.</string>
+    <string name="primary_faq_support_q">How can I contact support?</string>
+    <string name="primary_faq_support_a">Open Settings and Contact Support to send a ticket and follow replies. Never include passwords or payment card details.</string>
+    <string name="primary_faq_no_match">No matching help articles</string>
 </resources>

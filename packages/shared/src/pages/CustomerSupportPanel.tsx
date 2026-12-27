@@ -1,6 +1,6 @@
 import {useCallback,useEffect,useRef,useState,type FormEvent} from "react";
 import {Link} from "react-router";
-import {RefreshCw,LifeBuoy} from "lucide-react";
+import {RefreshCw,LifeBuoy,Search,ChevronRight,X} from "lucide-react";
 import {Button} from "../components/ui/button";
 import {useAuth} from "../hooks/use-auth";
 import {useLanguage} from "../lib/i18n";
@@ -62,22 +62,50 @@ export default function CustomerSupportPanel(){
 }
 export function CenterCustomerSupportPanel({role,sessionId,thai,onExpired}:{role:string;sessionId:string;thai:boolean;onExpired:(v:null)=>void}){
  const request=useGuardedRequest(),[queue,setQueue]=useState<CenterSupportQueue|null>(null),[ticket,setTicket]=useState<SupportTicket|null>(null),[reply,setReply]=useState(""),[busy,setBusy]=useState(false),[error,setError]=useState("");
- const working=useRef(false);
- const allowed=canViewCenterQaOverview(role),tr=(a:string,b:string)=>txt(thai,a,b);
+ const [filter,setFilter]=useState<SupportState|"all">("all"),[categoryFilter,setCategoryFilter]=useState<SupportCategory|"all">("all"),[query,setQuery]=useState("");
+ const working=useRef(false),details=useRef<HTMLDivElement>(null),needsDetailFocus=useRef(false);
+ const allowed=canViewCenterQaOverview(role),tr=(a:string,b:string)=>txt(thai,a,b),language=thai?0:1;
  const load=useCallback(async(body?:CenterSupportAction)=>{
   if(!allowed||working.current)return;working.current=true;setBusy(true);setError("");if(!body||body.action==="detail"){setTicket(null);setReply("");}
+  if(body?.action==="detail")needsDetailFocus.current=true;
   try{const r=await request("/api/center-qa/customer-support"+(body?"/action":""),{"X-Velnox-Center-Actor":sessionId},body);if(!r)return;
-   if(r.status===401||r.status===403){setQueue(null);setTicket(null);onExpired(null);return;}
+   if(r.status===401||r.status===403){setQueue(null);setTicket(null);setReply("");onExpired(null);return;}
    if(!body){const v=safeCenterSupport(r.value,sessionId);if(v)setQueue(v);else{setQueue(null);setError(statusText(r.status,thai));}}
    else{const v=safeCenterSupport(r.value,sessionId,body.ticketId);if(v){setTicket(v.ticket);setReply("");setQueue(old=>old?{...old,items:old.items.map(row=>row.id===v.ticket.id?{id:row.id,category:row.category,createdAt:row.createdAt,state:v.ticket.state,updatedAt:v.ticket.updatedAt}:row)}:old);}
-    else{setTicket(null);setReply("");setError(statusText(r.status,thai));}}
+    else{needsDetailFocus.current=false;setTicket(null);setReply("");setError(statusText(r.status,thai));}}
   }finally{working.current=false;setBusy(false);}
  },[request,sessionId,allowed,onExpired,thai]);
  useEffect(()=>{void load();},[load]);
+ useEffect(()=>{if(ticket&&needsDetailFocus.current){needsDetailFocus.current=false;details.current?.focus({preventScroll:true});details.current?.scrollIntoView({block:"nearest"});}},[ticket]);
  if(!allowed)return null;
- return <section className="rounded-squircle-sm border p-3 text-sm space-y-2 min-w-0" aria-label={tr("คำร้องฝ่ายช่วยเหลือ","Customer support tickets")}><div className="flex justify-between gap-2 items-center"><h2 className="font-semibold flex gap-1 items-center"><LifeBuoy className="size-4"/>{tr("คำร้องฝ่ายช่วยเหลือ","Customer support tickets")}</h2><Button size="sm" type="button" variant="outline" disabled={busy} onClick={()=>void load()} aria-label={tr("รีเฟรชคำร้อง","Refresh tickets")}><RefreshCw className="size-4"/></Button></div>
+ const normalized=query.trim().toLocaleLowerCase();
+ const rows=queue?.items??[];
+ const filtered=rows.filter(row=>(filter==="all"||row.state===filter)&&(categoryFilter==="all"||row.category===categoryFilter)&&[row.id,...categories[row.category],...states[row.state]].some(value=>value.toLocaleLowerCase().includes(normalized)));
+ const stateOptions:[SupportState|"all",string][]=[["all",tr("ทั้งหมด","All")],["open",tr("รอรับเรื่อง","Awaiting response")],["acknowledged",tr("รับเรื่องแล้ว","Acknowledged")],["closed",tr("ปิดแล้ว","Closed")],["withdrawn",tr("ถอนแล้ว","Withdrawn")]];
+ const clearDetail=()=>{setTicket(null);setReply("");needsDetailFocus.current=false;};
+ const resetFilters=()=>{setFilter("all");setCategoryFilter("all");setQuery("");clearDetail();};
+ const stateTone=(state:SupportState)=>state==="open"?"bg-amber-50 text-amber-800":state==="acknowledged"?"bg-accent text-emerald-800":"bg-muted text-slate-600";
+ return <section className="rounded-squircle-lg border bg-card p-3 sm:p-5 text-sm space-y-4 min-w-0" aria-label={tr("คำร้องฝ่ายช่วยเหลือ","Customer support tickets")}>
+ <div className="flex justify-between gap-2 items-center"><h2 className="font-semibold flex gap-1.5 items-center"><LifeBuoy className="size-5 text-brand-strong" aria-hidden/>{tr("คำร้องฝ่ายช่วยเหลือ","Customer support tickets")}</h2><Button type="button" variant="outline" className="min-h-11 rounded-squircle" disabled={busy} onClick={()=>void load()} aria-label={tr("รีเฟรชคำร้อง","Refresh tickets")}><RefreshCw className="size-4" aria-hidden/><span className="hidden sm:inline">{tr("รีเฟรช","Refresh")}</span></Button></div>
  <p className="text-xs text-slate-500">{tr("ล่าสุด 100 คำร้อง เลือกรายการเพื่ออ่านรายละเอียด ไม่ใช่การคืนเงินหรือเปลี่ยนคำสั่งซื้อ","Latest 100 tickets. Select to read details. This does not refund or change orders.")}</p>
- {error&&<p role="alert" className="text-red-700">{error}</p>}{busy&&!queue?<p role="status">{tr("กำลังโหลด","Loading")}</p>:queue?.items.length?<ul className="space-y-1 max-h-72 overflow-auto">{queue.items.map(row=><li key={row.id}><button type="button" className="w-full border rounded-lg text-left p-2 hover:bg-slate-50 break-words" disabled={busy} onClick={()=>void load({action:"detail",ticketId:row.id})}>{categories[row.category][thai?0:1]} · {states[row.state][thai?0:1]}<span className="block text-xs text-slate-500">{row.id.slice(0,8)} · {new Date(row.updatedAt).toLocaleString(thai?"th-TH":"en-US")}</span></button></li>)}</ul>:queue?<p>{tr("ยังไม่มีคำร้อง","No tickets yet.")}</p>:null}
- {ticket&&<TicketRow ticket={ticket} thai={thai}>{["open","acknowledged"].includes(ticket.state)&&<div className="mt-2 space-y-2"><label htmlFor="operator-support-response" className="font-medium">{tr("ตอบลูกค้า","Reply to customer")}</label><textarea id="operator-support-response" className={textArea} rows={3} value={reply} onChange={e=>setReply(e.target.value)} maxLength={500} disabled={busy}/><p className="text-xs text-slate-500">{tr("ตอบในบรรทัดเดียว ไม่ใส่ข้อมูลลับหรือข้อมูลชำระเงิน","Use one line. Do not include secrets or payment details.")}</p><div className="flex flex-wrap gap-2">{ticket.state==="open"&&<Button size="sm" type="button" disabled={busy||!reply.trim()||/[\u0000-\u001f\u007f-\u009f]/u.test(reply.trim())} onClick={()=>{const b=safeCenterSupportBody({action:"acknowledge",ticketId:ticket.id,response:reply.trim()});if(b)void load(b);}}>{tr("รับทราบและตอบ","Acknowledge and reply")}</Button>}<Button size="sm" type="button" variant="outline" disabled={busy||!reply.trim()||/[\u0000-\u001f\u007f-\u009f]/u.test(reply.trim())} onClick={()=>{const b=safeCenterSupportBody({action:"close",ticketId:ticket.id,response:reply.trim()});if(b)void load(b);}}>{tr("ตอบและปิดคำร้อง","Reply and close")}</Button></div></div>}</TicketRow>}
+ {error&&<p role="alert" className="rounded-squircle bg-red-50 p-3 text-red-700">{error}</p>}
+ {busy&&!queue?<p role="status">{tr("กำลังโหลด","Loading")}</p>:queue&&<>
+ <div className="grid grid-cols-2 sm:grid-cols-3 xl:grid-cols-5 gap-2" aria-label={tr("กรองตามสถานะคำร้อง","Filter tickets by state")}>
+ {stateOptions.map(([value,label])=><button type="button" key={value} aria-pressed={filter===value} disabled={busy} onClick={()=>{clearDetail();setFilter(value);}} className={"min-w-0 min-h-16 rounded-squircle border p-2.5 text-left transition-colors "+(filter===value?"border-brand bg-accent text-emerald-900":"bg-white hover:bg-muted")}><span className="block text-xs leading-5">{label}</span><span className="block text-xl leading-7 font-semibold tabular-nums">{value==="all"?rows.length:rows.filter(row=>row.state===value).length}</span></button>)}
+ </div>
+ <div className="flex flex-col sm:flex-row sm:items-end gap-2">
+ <label className="min-w-0 flex-1 grid gap-1 text-xs font-medium">{tr("ค้นหาคำร้องตามรหัสหรือประเภท","Find tickets by reference or category")}<span className="relative"><Search className="absolute left-3 top-3.5 size-4 text-slate-500" aria-hidden/><input type="search" className="min-h-11 w-full rounded-squircle border bg-white pl-9 pr-3 text-sm font-normal focus-visible:outline-brand" value={query} disabled={busy} onChange={e=>{clearDetail();setQuery(e.target.value);}} placeholder={tr("รหัสคำร้อง หรือประเภท","Reference or category")}/></span></label>
+ <label className="grid min-w-0 gap-1 text-xs font-medium">{tr("ประเภทคำร้อง","Ticket category")}<select className="min-h-11 rounded-squircle border bg-white px-3 text-sm font-normal" value={categoryFilter} disabled={busy} onChange={e=>{clearDetail();setCategoryFilter(e.target.value as SupportCategory|"all");}}><option value="all">{tr("ทุกประเภท","All categories")}</option>{Object.entries(categories).map(([key,label])=><option key={key} value={key}>{label[language]}</option>)}</select></label>
+ <Button variant="ghost" type="button" disabled={busy} onClick={resetFilters} className="min-h-11 rounded-squircle">{tr("ล้างตัวกรอง","Clear filters")}</Button>
+ </div>
+ <p role="status" className="text-xs text-muted-foreground">{tr("กำลังแสดง","Showing")} {filtered.length}/{rows.length} {tr("คำร้องที่โหลดล่าสุด","of the latest loaded tickets")}</p>
+ <div className="grid gap-4 xl:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]">
+ <div className="min-w-0">
+ {filtered.length?<ul className="space-y-2 max-h-[32rem] overflow-auto">{filtered.map(row=><li key={row.id}><button type="button" aria-pressed={ticket?.id===row.id} className={"min-h-16 w-full border rounded-squircle p-3 text-left break-words "+(ticket?.id===row.id?"border-brand bg-accent/50":"bg-white hover:bg-muted")} disabled={busy} onClick={()=>void load({action:"detail",ticketId:row.id})}><span className="flex flex-wrap items-start justify-between gap-2"><span className="font-semibold">{categories[row.category][language]}</span><span className={"rounded-squircle-xs px-2 py-0.5 text-xs "+stateTone(row.state)}>{states[row.state][language]}</span></span><span className="mt-2 flex items-center gap-2 text-xs text-slate-500"><span className="min-w-0 flex-1 break-words">{row.id.slice(0,8)} · {new Date(row.updatedAt).toLocaleString(thai?"th-TH":"en-US")}</span><ChevronRight className="size-4 shrink-0" aria-hidden/></span></button></li>)}</ul>:<div className="rounded-squircle border border-dashed bg-muted/40 py-6 px-3 text-center text-slate-500">{rows.length?tr("ไม่พบคำร้องที่ตรงกับตัวกรอง","No matching tickets."):tr("ยังไม่มีคำร้อง","No tickets yet.")}</div>}
+ </div>
+ {ticket?<div ref={details} tabIndex={-1} className="min-w-0 rounded-squircle border bg-background p-3 outline-brand scroll-mt-36">
+ <div className="mb-2 flex items-center justify-between gap-2"><h3 className="font-semibold">{tr("รายละเอียดคำร้อง","Ticket details")}</h3><Button type="button" variant="ghost" className="min-h-11 min-w-11 rounded-squircle px-2" aria-label={tr("ปิดรายละเอียดคำร้อง","Close ticket details")} disabled={busy} onClick={clearDetail}><X className="size-4" aria-hidden/></Button></div>
+ <TicketRow ticket={ticket} thai={thai}>{["open","acknowledged"].includes(ticket.state)&&<div className="mt-4 space-y-2"><label htmlFor="operator-support-response" className="font-medium">{tr("ตอบลูกค้า","Reply to customer")}</label><textarea id="operator-support-response" className={textArea+" rounded-squircle"} rows={3} value={reply} onChange={e=>setReply(e.target.value)} maxLength={500} disabled={busy}/><p className="text-xs text-slate-500">{tr("ตอบในบรรทัดเดียว ไม่ใส่ข้อมูลลับหรือข้อมูลชำระเงิน","Use one line. Do not include secrets or payment details.")} <span className="tabular-nums">{reply.length}/500</span></p><div className="flex flex-wrap gap-2">{ticket.state==="open"&&<Button type="button" className="min-h-11 rounded-squircle" disabled={busy||!reply.trim()||/[\u0000-\u001f\u007f-\u009f]/u.test(reply.trim())} onClick={()=>{const b=safeCenterSupportBody({action:"acknowledge",ticketId:ticket.id,response:reply.trim()});if(b)void load(b);}}>{tr("รับทราบและตอบ","Acknowledge and reply")}</Button>}<Button type="button" variant="outline" className="min-h-11 rounded-squircle" disabled={busy||!reply.trim()||/[\u0000-\u001f\u007f-\u009f]/u.test(reply.trim())} onClick={()=>{const b=safeCenterSupportBody({action:"close",ticketId:ticket.id,response:reply.trim()});if(b)void load(b);}}>{tr("ตอบและปิดคำร้อง","Reply and close")}</Button></div></div>}</TicketRow></div>:<div className="hidden xl:flex flex-col items-center justify-center rounded-squircle border border-dashed bg-muted/40 p-6 text-sm text-slate-500"><LifeBuoy className="mb-2 size-6 text-brand-strong" aria-hidden/>{tr("เลือกคำร้องเพื่อดูรายละเอียด","Select a ticket to read its details.")}</div>}
+ </div></>}
  </section>;
 }

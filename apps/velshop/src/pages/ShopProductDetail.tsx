@@ -32,6 +32,8 @@ import { useAction } from "@velnox/shared/lib/api-routes";
 import { GalleryLightbox } from "@velnox/shared/components/shop/GalleryLightbox";
 import {
   ArrowLeft,
+  AlertTriangle,
+  Truck,
   BadgeCheck,
   CalendarClock,
   ChevronDown,
@@ -221,6 +223,7 @@ export default function ShopProductDetail() {
   const navigate = useNavigate();
   const { isAuthenticated,user } = useAuth();
   const { t, lang } = useLanguage();
+  const tr=(th:string,en:string,my:string)=>lang==="th"?th:lang==="my"?my:en;
   const categoryTree=useAction(api.customer.categoryTreeAction);
   const [categoryNames,setCategoryNames]=useState<Map<string,string>>(new Map());
   useEffect(()=>{
@@ -272,7 +275,8 @@ export default function ShopProductDetail() {
   const [reviewBusy, setReviewBusy] = useState(false);
   const wishlist=useWishlist();
   const wishlisted=wishlist.ids.has(productId??""), wishToggling=wishlist.busyId===productId;
-  const [activeTab, setActiveTab] = useState<TabKey>("recommend");
+  const [activeTab, setActiveTab] = useState<TabKey>("details");
+  useEffect(()=>setActiveTab("details"),[productId]);
 
   /* ── Variant state ──────────────────────────────────────────────── */
   const [optionGroups, setOptionGroups] = useState<any[]>([]);
@@ -301,6 +305,7 @@ export default function ShopProductDetail() {
     if (!productId) return;
     try {
       const revData = (await productReviews({ productId })) as any;
+      setReviewsError(false);
       if (Array.isArray(revData)) {
         // Legacy array shape (defensive)
         setReviews(revData as ReviewRow[]);
@@ -319,6 +324,7 @@ export default function ShopProductDetail() {
       }
     } catch (err) {
       console.error("Load reviews error:", err);
+      setReviews([]);setReviewSummary({total:0,avgRating:0,distribution:{5:0,4:0,3:0,2:0,1:0}});setReviewHasMore(false);setReviewCursor(null);setMyReview(null);
       setReviewsError(true);
     } finally {
       setReviewsLoading(false);
@@ -328,6 +334,7 @@ export default function ShopProductDetail() {
   const load = useCallback(async () => {
     if (!productId) return;
     setLoading(true);
+    setRecommended([]);setSimilar([]);setReviewsLoading(true);setReviewsError(false);
     try {
       const p = await getProduct({ productId });
       if (!p || p.status !== "published") { setProduct(null); return; }
@@ -361,17 +368,18 @@ export default function ShopProductDetail() {
       await loadReviews();
 
       const fetches: Promise<void>[] = [];
-      if (p.category) {
+      const catalogRows=(result:unknown):StoreProduct[]=>Array.isArray(result)?result as StoreProduct[]:result&&typeof result==="object"&&"items" in result&&Array.isArray(result.items)?result.items as StoreProduct[]:[];
+      if (p.categorySlug || p.category) {
         fetches.push(
-          catalogProducts({ category: p.category, limit: 12 })
-            .then((result) => { setRecommended((result ?? []).filter((item: StoreProduct) => item.id !== p.id)); })
+          catalogProducts({ category: p.categorySlug || p.category, limit: 12 })
+            .then((result) => { setRecommended(catalogRows(result).filter((item: StoreProduct) => item.id !== p.id && item.status === "published")); })
             .catch(() => {}),
         );
       }
       if (p.shopId) {
         fetches.push(
           catalogProducts({ shopId: p.shopId, limit: 12 })
-            .then((result) => { setSimilar((result ?? []).filter((item: StoreProduct) => item.id !== p.id).slice(0, 8)); })
+            .then((result) => { setSimilar(catalogRows(result).filter((item: StoreProduct) => item.id !== p.id && item.status === "published").slice(0, 8)); })
             .catch(() => {}),
         );
       }
@@ -1114,9 +1122,9 @@ export default function ShopProductDetail() {
   const categoryKey = (product.categorySlug ?? product.category) as StoreProduct["category"];
   const categoryMeta = PRODUCT_CATEGORY_META[categoryKey];
   const tabs: { key: TabKey; label: string }[] = [
-    { key: "recommend", label: t("productDetail.tabsRecommend") },
     { key: "details", label: t("productDetail.tabsDetails") },
     { key: "reviews", label: t("productDetail.tabsReviews") },
+    { key: "recommend", label: t("productDetail.tabsRecommend") },
   ];
 
   return (
@@ -1165,7 +1173,7 @@ export default function ShopProductDetail() {
             </div>
             <div className="mt-3 flex flex-wrap items-center gap-2">
               <ProductTitle name={product.name} t={t} />
-              <button type="button" aria-label={t("product.ariaWishlist")} aria-pressed={isAuthenticated&&!wishlist.rows?undefined:wishlisted} disabled={wishToggling||wishlist.loading||!!wishlist.busyId||(isAuthenticated&&wishlist.rows!==null&&!wishlist.writable)} onClick={handleWishlist} className="ml-auto flex size-9 shrink-0 items-center justify-center rounded-full border border-slate-200 bg-white hover:bg-slate-50">
+              <button type="button" aria-label={t("product.ariaWishlist")} aria-pressed={isAuthenticated&&!wishlist.rows?undefined:wishlisted} disabled={wishToggling||wishlist.loading||!!wishlist.busyId||(isAuthenticated&&wishlist.rows!==null&&!wishlist.writable)} onClick={handleWishlist} className="ml-auto flex size-11 shrink-0 items-center justify-center rounded-squircle border border-slate-200 bg-white hover:bg-slate-50">
                 <Heart className={"size-5 "+(wishlisted?"fill-rose-500 text-rose-500":"text-slate-500")} />
               </button>
             </div>
@@ -1179,7 +1187,8 @@ export default function ShopProductDetail() {
                       <span className="text-xl font-bold tabular-nums tracking-tight text-red-600" style={{ overflowWrap: "anywhere" }}>{wholePart}</span>
                       <span className="text-2xs font-medium text-red-600">{decimalPart}</span>
                     </div>
-                    <span className="text-xs font-normal text-slate-400">/{product.unit}</span>
+                    <span className="text-xs font-normal text-slate-500">/{product.unit}</span>
+                    {needsVariant&&<span className="text-xs font-medium text-muted-foreground">{tr("ราคาจริงตามตัวเลือกที่เลือก","Price depends on selected option","ဈေးနှုန်းသည် ရွေးထားသော အမျိုးအစားအပေါ် မူတည်ပါသည်")}</span>}
                   </div>
                   {(displayCompareAt && displayCompareAt > displayPrice) || (displayDiscountPct && displayDiscountPct > 0) ? (
                     <div className="mt-1 flex min-w-0 flex-wrap items-center gap-2">
@@ -1192,7 +1201,7 @@ export default function ShopProductDetail() {
                     </div>
                   ) : null}
                   <p className={`mt-1.5 text-xs ${outOfStock ? "font-medium text-red-500" : lowStock ? "font-medium text-amber-600" : "text-slate-400"}`}>
-                    {outOfStock ? t("productDetail.outOfStockDesc") : lowStock ? t("productDetail.lowStock", { count: displayStock, unit: product.unit }) : t("productDetail.inStock", { count: displayStock, unit: product.unit })}
+                    {needsVariant?tr("เลือกตัวเลือกเพื่อตรวจสอบสต็อกและราคาที่แน่นอน","Select an option to check exact price and stock","ဈေးနှုန်းနှင့် လက်ကျန်အတိအကျကြည့်ရန် ရွေးချယ်ပါ"):outOfStock ? t("productDetail.outOfStockDesc") : lowStock ? t("productDetail.lowStock", { count: displayStock, unit: product.unit }) : t("productDetail.inStock", { count: displayStock, unit: product.unit })}
                   </p>
                 </div>
                 <div className="flex shrink-0 items-center gap-3">
@@ -1217,7 +1226,7 @@ export default function ShopProductDetail() {
                 aria-label={t("productDetail.selectOptions")}
               >
                 <LayoutGrid className="size-4 shrink-0" />
-                <div className="flex min-w-0 flex-1 flex-wrap items-center gap-1.5"><span className="w-full text-sm font-medium">{t("productDetail.selectOptions")}</span>
+                <div className="flex min-w-0 flex-1 flex-wrap items-center gap-1.5"><span className="w-full text-sm font-medium">{selectedSummary||t("productDetail.selectOptions")}</span>
                   {compactThumbnails.map((thumb: { id: string; label: string; imageUrl: string | null; groupId: string; selected: boolean }) => (
                     <span
                       key={thumb.id}                        className={`${thumb.imageUrl?"size-10":"min-h-10 max-w-[9rem] px-2 flex items-center"} shrink-0 overflow-hidden rounded-lg border transition-colors ${thumb.selected ? "border-brand ring-1 ring-brand/30" : "border-slate-200"}`}
@@ -1246,10 +1255,13 @@ export default function ShopProductDetail() {
               </div>
             )}
 
-            {/* Shipping */}
-            <div className="mt-3 rounded-2xl border border-slate-200 bg-white p-4 text-sm text-slate-600">
-              <div className="flex items-center gap-2"><span className="text-slate-400">{t("productDetail.shippingFrom")}</span><span className="font-medium text-slate-900">{t("productDetail.thailand")}</span></div>
+            {product.shopId&&<Link to={`/shops/${product.shopId}`} className="mt-3 flex min-h-11 items-center gap-3 rounded-squircle-lg border bg-card p-3 transition-colors hover:border-slate-300"><span className="flex size-10 shrink-0 items-center justify-center rounded-squircle bg-accent text-brand-strong"><Store className="size-5" aria-hidden/></span><span className="min-w-0 flex-1"><span className="block break-words text-sm font-semibold">{product.shopName??t("productDetail.defaultShop")}</span><span className="text-xs text-muted-foreground">{t("productDetail.viewShop")}</span></span><ChevronRight className="size-4 shrink-0" aria-hidden/></Link>}
+            {/* Carrier and cost are only known after the buyer selects an address and rate. */}
+            <div className="mt-3 flex items-start gap-3 rounded-squircle-lg border bg-card p-4 text-sm">
+              <Truck className="mt-0.5 size-5 shrink-0 text-brand" aria-hidden/>
+              <div className="min-w-0"><p className="font-semibold">{tr("เลือกขนส่งด้วยตัวเอง","Choose your delivery","ပို့ဆောင်မှုကို ကိုယ်တိုင်ရွေးချယ်ပါ")}</p><p className="mt-1 text-muted-foreground">{tr("ค่าจัดส่งและตัวเลือกขนส่งจะแสดงหลังเลือกที่อยู่ในขั้นตอนชำระเงิน","Available delivery options and fees are shown after selecting an address at checkout.","ငွေပေးချေချိန် လိပ်စာရွေးပြီးမှ ပို့ဆောင်မှုနှင့် အခများကို ပြသပါမည်။")}</p></div>
             </div>
+            {/^\s*(\[ทดสอบ\]|\[test\])/i.test(product.name)&&<p className="mt-3 flex items-start gap-2 rounded-squircle-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900"><AlertTriangle className="mt-0.5 size-4 shrink-0" aria-hidden/><span>{tr("สินค้าทดสอบเท่านั้น ไม่ตัดเงินจริงหรือจัดส่งจริง","Test item only. No actual charge or physical dispatch.","စမ်းသပ် ကုန်ပစ္စည်းသာဖြစ်သည်။ ငွေကောက်ခံခြင်းနှင့် ပို့ဆောင်ခြင်း မရှိပါ။")}</span></p>}
 
             <ProductBannerSlot placement="product_below_price" label="ใต้ราคา" />
             <SandboxCheckoutLink productId={product.id}/>
@@ -1259,7 +1271,7 @@ export default function ShopProductDetail() {
               <div className="flex gap-2">
                 <Button
                   ref={addBtnRef}
-                  className={`flex-1 min-w-0 max-w-full gap-1.5 shrink basis-0 ${ACTION_BUTTON_CLASSES.buy}`}
+                  className={`flex-1 min-w-0 max-w-full min-h-11 gap-1.5 shrink basis-0 ${ACTION_BUTTON_CLASSES.buy}`}
                   onClick={handleBuyNow}
                   disabled={outOfStock && !needsVariant}
                 >
@@ -1267,7 +1279,7 @@ export default function ShopProductDetail() {
                   <span className="min-w-0 max-w-full truncate">{t("productDetail.buyNow")}</span>
                 </Button>
                 <Button
-                  className={`flex-1 min-w-0 max-w-full gap-1.5 shrink basis-0 ${ACTION_BUTTON_CLASSES.cart}`}
+                  className={`flex-1 min-w-0 max-w-full min-h-11 gap-1.5 shrink basis-0 ${ACTION_BUTTON_CLASSES.cart}`}
                   onClick={handleAddToCart}
                   disabled={outOfStock && !needsVariant}
                 >
@@ -1284,9 +1296,9 @@ export default function ShopProductDetail() {
 
         {/* ═══════════ TABS ═══════════ */}
         <section className="mt-8">
-          <div className="flex border-b border-slate-200">
+          <div className="flex border-b border-slate-200" aria-label={tr("ข้อมูลสินค้า","Product information","ကုန်ပစ္စည်း အချက်အလက်")}>
             {tabs.map((tab) => (
-              <button key={tab.key} type="button" onClick={() => setActiveTab(tab.key)} className={`flex-1 px-4 py-3 text-center text-sm font-semibold transition-colors ${activeTab === tab.key ? "border-b-2 border-brand text-slate-900" : "text-slate-400 hover:text-slate-600"}`}>
+              <button key={tab.key} type="button" aria-pressed={activeTab===tab.key} onClick={() => setActiveTab(tab.key)} className={`flex-1 min-w-0 min-h-11 px-2 py-3 sm:px-4 text-center text-sm font-semibold transition-colors ${activeTab === tab.key ? "border-b-2 border-brand text-slate-900" : "text-slate-400 hover:text-slate-600"}`}>
                 {tab.label}
                 {tab.key === "reviews" && reviewSummary.total > 0 && <span className="ml-1.5 rounded-squircle-xs bg-slate-100 px-1.5 py-0.5 text-2xs font-medium tabular-nums text-slate-500">{reviewSummary.total}</span>}
               </button>
@@ -1340,7 +1352,7 @@ export default function ShopProductDetail() {
                 )}
                 <div className="mt-5 grid grid-cols-2 gap-3 border-t border-slate-100 pt-5 text-sm">
                   <div><span className="text-slate-400">{t("productDetail.name")}</span><p className="mt-0.5 font-medium text-slate-900">{product.name}</p></div>
-                  <div><span className="text-slate-400">{t("productDetail.shippingFrom")}</span><p className="mt-0.5 font-medium text-slate-900">{t("productDetail.thailand")}</p></div>
+                  <div><span className="text-slate-500">{tr("การจัดส่ง","Delivery","ပို့ဆောင်မှု")}</span><p className="mt-0.5 font-medium text-slate-900">{tr("เลือกขนส่งที่ชำระเงิน","Choose at checkout","ငွေပေးချေချိန် ရွေးချယ်ပါ")}</p></div>
                   <div><span className="text-slate-400">{t("productDetail.category")}</span><p className="mt-0.5 font-medium text-slate-900">{categoryNames.get(categoryKey) ?? categoryMeta?.label ?? product.categorySlug ?? product.category}</p></div>
                   {product.supplier && <div><span className="text-slate-400">{t("productDetail.supplier")}</span><p className="mt-0.5 font-medium text-slate-900">{product.supplier}</p></div>}
                 </div>
@@ -1358,7 +1370,7 @@ export default function ShopProductDetail() {
                 ) : reviewsError ? (
                   <div className="rounded-2xl border border-dashed border-slate-300 bg-white px-6 py-10 text-center">
                     <p className="text-sm text-slate-500">{t("productDetail.reviewsFailed")}</p>
-                    <button type="button" onClick={() => { setReviewsError(false); setReviewsLoading(true); void load(); }} className="mt-3 inline-flex items-center gap-1 rounded-md border border-slate-200 px-4 py-2 text-sm font-medium text-slate-700 transition-colors hover:bg-slate-50">
+                    <button type="button" onClick={() => { setReviewsError(false); setReviewsLoading(true); void loadReviews(); }} className="mt-3 inline-flex items-center gap-1 rounded-md border border-slate-200 px-4 py-2 text-sm font-medium text-slate-700 transition-colors hover:bg-slate-50">
                       <RefreshCw className="size-3.5" />
                       {t("productDetail.reviewsRetry")}
                     </button>
@@ -1512,15 +1524,7 @@ export default function ShopProductDetail() {
 
         {/* ═══════════ SHOP SECTION ═══════════ */}
         <section className="mt-8 space-y-3">
-          <Link to={`/shops/${product.shopId}`} className="flex items-center gap-3 rounded-2xl border border-slate-200 bg-white p-4 transition-colors hover:border-slate-300">
-            <div className="min-w-0 flex-1">
-              <span className="flex items-center gap-1.5">
-                <p className="truncate text-sm font-semibold text-slate-900">{product.shopName ?? t("productDetail.defaultShop")}</p>
-              </span>
-              <p className="mt-0.5 text-xs text-slate-400">{t("productDetail.viewShop")}</p>
-            </div>
-            <ArrowLeft className="size-4 rotate-180 text-slate-300" />
-          </Link>
+          <h2 className="text-base font-semibold">{tr("สอบถามเกี่ยวกับสินค้านี้","Questions about this product","ကုန်ပစ္စည်းအကြောင်း မေးမြန်းရန်")}</h2>
           <Button
             type="button"
             variant="outline"

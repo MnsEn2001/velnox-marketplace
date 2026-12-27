@@ -34,8 +34,22 @@ class VelShop extends StatelessWidget {
   Widget build(BuildContext context) => MaterialApp(
         title: 'VelShop',
         theme: ThemeData(
-          colorScheme: ColorScheme.fromSeed(seedColor: const Color(0xff10b981)),
+          colorScheme: ColorScheme.fromSeed(seedColor: const Color(0xff10b981))
+              .copyWith(primary: const Color(0xff0f172a),
+                  secondary: const Color(0xff059669), surface: Colors.white),
           scaffoldBackgroundColor: const Color(0xfff8fafc),
+          appBarTheme: const AppBarTheme(
+            backgroundColor: Colors.white, foregroundColor: Color(0xff0f172a),
+            elevation: 0, surfaceTintColor: Colors.transparent),
+          filledButtonTheme: FilledButtonThemeData(style: FilledButton.styleFrom(
+            minimumSize: const Size(48, 48),
+            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)))),
+          outlinedButtonTheme: OutlinedButtonThemeData(style: OutlinedButton.styleFrom(
+            minimumSize: const Size(48, 48),
+            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)))),
+          inputDecorationTheme: InputDecorationTheme(
+            border: OutlineInputBorder(borderRadius: BorderRadius.circular(14)),
+            filled: true, fillColor: Colors.white),
           useMaterial3: true,
         ),
         home: Market(search: search, detail: detail),
@@ -53,7 +67,6 @@ class Market extends StatefulWidget {
 class _MarketState extends State<Market> {
   final query = TextEditingController();
   Future<List<Product>>? pending;
-  final _adding = <String>{};
   String? _personalizedOwner;
   int _personalizationEpoch = 0;
   void _refreshPersonalization() {
@@ -140,223 +153,282 @@ class _MarketState extends State<Market> {
                       return const Center(child: Text('ไม่พบสินค้า'));
                     return ListView.builder(
                       itemCount: products.length,
-                      itemBuilder: (_, i) => ListTile(
-                          leading: products[i].imageUrl == null
-                              ? null
-                              : PublicCatalogImage(url: products[i].imageUrl!),
-                          title: Text(products[i].name),
-                          onTap: Platform.isIOS && products[i].available == true
-                              ? () async {
-                                  final product = products[i];
-                                  try {
-                                    final account =
-                                        await const MobileAuth().account();
-                                    if (!context.mounted) return;
-                                    if (account?['accountType'] !=
-                                            'marketplace' ||
-                                        !primaryChatId(account?['id'])) {
-                                      ScaffoldMessenger.of(context)
-                                          .showSnackBar(const SnackBar(
-                                              content: Text(
-                                                  'กรุณาเข้าสู่ระบบก่อน')));
-                                      return;
-                                    }
-                                    if (_personalizedOwner == account!['id']) {
-                                      try {
-                                        await const MobileAuth()
-                                            .personalization(account['id']!, {
-                                          'action': 'view',
-                                          'productId': product.id
-                                        });
-                                      } catch (_) {
-                                        /* optional personalization never blocks a purchase */
-                                      }
-                                      if (!context.mounted) return;
-                                    }
-                                    Navigator.of(context).push(
-                                        MaterialPageRoute(
-                                            builder: (_) =>
-                                                DeliveryPreviewScreen(
-                                                    ownerId: account['id']!,
-                                                    displayLines: [
-                                                      CheckoutReviewLine(
-                                                          name: product.name,
-                                                          quantity: 1,
-                                                          priceSatang:
-                                                              product.satang,
-                                                          shopName:
-                                                              product.shopName,
-                                                          imageUrl:
-                                                              product.imageUrl)
-                                                    ],
-                                                    buyNow: {
-                                                      'productId': product.id,
-                                                      'quantity': 1
-                                                    })));
-                                  } catch (_) {
-                                    if (context.mounted)
-                                      ScaffoldMessenger.of(context)
-                                          .showSnackBar(const SnackBar(
-                                              content: Text(
-                                                  'ไม่สามารถยืนยันบัญชีได้ กรุณาลองใหม่')));
+                      itemBuilder: (_, i) {
+                        final product = products[i];
+                        return Card(
+                          margin: const EdgeInsets.symmetric(horizontal: 12, vertical: 5),
+                          child: ListTile(
+                            leading: product.imageUrl == null
+                              ? const Icon(Icons.shopping_bag_outlined, color: Color(0xff64748b))
+                              : PublicCatalogImage(url: product.imageUrl!),
+                            title: Text(product.name),
+                            subtitle: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text([
+                                  if (product.shopName.isNotEmpty) product.shopName,
+                                  if (product.available == false) 'สินค้าหมด',
+                                  if (product.available == null) 'ยังไม่ทราบจำนวนสต็อก',
+                                ].join(' · ')),
+                                Text(product.price,
+                                    style: const TextStyle(fontWeight: FontWeight.w700)),
+                              ],
+                            ),
+                            trailing: const Icon(Icons.chevron_right),
+                            onTap: () async {
+                              if (Platform.isIOS && _personalizedOwner != null) {
+                                try {
+                                  final account = await const MobileAuth().account();
+                                  if (account != null &&
+                                      account['accountType'] == 'marketplace' &&
+                                      account['id'] == _personalizedOwner &&
+                                      primaryChatId(product.id)) {
+                                    await const MobileAuth().personalization(account['id']!, {
+                                      'action': 'view', 'productId': product.id,
+                                    });
                                   }
+                                } catch (_) {
+                                  // Consent-gated personalization is optional.
                                 }
-                              : null,
-                          subtitle: Text([
-                            if (products[i].shopName.isNotEmpty)
-                              products[i].shopName,
-                            if (products[i].available == false) 'สินค้าหมด',
-                            if (products[i].available == null)
-                              'ยังไม่ทราบจำนวนสต็อก',
-                            if (Platform.isIOS && products[i].available == true)
-                              'แตะเพื่อตรวจสอบค่าจัดส่ง',
-                          ].join(' · ')),
-                          trailing:
-                              Row(mainAxisSize: MainAxisSize.min, children: [
-                            Text(products[i].price),
-                            if (Platform.isIOS && primaryChatId(products[i].id))
-                              IconButton(
-                                  tooltip: 'รายการโปรด',
-                                  icon: const Icon(Icons.favorite_border),
-                                  onPressed: () async {
-                                    try {
-                                      final account =
-                                          await const MobileAuth().account();
-                                      if (!context.mounted) return;
-                                      if (account?['accountType'] !=
-                                              'marketplace' ||
-                                          !primaryChatId(account?['id'])) {
-                                        ScaffoldMessenger.of(context)
-                                            .showSnackBar(const SnackBar(
-                                                content: Text(
-                                                    'กรุณาเข้าสู่ระบบก่อน')));
-                                        return;
-                                      }
-                                      Navigator.of(context).push(
-                                          MaterialPageRoute(
-                                              builder: (_) =>
-                                                  PrimaryWishlistScreen(
-                                                      ownerId: account!['id']!,
-                                                      product: products[i])));
-                                    } catch (_) {
-                                      if (context.mounted)
-                                        ScaffoldMessenger.of(context)
-                                            .showSnackBar(const SnackBar(
-                                                content: Text(
-                                                    'เปิดรายการโปรดไม่ได้ กรุณาลองใหม่')));
-                                    }
-                                  }),
-                            if (Platform.isIOS &&
-                                primaryChatId(products[i].shopId))
-                              IconButton(
-                                  tooltip: 'คุยกับร้านค้า',
-                                  icon: const Icon(Icons.chat_bubble_outline),
-                                  onPressed: () async {
-                                    try {
-                                      final account =
-                                          await const MobileAuth().account();
-                                      if (!context.mounted) return;
-                                      if (account?['accountType'] !=
-                                              'marketplace' ||
-                                          !primaryChatId(account?['id'])) {
-                                        ScaffoldMessenger.of(context)
-                                            .showSnackBar(const SnackBar(
-                                                content: Text(
-                                                    'กรุณาเข้าสู่ระบบก่อน')));
-                                        return;
-                                      }
-                                      Navigator.of(context).push(
-                                          MaterialPageRoute(
-                                              builder: (_) => PrimaryChatScreen(
-                                                  ownerId: account!['id']!,
-                                                  shopId: products[i].shopId)));
-                                    } catch (_) {
-                                      if (context.mounted)
-                                        ScaffoldMessenger.of(context)
-                                            .showSnackBar(const SnackBar(
-                                                content: Text(
-                                                    'เปิดข้อความไม่ได้ กรุณาลองใหม่')));
-                                    }
-                                  }),
-                            if (Platform.isIOS && products[i].available == true)
-                              IconButton(
-                                  tooltip: 'เพิ่มลงรถเข็น',
-                                  icon: const Icon(Icons.add_shopping_cart),
-                                  onPressed: () async {
-                                    try {
-                                      final productId = products[i].id;
-                                      final account =
-                                          await const MobileAuth().account();
-                                      if (!context.mounted) return;
-                                      if (account?['accountType'] !=
-                                              'marketplace' ||
-                                          !primaryChatId(account?['id'])) {
-                                        throw const FormatException(
-                                            'Buyer account required');
-                                      }
-                                      if (widget.detail == null ||
-                                          _adding.contains(productId)) return;
-                                      _adding.add(productId);
-                                      try {
-                                        final choices =
-                                            await widget.detail!(productId);
-                                        if (!context.mounted) return;
-                                        final choice = choices.length == 1 &&
-                                                choices.single.variantId == null
-                                            ? choices.single
-                                            : await showDialog<PurchaseChoice>(
-                                                context: context,
-                                                builder: (ctx) => SimpleDialog(
-                                                        title: const Text(
-                                                            'เลือกตัวเลือกสินค้า'),
-                                                        children: [
-                                                          for (final option
-                                                              in choices)
-                                                            SimpleDialogOption(
-                                                                onPressed: option
-                                                                            .stock >
-                                                                        0
-                                                                    ? () => Navigator
-                                                                        .pop(
-                                                                            ctx,
-                                                                            option)
-                                                                    : null,
-                                                                child: Text(
-                                                                    '${option.label} · ${option.price} · ${option.stock > 0 ? "เหลือ ${option.stock}" : "หมด"}'))
-                                                        ]));
-                                        if (choice == null || !context.mounted)
-                                          return;
-                                        if (choice.stock < 1)
-                                          throw const FormatException(
-                                              'Stock unavailable');
-                                        await const PrimaryCommerce()
-                                            .call('add', {
-                                          'ownerId': account!['id']!,
-                                          'productId': productId,
-                                          'variantId': choice.variantId,
-                                          'quantity': 1
-                                        });
-                                      } finally {
-                                        _adding.remove(productId);
-                                      }
-                                      if (context.mounted)
-                                        ScaffoldMessenger.of(context)
-                                            .showSnackBar(const SnackBar(
-                                                content:
-                                                    Text('เพิ่มลงรถเข็นแล้ว')));
-                                    } catch (_) {
-                                      if (context.mounted)
-                                        ScaffoldMessenger.of(context)
-                                            .showSnackBar(const SnackBar(
-                                                content: Text(
-                                                    'เพิ่มไม่ได้ กรุณาเข้าสู่ระบบหรือลองใหม่')));
-                                    }
-                                  })
-                          ])),
+                              }
+                              if (!context.mounted) return;
+                              await Navigator.of(context).push(MaterialPageRoute(
+                                builder: (_) => ProductDetailsScreen(
+                                  product: product,
+                                  loadChoices: widget.detail,
+                                  commerceEnabled: Platform.isIOS,
+                                  onAccountChanged: _refreshPersonalization,
+                                ),
+                              ));
+                            },
+                          ),
+                        );
+                      },
                     );
                   })),
         ])),
       );
+}
+
+/// Real published product details. Both read-only preview and iOS use the
+/// same public catalog; only iOS exposes the existing native commerce bridge.
+/// Buy-now and cart additions require the same confirmed variant/quantity.
+class ProductDetailsScreen extends StatefulWidget {
+  const ProductDetailsScreen({
+    super.key, required this.product, required this.commerceEnabled,
+    this.loadChoices, this.onAccountChanged,
+  });
+
+  final Product product;
+  final bool commerceEnabled;
+  final LoadPurchaseChoices? loadChoices;
+  final VoidCallback? onAccountChanged;
+
+  @override
+  State<ProductDetailsScreen> createState() => _ProductDetailsState();
+}
+
+class _ProductDetailsState extends State<ProductDetailsScreen> {
+  List<PurchaseChoice>? choices;
+  PurchaseChoice? choice;
+  int quantity = 1;
+  int generation = 0;
+  bool loading = false, busy = false, failed = false;
+
+  @override
+  void initState() {
+    super.initState();
+    refresh();
+  }
+
+  @override
+  void dispose() {
+    generation++;
+    super.dispose();
+  }
+
+  Future<void> refresh() async {
+    if (loading || busy || widget.loadChoices == null ||
+        !primaryChatId(widget.product.id)) return;
+    final gen = ++generation;
+    setState(() {
+      loading = true;
+      failed = false;
+      choices = null;
+      choice = null;
+      quantity = 1;
+    });
+    try {
+      final data = await widget.loadChoices!(widget.product.id);
+      if (data.isEmpty) throw const FormatException('Product unavailable');
+      if (mounted && gen == generation) setState(() {
+        choices = data;
+        if (data.length == 1) choice = data.single;
+      });
+    } catch (_) {
+      if (mounted && gen == generation) setState(() => failed = true);
+    } finally {
+      if (mounted && gen == generation) setState(() => loading = false);
+    }
+  }
+
+  bool get purchaseReady => widget.commerceEnabled && !loading && !busy &&
+      choice != null && choice!.stock >= quantity && quantity >= 1 && quantity <= 99;
+
+  Future<String?> account() async {
+    final user = await const MobileAuth().account();
+    if (!mounted) return null;
+    if (user?['accountType'] != 'marketplace' || !primaryChatId(user?['id'])) {
+      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+        content: Text('กรุณาเข้าสู่ระบบด้วยปุ่มบัญชี')));
+      return null;
+    }
+    return user!['id'];
+  }
+
+  Future<void> action(String type) async {
+    if (!widget.commerceEnabled || busy) return;
+    final selected = choice, qty = quantity;
+    if ((type == 'buy' || type == 'cart') && !purchaseReady) return;
+    setState(() => busy = true);
+    try {
+      final owner = await account();
+      if (!mounted || owner == null) return;
+      final product = widget.product;
+      if (type == 'wishlist') {
+        await Navigator.of(context).push(MaterialPageRoute(builder: (_) =>
+          PrimaryWishlistScreen(ownerId: owner, product: product)));
+      } else if (type == 'chat') {
+        await Navigator.of(context).push(MaterialPageRoute(builder: (_) =>
+          PrimaryChatScreen(ownerId: owner, shopId: product.shopId)));
+      } else if (selected != null) {
+        // Supply the same selected server-validated variant to either path.
+        final args = <String, dynamic>{
+          'productId': product.id, 'variantId': selected.variantId, 'quantity': qty,
+        };
+        if (type == 'cart') {
+          await const PrimaryCommerce().call('add', {'ownerId': owner, ...args});
+          if (mounted) ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(content: Text('เพิ่มลงรถเข็นแล้ว')));
+        } else if (type == 'buy') {
+          await Navigator.of(context).push(MaterialPageRoute(builder: (_) =>
+            DeliveryPreviewScreen(
+              ownerId: owner,
+              displayLines: [CheckoutReviewLine(
+                name: selected.variantId == null ? product.name :
+                  '${product.name} · ${selected.label}',
+                quantity: qty, priceSatang: selected.satang,
+                shopName: product.shopName, imageUrl: product.imageUrl,
+              )],
+              buyNow: args,
+            )));
+        }
+      }
+    } catch (_) {
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('ดำเนินการไม่ได้ กรุณาลองใหม่')));
+    } finally {
+      if (mounted) setState(() => busy = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final product = widget.product;
+    return Scaffold(
+      appBar: AppBar(title: const Text('รายละเอียดสินค้า'), actions: [
+        if (widget.commerceEnabled)
+          MobileAccountButton(onChanged: widget.onAccountChanged),
+        IconButton(tooltip: 'รีเฟรชสินค้า', icon: const Icon(Icons.refresh),
+          onPressed: loading || busy || widget.loadChoices == null ? null : refresh),
+      ]),
+      body: SafeArea(child: Center(child: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 620),
+        child: ListView(
+          key: const ValueKey('product-detail-list'),
+          padding: const EdgeInsets.all(16),
+          children: [
+            Card(child: Padding(padding: const EdgeInsets.all(14), child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                if (product.imageUrl != null)
+                  Center(child: PublicCatalogImage(url: product.imageUrl!, size: 200))
+                else
+                  const SizedBox(height: 100,
+                    child: Icon(Icons.image_not_supported_outlined, size: 48,
+                      color: Color(0xff64748b))),
+                Text(product.name, style: Theme.of(context).textTheme.titleLarge),
+                if (product.shopName.isNotEmpty) Text(product.shopName),
+                const SizedBox(height: 8),
+                Text(choice == null ? product.price : choice!.price,
+                  style: Theme.of(context).textTheme.headlineSmall?.copyWith(
+                    fontWeight: FontWeight.w700)),
+                if (choice == null) const Text('ราคาจากแค็ตตาล็อก'),
+              ],
+            ))),
+            if (loading) const LinearProgressIndicator(),
+            if (failed) ...[
+              const Text('ไม่สามารถยืนยันตัวเลือกและสต็อกสินค้าได้'),
+              OutlinedButton(onPressed: refresh, child: const Text('ลองใหม่')),
+            ],
+            if (choices != null)
+              Card(child: Padding(padding: const EdgeInsets.all(12), child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text('ตัวเลือกสินค้า', style: Theme.of(context).textTheme.titleMedium),
+                  for (final option in choices!)
+                    RadioListTile<PurchaseChoice>(
+                      contentPadding: EdgeInsets.zero,
+                      value: option, groupValue: choice,
+                      onChanged: busy || option.stock == 0 ? null : (value) =>
+                        setState(() { choice = value; quantity = 1; }),
+                      title: Text(option.label),
+                      subtitle: Text('${option.price} · ${option.stock == 0 ? "สินค้าหมด" : "เหลือ ${option.stock} ชิ้น"}'),
+                    ),
+                  if (widget.commerceEnabled && choice != null && choice!.stock > 0)
+                    Wrap(crossAxisAlignment: WrapCrossAlignment.center, children: [
+                      const Text('จำนวน'),
+                      IconButton(tooltip: 'ลดจำนวน', icon: const Icon(Icons.remove),
+                        onPressed: busy || quantity <= 1 ? null : () => setState(() => quantity--)),
+                      Text('$quantity'),
+                      IconButton(tooltip: 'เพิ่มจำนวน', icon: const Icon(Icons.add),
+                        onPressed: busy || quantity >= choice!.stock || quantity >= 99
+                          ? null : () => setState(() => quantity++)),
+                    ]),
+                ],
+              ))),
+            if (!widget.commerceEnabled)
+              const Text('แอปตัวอย่างเปิดดูสินค้าได้เท่านั้น ใช้แอป Velnox หลักเพื่อสั่งซื้อ')
+            else ...[
+              Wrap(spacing: 8, runSpacing: 4, children: [
+                if (primaryChatId(product.id))
+                  OutlinedButton.icon(icon: const Icon(Icons.favorite_border),
+                    label: const Text('รายการโปรด'),
+                    onPressed: busy ? null : () => action('wishlist')),
+                if (primaryChatId(product.shopId))
+                  OutlinedButton.icon(icon: const Icon(Icons.chat_bubble_outline),
+                    label: const Text('แชทร้านค้า'),
+                    onPressed: busy ? null : () => action('chat')),
+              ]),
+              const SizedBox(height: 8),
+              FilledButton.icon(
+                style: FilledButton.styleFrom(backgroundColor: const Color(0xff059669),
+                  foregroundColor: Colors.white),
+                onPressed: purchaseReady ? () => action('cart') : null,
+                icon: const Icon(Icons.add_shopping_cart),
+                label: const Text('เพิ่มลงรถเข็น')),
+              FilledButton(
+                style: FilledButton.styleFrom(backgroundColor: const Color(0xff0f172a),
+                  foregroundColor: Colors.white),
+                onPressed: purchaseReady ? () => action('buy') : null,
+                child: const Text('ซื้อทันที')),
+              const Text('คุณเลือกขนส่งเอง และชำระเงินผ่าน Stripe Sandbox เมื่อระบบพร้อมเท่านั้น'),
+            ],
+          ],
+        ),
+      ))),
+    );
+  }
 }
 
 /// Signed-in entry to the original marketplace account features.
@@ -445,7 +517,7 @@ class MobileAccountScreen extends StatelessWidget {
     Widget entry(String title, IconData icon, Widget Function() page,
             {VoidCallback? onReturn}) =>
         ListTile(
-            leading: Icon(icon, color: scheme.primary),
+            leading: Icon(icon, color: scheme.secondary),
             title: Text(title),
             trailing: const Icon(Icons.chevron_right),
             onTap: () async {
@@ -502,6 +574,23 @@ class MobileAccountScreen extends StatelessWidget {
                             section('การซื้อสินค้า', [
                               entry('คำสั่งซื้อ', Icons.receipt_long_outlined,
                                   () => PrimaryOrdersScreen(ownerId: owner)),
+                              Padding(
+                                padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+                                child: Wrap(spacing: 8, runSpacing: 4, children: [
+                                  for (final status in PrimaryOrderFilter.values
+                                      .where((value) => value != PrimaryOrderFilter.all))
+                                    ActionChip(
+                                      avatar: Icon(status.icon, size: 18,
+                                          color: const Color(0xff059669)),
+                                      label: Text(status.label),
+                                      onPressed: () => Navigator.of(context).push(
+                                        MaterialPageRoute(builder: (_) =>
+                                          PrimaryOrdersScreen(ownerId: owner,
+                                              initialFilter: status))),
+                                    )
+                                ]),
+                              ),
+                              const Divider(height: 1),
                               entry('รถเข็น', Icons.shopping_cart_outlined,
                                   () => PrimaryCommerceScreen(
                                       addresses: false, ownerId: owner)),

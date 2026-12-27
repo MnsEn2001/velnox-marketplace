@@ -2,6 +2,7 @@ package com.velnox.app.navigation
 
 import com.velnox.app.core.auth.AuthUser
 import com.velnox.app.core.session.SessionState
+import com.velnox.app.feature.settings.SettingsPage
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -78,5 +79,26 @@ class AccessPolicyTest {
             LoginReason.Cart,
             AccessPolicy.reasonFor(LoginReason.Cart, SessionState.Loading),
         )
+    }
+    @Test
+    fun `every implemented settings child is reachable only behind the primary account gate`() {
+        assertTrue(AccessPolicy.primarySupportsOverlay("settings"))
+        for (page in SettingsPage.entries) {
+            assertTrue(page.key, AccessPolicy.primarySupportsOverlay(page.key))
+            assertEquals(LoginReason.Account, AccessPolicy.primaryReasonForOverlay(page.key))
+        }
+        assertFalse(AccessPolicy.primarySupportsOverlay("settings/unimplemented"))
+        assertFalse(AccessPolicy.primarySupportsOverlay("arbitrary"))
+        assertEquals(LoginReason.Account, AccessPolicy.primaryReasonForOverlay("notifications"))
+        assertEquals(LoginReason.Checkout, AccessPolicy.primaryReasonForOverlay("delivery-buy-now"))
+    }
+
+    @Test
+    fun `primary private data requires a verified marketplace account`() {
+        assertFalse(AccessPolicy.primaryMarketplaceAllowed(SessionState.Loading))
+        assertFalse(AccessPolicy.primaryMarketplaceAllowed(SessionState.Guest))
+        assertFalse(AccessPolicy.primaryMarketplaceAllowed(SessionState.ExpiredSession))
+        assertFalse(AccessPolicy.primaryMarketplaceAllowed(SessionState.Authenticated(user.copy(accountType = "provisional"))))
+        assertTrue(AccessPolicy.primaryMarketplaceAllowed(SessionState.Authenticated(user.copy(accountType = "marketplace"))))
     }
 }

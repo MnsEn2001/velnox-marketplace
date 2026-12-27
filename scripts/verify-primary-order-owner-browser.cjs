@@ -34,6 +34,7 @@ const order={id:id(11),shopId:shop,shopName:"Fixture shop",orderNumber:"Fixture 
  const refresh=()=>page.getByRole("button",{name:/รีเฟรช|Refresh/});
  const product=()=>page.getByText(item.productName,{exact:true});
  await page.goto("https://velshop.pages.dev/orders");await product().waitFor({timeout:15000});assert(buyerRequests>0);
+ const reject=page.getByRole("button",{name:/ปฏิเสธที่ไม่จำเป็น|Reject non-essential/});if(await reject.count())await reject.click();
  for(const width of [320,390,768,1440]){await page.setViewportSize({width,height:844});assert(await page.locator("html").evaluate(el=>el.scrollWidth<=el.clientWidth+1),"buyer overflow "+width);}
  swap=true;await page.getByRole("button",{name:/โหลดเพิ่ม|Load more/}).click();await page.getByRole("alert").filter({hasText:/ยังไม่สามารถโหลดข้อมูลได้|Data unavailable/}).waitFor();assert.equal(await product().count(),0);assert(mismatch>0);
  currentBuyer=buyer;wrongEcho=true;await refresh().click();await page.getByRole("alert").filter({hasText:/ยังไม่สามารถโหลดข้อมูลได้|Data unavailable/}).waitFor();assert.equal(await product().count(),0);

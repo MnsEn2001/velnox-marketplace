@@ -181,11 +181,12 @@ class CheckoutReviewLine {
         name is! String ||
         name.trim().isEmpty) return null;
     return CheckoutReviewLine(
-        name: name,
+        name: row['variantName'] is String && (row['variantName'] as String).isNotEmpty
+            ? '$name · ${row['variantName']}' : name,
         quantity: qty,
         priceSatang: (price * 100).round(),
         shopName: row['shopName'] is String ? row['shopName'] as String : '',
-        imageUrl: canonicalCatalogImage(row['imageUrl']));
+        imageUrl: canonicalCatalogImage(row['productImageUrl'] ?? row['imageUrl']));
   }
 }
 
@@ -505,8 +506,9 @@ class _DeliveryPreviewState extends State<DeliveryPreviewScreen> {
         setState(() {
           addresses = next;
           if (!addresses.any((e) => e['id'] == address)) {
-            address =
-                addresses.isEmpty ? null : addresses.first['id'] as String;
+            final primary = addresses.where((a) => a['isDefault'] == true);
+            address = addresses.isEmpty ? null :
+                (primary.isEmpty ? addresses.first : primary.first)['id'] as String;
             choices = {};
             shops = [];
           }
@@ -604,8 +606,11 @@ class _DeliveryPreviewState extends State<DeliveryPreviewScreen> {
                       });
                       preview();
                     },
-              title: Text(
-                  [a['recipientName'], a['line1'], a['province']].join(' '))),
+              title: Text([
+                a['recipientName'], a['line1'], a['line2'], a['subdistrict'],
+                a['district'], a['province'], a['postalCode']
+              ].where((x) => x != null && x.toString().isNotEmpty).join(' ')),
+              subtitle: a['isDefault'] == true ? const Text('ที่อยู่หลัก') : null),
         OutlinedButton(
             onPressed: busy || locked
                 ? null
@@ -632,10 +637,14 @@ class _DeliveryPreviewState extends State<DeliveryPreviewScreen> {
                           ? const Icon(Icons.shopping_bag_outlined)
                           : PublicCatalogImage(url: row.imageUrl!),
                       title: Text(row.name),
-                      subtitle: Text(row.shopName.isEmpty
-                          ? '× ${row.quantity}'
-                          : '${row.shopName} · × ${row.quantity}'),
-                      trailing: Text(reviewMoney(row.priceSatang)))
+                      subtitle: Column(crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(row.shopName.isEmpty ? '× ${row.quantity}'
+                            : '${row.shopName} · × ${row.quantity}'),
+                          Text(reviewMoney(row.priceSatang * row.quantity),
+                            style: const TextStyle(fontWeight: FontWeight.w600)),
+                        ],
+                      ))
               ])),
         const SizedBox(height: 12),
         const Text('เลือกขนส่งด้วยตัวเอง',
