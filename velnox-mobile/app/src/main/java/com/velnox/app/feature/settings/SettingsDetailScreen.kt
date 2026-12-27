@@ -1315,43 +1315,16 @@ private data class FaqItem(
     val answer: String,
 )
 
-private val faqArticles = listOf(
-    FaqItem(
-        id = "faq-1",
-        category = "คำสั่งซื้อและการชำระเงิน",
-        question = "ชำระเงินผ่าน PromptPay อย่างไร?",
-        answer = "สามารถสแกน QR Code PromptPay ที่สร้างขึ้นในหน้าชำระเงินผ่านโมบายแบงก์กิ้งของทุกธนาคาร ยอดเงินจะตัดและระบบจะยืนยันคำสั่งซื้อโดยอัตโนมัติภายใน 1-2 นาที",
-    ),
-    FaqItem(
-        id = "faq-2",
-        category = "คำสั่งซื้อและการชำระเงิน",
-        question = "สามารถยกเลิกคำสั่งซื้อได้เมื่อไหร่?",
-        answer = "คุณสามารถยกเลิกคำสั่งซื้อได้ทันทีเมื่ออยู่ในสถานะ 'รอดำเนินการ' (Pending) หรือ 'กำลังจัดเตรียม' (Processing) ก่อนที่ทางร้านค้าจะเริ่มจัดส่งพัสดุ",
-    ),
-    FaqItem(
-        id = "faq-3",
-        category = "การจัดส่งสินค้า",
-        question = "ระยะเวลาในการจัดส่งสินค้าใช้เวลากี่วัน?",
-        answer = "Standard Delivery ใช้เวลาประมาณ 2-3 วันทำการ, Express Delivery ใช้เวลา 1-2 วันทำการ และ Economy Delivery ใช้เวลา 4-5 วันทำการ",
-    ),
-    FaqItem(
-        id = "faq-4",
-        category = "การจัดส่งสินค้า",
-        question = "ตรวจสอบสถานะพัสดุได้อย่างไร?",
-        answer = "ไปที่แท็บ 'คำสั่งซื้อ' เลือกดูรายละเอียดคำสั่งซื้อที่ต้องการ แล้วแตะปุ่ม 'คัดลอก' หมายเลขพัสดุเพื่อนำไปตรวจสอบบนระบบขนส่ง",
-    ),
-    FaqItem(
-        id = "faq-5",
-        category = "การคืนสินค้าและคืนเงิน",
-        question = "นโยบายการคืนสินค้าเป็นอย่างไร?",
-        answer = "สามารถส่งคำขอคืนสินค้าได้ภายใน 7 วันหลังจากได้รับพัสดุ ในกรณีสินค้าชำรุด เสียหาย หรือไม่ตรงตามรายละเอียดที่ระบุไว้บนแพลตฟอร์ม",
-    ),
-    FaqItem(
-        id = "faq-6",
-        category = "การคืนสินค้าและคืนเงิน",
-        question = "ระยะเวลาในการคืนเงินใช้เวลากี่วัน?",
-        answer = "สำหรับ PromptPay ยอดเงินจะคืนเข้าบัญชีเดิมภายใน 24 ชั่วโมงหลังร้านค้าอนุมัติ สำหรับบัตรเครดิตจะคืนวงเงินภายใน 7-14 วันทำการ",
-    ),
+/** No provider promise is made here: current primary checkout is Sandbox-only,
+ * order support is a request workflow and physical carrier tracking is not live. */
+@Composable
+private fun faqArticles() = listOf(
+    FaqItem("payment", stringResource(R.string.orders_detail_payment), stringResource(R.string.primary_faq_payment_q), stringResource(R.string.primary_faq_payment_a)),
+    FaqItem("cancel", stringResource(R.string.orders_title), stringResource(R.string.primary_faq_cancel_q), stringResource(R.string.primary_faq_cancel_a)),
+    FaqItem("delivery", stringResource(R.string.cart_shipping), stringResource(R.string.primary_faq_delivery_q), stringResource(R.string.primary_faq_delivery_a)),
+    FaqItem("tracking", stringResource(R.string.cart_shipping), stringResource(R.string.primary_faq_tracking_q), stringResource(R.string.primary_faq_tracking_a)),
+    FaqItem("return", stringResource(R.string.orders_tab_cancelled), stringResource(R.string.primary_faq_return_q), stringResource(R.string.primary_faq_return_a)),
+    FaqItem("support", stringResource(R.string.settings_section_support), stringResource(R.string.primary_faq_support_q), stringResource(R.string.primary_faq_support_a)),
 )
 
 @Composable
@@ -1420,16 +1393,16 @@ private fun HelpCenterPage() {
 
     Spacer(Modifier.height(12.dp))
 
-    val filteredFaqs = remember(searchQuery) {
-        val q = searchQuery.trim().lowercase()
-        if (q.isEmpty()) faqArticles
-        else faqArticles.filter { it.question.lowercase().contains(q) || it.answer.lowercase().contains(q) || it.category.lowercase().contains(q) }
+    val articles = faqArticles()
+    val q = searchQuery.trim()
+    val filteredFaqs = articles.filter { item ->
+        q.isEmpty() || listOf(item.question, item.answer, item.category).any { it.contains(q, ignoreCase = true) }
     }
 
     if (filteredFaqs.isEmpty()) {
         SectionCard {
             Text(
-                text = "ไม่พบหัวข้อคำถามที่ค้นหา",
+                text = stringResource(R.string.primary_faq_no_match),
                 style = TextXs,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.padding(16.dp),

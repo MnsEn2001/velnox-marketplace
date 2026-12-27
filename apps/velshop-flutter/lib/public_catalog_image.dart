@@ -58,8 +58,9 @@ bool validCatalogImageBytes(String type, Uint8List b) {
 
 class PublicCatalogImage extends StatefulWidget {
   const PublicCatalogImage(
-      {super.key, required this.url, this.load = fetchCatalogImage});
+      {super.key, required this.url, this.load = fetchCatalogImage, this.size = 56});
   final String url;
+  final double size;
   final Future<Uint8List> Function(String) load;
   @override
   State<PublicCatalogImage> createState() => _PublicCatalogImageState();
@@ -88,8 +89,8 @@ class _PublicCatalogImageState extends State<PublicCatalogImage> {
   Widget placeholder() => const Icon(Icons.image_outlined, color: Colors.grey);
   @override
   Widget build(BuildContext context) => SizedBox(
-      width: 56,
-      height: 56,
+      width: widget.size,
+      height: widget.size,
       child: ClipRRect(
           borderRadius: BorderRadius.circular(8),
           child: FutureBuilder<Uint8List>(

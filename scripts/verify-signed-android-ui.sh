@@ -31,11 +31,13 @@ tap_label(){
  xy="$(python3 - "$f" "$@" <<'PY'
 import re,sys,xml.etree.ElementTree as E
 labels=set(sys.argv[2:])
-for n in E.parse(sys.argv[1]).iter("node"):
- if n.get("text") in labels or n.get("content-desc") in labels:
-  bounds=list(map(int,re.findall(r"-?\d+",n.get("bounds",""))))
-  if len(bounds)==4 and bounds[2]>bounds[0] and bounds[3]>bounds[1]:
-   print((bounds[0]+bounds[2])//2,(bounds[1]+bounds[3])//2);break
+nodes=[n for n in E.parse(sys.argv[1]).iter("node") if n.get("text") in labels or n.get("content-desc") in labels]
+# Prefer the actual clickable semantics node, not the matching non-actionable label.
+nodes.sort(key=lambda node:(node.get("enabled")!="true",node.get("clickable")!="true"))
+for n in nodes:
+ bounds=list(map(int,re.findall(r"-?\d+",n.get("bounds",""))))
+ if n.get("enabled")=="true" and len(bounds)==4 and bounds[2]>bounds[0] and bounds[3]>bounds[1]:
+  print((bounds[0]+bounds[2])//2,(bounds[1]+bounds[3])//2);break
 else: raise SystemExit("visible navigation label not found")
 PY
 )"
@@ -78,23 +80,64 @@ PY_NAV
  fi
  tap_label "$out/${width}-home.xml" "ตลาด" "Market"
  capture "${width}-market"
- tap_label "$out/${width}-market.xml" "บัญชี" "Account"
- capture "${width}-account-gate"
- if [[ "$width" == 320 ]]; then
-  # The account screen must actually scroll to its guest-dismiss control; do
-  # not submit auth, just check navigation is still reachable at 2x font.
-  for attempt in 1 2 3; do
-   "$adb" shell input swipe 320 1080 320 320 400
-   sleep 1
-  done
-  capture "${width}-account-gate-scrolled"
-  python3 - "$out/${width}-account-gate-scrolled.xml" <<'PY_AUTH'
+ # Verify real navigation state, not just the presence of the application.
+ python3 - "$out/${width}-market.xml" <<'PY_MARKET'
 import sys,xml.etree.ElementTree as E
-labels={"Continue browsing without signing in","กลับไปเลือกซื้อสินค้าโดยไม่เข้าสู่ระบบ"}
-assert any(n.get("text") in labels or n.get("content-desc") in labels for n in E.parse(sys.argv[1]).iter("node")), "Guest dismissal not reachable after scrolling"
-PY_AUTH
- fi
- # Only screenshots of visible guest screens; no auth submission or CAPTCHA.
- "$adb" shell input keyevent 4
+nodes=list(E.parse(sys.argv[1]).iter("node"))
+assert any((n.get("content-desc") in {"Market","ตลาด"} or n.get("text") in {"Market","ตลาด"}) and n.get("selected")=="true" for n in nodes),"Market tab was not selected"
+PY_MARKET
+ # The three protected tabs must visibly open the native login gate and then
+ # dismiss back to Market without creating a session. Reuse the fresh XML after
+ # each transition so a stale coordinate can never be accepted as a success.
+ for protected in account orders cart; do
+  case "$protected" in
+   account) labels=("บัญชี" "Account") ;;
+   orders) labels=("คำสั่งซื้อ" "Orders") ;;
+   cart) labels=("ตะกร้า" "Cart") ;;
+  esac
+  tap_label "$out/${width}-market.xml" "${labels[@]}"
+  capture "${width}-$protected-gate"
+  python3 - "$out/${width}-$protected-gate.xml" "$protected" <<'PY_GATE'
+import sys,xml.etree.ElementTree as E
+nodes=list(E.parse(sys.argv[1]).iter("node"))
+title={"Sign in to your account","เข้าสู่ระบบบัญชีของคุณ"}
+reasons={
+ "account":{"This is part of your account. Sign in to continue.","ส่วนนี้เป็นข้อมูลบัญชีของคุณ กรุณาเข้าสู่ระบบเพื่อดำเนินการต่อ"},
+ "orders":{"Orders are tied to your account. Sign in to follow your deliveries.","คำสั่งซื้อผูกกับบัญชีของคุณ กรุณาเข้าสู่ระบบเพื่อดูสถานะการจัดส่ง"},
+ "cart":{"Your cart belongs to your account. Sign in to keep the items you picked.","ตะกร้าสินค้าเป็นของคุณเฉพาะเมื่อมีบัญชี กรุณาเข้าสู่ระบบเพื่อเก็บสินค้าที่เลือกไว้"},
+}
+values={n.get(k) for n in nodes for k in ("text","content-desc")}
+assert values & title, f"{sys.argv[2]} tap did not open the native login gate"
+assert values & reasons[sys.argv[2]], f"{sys.argv[2]} gate is not showing its own reason"
+PY_GATE
+  # At 200% text, the continue-browsing control should be reachable near the top.
+  # Scroll only when the fresh hierarchy does not contain it, up to 4 attempts.
+  dismiss=("Continue browsing without signing in" "กลับไปเลือกซื้อสินค้าโดยไม่เข้าสู่ระบบ")
+  for attempts in 0 1 2 3 4; do
+   if python3 - "$out/${width}-$protected-gate.xml" "${dismiss[@]}" <<'PY_DISMISS'
+import re,sys,xml.etree.ElementTree as E
+labels=set(sys.argv[2:])
+for node in E.parse(sys.argv[1]).iter("node"):
+ if node.get("text") in labels or node.get("content-desc") in labels:
+  b=list(map(int,re.findall(r"-?\d+",node.get("bounds",""))))
+  if len(b)==4 and b[2]>b[0] and b[3]>b[1]: raise SystemExit(0)
+raise SystemExit(1)
+PY_DISMISS
+   then break; fi
+   if [[ "$attempts" == 4 ]]; then echo "Guest dismissal not reachable ($width $protected)" >&2; exit 1; fi
+   "$adb" shell input swipe "$((pixels/2))" "$((height*3/4))" "$((pixels/2))" "$((height/4))" 400
+   sleep 1
+   capture "${width}-$protected-gate"
+  done
+  tap_label "$out/${width}-$protected-gate.xml" "${dismiss[@]}"
+  capture "${width}-$protected-return"
+  python3 - "$out/${width}-$protected-return.xml" <<'PY_RETURN'
+import sys,xml.etree.ElementTree as E
+nodes=list(E.parse(sys.argv[1]).iter("node"))
+assert any((n.get("content-desc") in {"Market","ตลาด"} or n.get("text") in {"Market","ตลาด"}) and n.get("selected")=="true" for n in nodes),"Guest dismissal lost original Market tab"
+assert not any(n.get("text") in {"Sign in to your account","เข้าสู่ระบบบัญชีของคุณ"} for n in nodes),"Login still visible after guest dismissal"
+PY_RETURN
+  cp "$out/${width}-$protected-return.xml" "$out/${width}-market.xml"
+ done
 done
-echo "PASS: signed APK installed, guest Home/Market/account gate screenshot at 320/390/768dp. Authenticated pages not tested." > "$out/status.txt"
+echo "PASS: signed APK installed, guest Home/Market + three protected tabs and real dismissal verified at 320/390/768dp. Authenticated pages not tested." > "$out/status.txt"

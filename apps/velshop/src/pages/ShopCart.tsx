@@ -67,7 +67,8 @@ export default function ShopCart() {
   const { lines, count, setQty, remove, syncing, error: cartError, reload } = useCart();
   const { user, isAuthenticated, isLoading } = useAuth();
   const primary=user?.accountType==="marketplace";
-  const { t } = useLanguage();
+  const { t,lang } = useLanguage();
+  const tr=(th:string,en:string,my:string)=>lang==="th"?th:lang==="my"?my:en;
   const navigate = useNavigate();
   const [busyId, setBusyId] = useState<string | null>(null);
 
@@ -183,6 +184,8 @@ export default function ShopCart() {
                 : t("cartPage.allHere")}
           </p>
         </div>
+
+        {primary&&lines.length>0&&<div className="mt-4 flex items-start gap-3 rounded-squircle-lg border bg-card p-3 text-sm"><ShoppingBag className="mt-0.5 size-5 shrink-0 text-brand" aria-hidden/><div className="min-w-0"><p className="font-semibold">{tr("ตะกร้าเดียว หลายร้าน","One cart, multiple shops","ခြင်းတစ်ခု၊ ဆိုင်အများအပြား")}</p><p className="mt-1 text-muted-foreground">{tr("เลือกสินค้าจากร้านที่ต้องการ แล้วเลือกขนส่งแยกตามร้านก่อนตรวจสอบยอดรวมครั้งเดียว (Stripe Sandbox เท่านั้น)","Select products across shops, choose delivery per shop, and review one combined total (Stripe Sandbox only).","ဆိုင်အလိုက် ကုန်ပစ္စည်းနှင့် ပို့ဆောင်မှုရွေးပြီး စုစုပေါင်းကို တစ်ကြိမ်တည်း စစ်ဆေးပါ (Stripe Sandbox သာ)။")}</p></div></div>}
 
         {/* A failed refresh with items already on screen: keep them, flag it. */}
         {!syncing && cartError && lines.length > 0 && (

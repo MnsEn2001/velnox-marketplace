@@ -78,6 +78,52 @@ void main() {
             .containsKey('shippingAddress'),
         isFalse);
   });
+  test('loaded order filters match only current verified rows', () {
+    final rows = [
+      decodePrimaryOrder(fixture()),
+      decodePrimaryOrder({...fixture(), 'id': line,
+          'orderNumber': 'Second Order', 'status': 'shipped'}),
+    ];
+    expect(filterPrimaryOrders(rows, PrimaryOrderFilter.preparation, '').single['id'], order);
+    expect(filterPrimaryOrders(rows, PrimaryOrderFilter.shipping, 'second').single['id'], line);
+    expect(filterPrimaryOrders(rows, PrimaryOrderFilter.complete, ''), isEmpty);
+    expect(filterPrimaryOrders(rows, PrimaryOrderFilter.all, 'no match'), isEmpty);
+    expect(filterPrimaryOrders(rows, PrimaryOrderFilter.all, 'test Product'), hasLength(2));
+  });
+  testWidgets('status and search with more pages at 320px and 2x text', (tester) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(320, 640);
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    messenger.setMockMethodCallHandler(MobileAuth.channel, (call) async {
+      final args = Map<String, dynamic>.from(call.arguments as Map);
+      expect(args['ownerId'], owner);
+      expect(args['operation'], 'primaryOrders');
+      if (args['cursor'] != null) {
+        expect(args['cursor'], order);
+        return {'ownerId': owner, 'testOnly': false,
+          'items': [{...fixture(), 'id': line, 'status': 'shipped', 'orderNumber': 'Shipped fixture'}],
+          'nextCursor': null};
+      }
+      return {'ownerId': owner, 'testOnly': false, 'items': [fixture()], 'nextCursor': order};
+    });
+    await tester.pumpWidget(MaterialApp(
+      builder: (context, child) => MediaQuery(
+          data: MediaQuery.of(context).copyWith(textScaler: const TextScaler.linear(2)), child: child!),
+      home: const PrimaryOrdersScreen(ownerId: owner, initialFilter: PrimaryOrderFilter.shipping),
+    ));
+    await tester.pumpAndSettle();
+    final list = find.byKey(const ValueKey('orders-list'));
+    final scroll = find.descendant(of: list, matching: find.byType(Scrollable));
+    await tester.scrollUntilVisible(find.text('โหลดเพิ่มเติม'), 150, scrollable: scroll);
+    expect(find.text('VL-Fixture'), findsNothing);
+    await tester.tap(find.text('โหลดเพิ่มเติม'));
+    await tester.pumpAndSettle();
+    await tester.scrollUntilVisible(find.text('Shipped fixture'), 120, scrollable: scroll);
+    expect(find.text('Shipped fixture'), findsOneWidget);
+    expect(find.text('VL-Fixture'), findsNothing);
+    expect(tester.takeException(), isNull);
+  });
   testWidgets(
       'case panel saves request only after exact owner reply and withdraws',
       (tester) async {
@@ -172,6 +218,7 @@ void main() {
         const MaterialApp(home: PrimaryOrdersScreen(ownerId: owner)));
     await tester.pumpAndSettle();
     expect(find.text('VL-Fixture'), findsOneWidget);
+    await tester.ensureVisible(find.text('ดูรายละเอียด'));
     await tester.tap(find.text('ดูรายละเอียด'));
     await tester.pumpAndSettle();
     expect(find.text('Test product'), findsOneWidget);

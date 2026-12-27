@@ -1,6 +1,8 @@
 package com.velnox.app.navigation
 
-import com.velnox.app.ui.components.velnoxClickable
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.foundation.interaction.MutableInteractionSource
 
 import androidx.annotation.StringRes
 import androidx.compose.foundation.background
@@ -22,6 +24,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -32,7 +35,6 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
@@ -96,7 +98,8 @@ fun VelnoxBottomBar(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 6.dp, vertical = 6.dp),
+                        .padding(horizontal = 6.dp, vertical = 6.dp)
+                        .selectableGroup(),
                 ) {
                     AppTab.entries.forEach { tab ->
                         val badge = when (tab) {
@@ -144,14 +147,20 @@ private fun BottomBarItem(
     modifier: Modifier = Modifier,
 ) {
     val label = stringResource(tab.labelRes)
+    val interactionSource = remember { MutableInteractionSource() }
     Column(
         modifier = modifier
             .heightIn(min = 48.dp)
             .clip(SquircleSm)
-            .velnoxClickable(role = Role.Tab, onClick = onClick)
+            .selectable(
+                selected = selected,
+                interactionSource = interactionSource,
+                indication = null,
+                role = Role.Tab,
+                onClick = onClick,
+            )
             .semantics {
-                this.selected = selected
-                if (!showLabel) contentDescription = if (badge > 0) "$label, $badge" else label
+                contentDescription = if (badge > 0) "$label, $badge" else label
             }
             .padding(vertical = 6.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
@@ -192,7 +201,7 @@ private fun BottomBarItem(
                             fontWeight = FontWeight.Bold,
                         ),
                         color = MaterialTheme.colorScheme.onError,
-                        modifier = Modifier.padding(horizontal = 2.dp),
+                        modifier = Modifier.padding(horizontal = 2.dp).clearAndSetSemantics { },
                     )
                 }
             }
@@ -208,7 +217,7 @@ private fun BottomBarItem(
                     MaterialTheme.colorScheme.onSurfaceVariant
                 },
                 textAlign = TextAlign.Center,
-                modifier = Modifier.padding(horizontal = 2.dp),
+                modifier = Modifier.padding(horizontal = 2.dp).clearAndSetSemantics { },
             )
         }
     }

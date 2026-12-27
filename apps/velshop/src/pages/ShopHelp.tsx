@@ -13,6 +13,9 @@ import { Input } from "@velnox/shared/components/ui/input";
 import {
   BadgePercent,
   CreditCard,
+  Truck,
+  ShieldCheck,
+  ArrowRight,
   Headphones,
   LifeBuoy,
   MessageCircle,
@@ -97,6 +100,8 @@ const CATEGORIES: HelpCategory[] = [
 export default function ShopHelp() {
   const { t, lang } = useLanguage();
   const [query, setQuery] = useState("");
+  const tr=(th:string,en:string,my:string)=>lang==="th"?th:lang==="my"?my:en;
+  const tasks=[{icon:Truck,title:tr("ติดตามคำสั่งซื้อ","Track an order","အော်ဒါ ခြေရာခံရန်"),description:tr("ดูสถานะและขนส่งที่เลือก","View status and selected delivery","အခြေအနေနှင့် ရွေးထားသော ပို့ဆောင်မှုကို ကြည့်ရန်"),to:"/orders"},{icon:Package,title:tr("ยกเลิกหรือคืนสินค้า","Cancellation or return","ပယ်ဖျက်ရန် သို့မဟုတ် ပြန်ပို့ရန်"),description:tr("ส่งคำขอจากรายละเอียดออเดอร์","Submit a request from order details","အော်ဒါအသေးစိတ်မှ တောင်းဆိုမှု ပေးပို့ရန်"),to:"/orders"},{icon:ShieldCheck,title:tr("จัดการบัญชี","Manage account","အကောင့် စီမံရန်"),description:tr("ตั้งค่าและความเป็นส่วนตัว","Settings and privacy","ဆက်တင်နှင့် ကိုယ်ရေးကိုယ်တာ"),to:"/settings"}];
 
 
   const filtered = useMemo(() => {
@@ -143,6 +148,11 @@ export default function ShopHelp() {
               />
             </div>
           </div>
+        </section>
+
+        <section className="mt-5" aria-label={tr("งานที่ใช้บ่อย","Popular tasks","အသုံးများသော လုပ်ဆောင်မှုများ")}>
+          <h2 className="mb-3 text-lg font-semibold">{tr("งานที่ใช้บ่อย","Popular tasks","အသုံးများသော လုပ်ဆောင်မှုများ")}</h2>
+          <div className="grid gap-2 sm:grid-cols-3">{tasks.map(({icon:Icon,title,description,to})=><Link key={title} to={to} className="group flex min-w-0 items-start gap-2 rounded-squircle-lg border bg-card p-3 hover:border-brand"><span className="flex size-9 shrink-0 items-center justify-center rounded-squircle bg-accent text-brand-strong"><Icon className="size-4" aria-hidden/></span><span className="min-w-0 flex-1"><span className="block text-sm font-semibold">{title}</span><span className="mt-1 block text-xs text-muted-foreground">{description}</span></span><ArrowRight className="mt-1 size-4 shrink-0 text-muted-foreground" aria-hidden/></Link>)}</div>
         </section>
 
         {/* Categories */}
@@ -209,10 +219,15 @@ export default function ShopHelp() {
           <CustomerSupportPanel/>
         </section>
 
-        <p className="mt-6 flex items-center justify-center gap-1.5 text-center text-xs text-slate-400">
+        <p className="mt-6 flex items-center justify-center gap-1.5 text-center text-xs text-slate-500">
           <MessageCircle className="size-3.5 text-brand" />
           {lang==="th"?"คำร้องจะถูกบันทึกในบัญชีของคุณ ไม่ใช่แชทสด":"Tickets are saved to your account; this is not live chat."}
         </p>
+        <nav aria-label={tr("ข้อมูลนโยบาย","Policies","မူဝါဒများ")} className="mt-4 flex flex-wrap justify-center gap-x-4 gap-y-1 text-sm text-muted-foreground">
+          <Link className="inline-flex min-h-11 items-center hover:underline" to="/terms">{tr("ข้อกำหนดการใช้งาน","Terms of use","အသုံးပြုရန် စည်းကမ်းများ")}</Link>
+          <Link className="inline-flex min-h-11 items-center hover:underline" to="/privacy">{tr("นโยบายความเป็นส่วนตัว","Privacy policy","ကိုယ်ရေးကိုယ်တာ မူဝါဒ")}</Link>
+          <Link className="inline-flex min-h-11 items-center hover:underline" to="/cookies">{tr("นโยบายคุกกี้","Cookie policy","ကွတ်ကီး မူဝါဒ")}</Link>
+        </nav>
       </main>
 
       <ShopFooter />

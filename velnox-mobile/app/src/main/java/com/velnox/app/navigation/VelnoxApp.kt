@@ -49,6 +49,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -275,7 +276,8 @@ private fun VelnoxNavHost(
     DisposableEffect(notifications){onDispose{if(BuildConfig.PRIMARY_MARKETPLACE_MODE)notifications.clearAll()}}
     val searchState = remember(sessionState.user?.id,sessionState.user?.accountType) { SearchState() }
     DisposableEffect(searchState) { onDispose { searchState.clearHistory() } }
-    val tabStateHolder = rememberSaveableStateHolder()
+    val tabStateHolder = key(sessionState.user?.id, sessionState.user?.accountType) { rememberSaveableStateHolder() }
+    var previousMarketplaceOwner by remember { mutableStateOf(cartOwner) }
 
     // Server-backed customer data follows the session: loaded when an account is
     // signed in, dropped the moment it is not, so one account's data is never
@@ -332,12 +334,11 @@ private fun VelnoxNavHost(
 
     /** Open Login for [reason], remembering where the guest was trying to go. */
     fun askForSignIn(reason: LoginReason, destination: String) {
-        // While the stored session is still being resolved the answer is unknown.
-        // Prompting would be a guess, so the tap is ignored for the moment the
-        // restore takes instead of opening Login on a false premise.
-        if (sessionState is SessionState.Loading) return
+        // Never discard a protected tap. If restoration is still running the
+        // splash covers this gate; a verified restored session resumes the route.
+        val current = session.state
         pendingDestinationKey = destination
-        loginReasonKey = AccessPolicy.reasonFor(reason, sessionState).key
+        loginReasonKey = AccessPolicy.reasonFor(reason, current).key
         authStepKey = AuthStep.Login.key
         signInErrorRes = null
         authSucceeded = false
@@ -373,13 +374,14 @@ private fun VelnoxNavHost(
         Toast.makeText(activityContext, R.string.qa_private_commerce_unavailable, Toast.LENGTH_SHORT).show()
     }
     fun requestTab(next: AppTab) {
-        if (BuildConfig.PRIMARY_MARKETPLACE_MODE && ((next == AppTab.Orders && sessionState.isAuthenticated && sessionState.user?.accountType != "marketplace") ||
-            (next == AppTab.Cart && sessionState.isAuthenticated && sessionState.user?.accountType != "marketplace"))) {
+        val current = session.state
+        if (BuildConfig.PRIMARY_MARKETPLACE_MODE && next in setOf(AppTab.Orders, AppTab.Cart) &&
+            current.isAuthenticated && !AccessPolicy.primaryMarketplaceAllowed(current)) {
             privateUnavailable()
             return
         }
         val reason = AccessPolicy.reasonForTab(next)
-        if (reason != null && !AccessPolicy.isAllowed(sessionState)) {
+        if (reason != null && !AccessPolicy.isAllowed(current)) {
             askForSignIn(reason, tabDestination(next))
             return
         }
@@ -388,16 +390,19 @@ private fun VelnoxNavHost(
 
     /** The only way an overlay (including checkout) may open. */
     fun requestOverlay(key: String) {
-        val reason = AccessPolicy.reasonForOverlay(key)
-        val primaryChat=key=="messages"||key.startsWith("thread:")||key.startsWith("chat-shop:")
-        if(BuildConfig.PRIMARY_MARKETPLACE_MODE&&(primaryChat||key=="wishlist")&&!sessionState.isAuthenticated){askForSignIn(if(primaryChat)LoginReason.Messages else LoginReason.Account,overlayDestination(key));return}
-        if (BuildConfig.PRIMARY_MARKETPLACE_MODE && (reason != null || key == "notifications") &&
-            !((key in setOf("settings",SettingsPage.Addresses.key,SettingsPage.EditProfile.key,"checkout","delivery-buy-now","wishlist") || key.startsWith("order:") || primaryChat) && sessionState.user?.accountType == "marketplace")) {
+        val current = session.state
+        val primary = BuildConfig.PRIMARY_MARKETPLACE_MODE
+        val reason = if (primary) AccessPolicy.primaryReasonForOverlay(key) else AccessPolicy.reasonForOverlay(key)
+        if (primary && !AccessPolicy.primarySupportsOverlay(key)) {
             privateUnavailable()
             return
         }
-        if (reason != null && !AccessPolicy.isAllowed(sessionState)) {
+        if (reason != null && !AccessPolicy.isAllowed(current)) {
             askForSignIn(reason, overlayDestination(key))
+            return
+        }
+        if (primary && reason != null && !AccessPolicy.primaryMarketplaceAllowed(current)) {
+            privateUnavailable()
             return
         }
         if (overlayStack.lastOrNull() != key) {
@@ -434,32 +439,52 @@ private fun VelnoxNavHost(
         }, onCancel = { verification = null; isSubmitting = false })
     }
 
-    LaunchedEffect(sessionState) {
-        if (BuildConfig.PRIMARY_MARKETPLACE_MODE && sessionState.isAuthenticated && loginReasonKey != null) {
-            closeAuth()
-            openTab(AppTab.Account)
-        }
-        if (BuildConfig.PRIMARY_MARKETPLACE_MODE && sessionState !is SessionState.Authenticated && tab == AppTab.Account) {
-            openTab(AppTab.Home)
-        }
-    }
-
     /** Guest declined to sign in: stay exactly where they were. */
     fun dismissLogin() {
         closeAuth()
     }
 
-    /** Applies the destination the guest was trying to reach before the gate. */
-    fun applyPendingDestination() {
-        val pending = pendingDestinationKey
+    /** Replay the pending destination through the same gate, using the current
+     * verified session rather than the composition's previous session snapshot. */
+    fun applyPendingDestination(pending: String? = pendingDestinationKey) {
         pendingDestinationKey = null
         if (pending == null) return
         when {
             pending.startsWith(TAB_DESTINATION) ->
-                openTab(AppTab.fromKey(pending.removePrefix(TAB_DESTINATION)))
+                requestTab(AppTab.fromKey(pending.removePrefix(TAB_DESTINATION)))
 
             pending.startsWith(OVERLAY_DESTINATION) ->
                 requestOverlay(pending.removePrefix(OVERLAY_DESTINATION))
+        }
+    }
+
+    fun completePrimaryAuth() {
+        // Both the verified login callback and a restored-session observer may
+        // arrive. Main-thread state is claimed synchronously and exactly once.
+        if (loginReasonKey == null || !session.state.isAuthenticated) return
+        val pending = pendingDestinationKey
+        closeAuth()
+        if (pending == null || !AccessPolicy.primaryMarketplaceAllowed(session.state)) {
+            requestTab(AppTab.Account)
+        } else {
+            applyPendingDestination(pending)
+        }
+    }
+
+    LaunchedEffect(sessionState) {
+        val oldOwner = previousMarketplaceOwner
+        previousMarketplaceOwner = cartOwner
+        if (BuildConfig.PRIMARY_MARKETPLACE_MODE && oldOwner != null && oldOwner != cartOwner) {
+            if (AccessPolicy.reasonForTab(tab) != null) openTab(AppTab.Home)
+            if (overlayStack.any { AccessPolicy.primaryReasonForOverlay(it) != null }) closeOverlay()
+        }
+        if (BuildConfig.PRIMARY_MARKETPLACE_MODE && sessionState.isAuthenticated && loginReasonKey != null) {
+            completePrimaryAuth()
+        }
+        if (BuildConfig.PRIMARY_MARKETPLACE_MODE && !sessionState.isAuthenticated) {
+            // Do not leave a stale private tab/overlay on screen after expiry.
+            if (AccessPolicy.reasonForTab(tab) != null) openTab(AppTab.Home)
+            if (overlayStack.any { AccessPolicy.primaryReasonForOverlay(it) != null }) closeOverlay()
         }
     }
 
@@ -558,7 +583,7 @@ private fun VelnoxNavHost(
                         val result = session.signInMobile(email, password, token, plan)
                         isSubmitting = false
                         when (result) {
-                            is SignInResult.Success -> { closeAuth(); openTab(AppTab.Account) }
+                            is SignInResult.Success -> { if (loginReasonKey != null) completePrimaryAuth() }
                             is SignInResult.Failure -> signInErrorRes = authMessage(result.error)
                         }
                     }
@@ -719,18 +744,19 @@ private fun VelnoxNavHost(
 
     // A stored token that could not be checked is not a session: it is reported
     // through SessionNotice and the app keeps browsing as a guest.
+    // Discard previous-account composition state immediately on an owner change;
+    // owner-scoped API responses are still independently validated by repositories.
+    key(sessionState.user?.id, sessionState.user?.accountType) {
     CompositionLocalProvider(LocalWishlistSignIn provides {requestOverlay("wishlist")}){
     Box(
         modifier = Modifier
             .fillMaxSize()
             .background(MaterialTheme.colorScheme.background),
     ) {
-        Crossfade(
-            targetState = loginReason,
-            animationSpec = tween(durationMillis = 260),
-            label = "sessionTransition",
-        ) { reason ->
-            if (reason != null) {
+        // The security gate is an immediate destination, not a crossfade which
+        // could leave two interactive screen trees in the same frame.
+        val reason = loginReason
+        if (reason != null) {
                 when (authStep ?: AuthStep.Login) {
                     AuthStep.Login -> LoginScreen(
                         onSubmit = ::submitCredentials,
@@ -787,7 +813,10 @@ private fun VelnoxNavHost(
                     when (overlay) {
                         null -> TabScaffold(
                             selected = tab,
-                            onSelectTab = ::requestTab,
+                            onSelectTab = { next ->
+                                if (next == AppTab.Orders) activeOrdersFilter = null
+                                requestTab(next)
+                            },
                             cartCount = cart.items.size,
                             ordersBadge = OrdersState.activeCount,
                         ) {
@@ -1006,7 +1035,7 @@ private fun VelnoxNavHost(
                                 } else if (overlay.startsWith("order:")) {
                                     if(BuildConfig.PRIMARY_MARKETPLACE_MODE){
                                         val owner=sessionState.user?.takeIf{it.accountType=="marketplace"}?.id
-                                        if(owner!=null)PrimaryOrderDetailReadScreen(owner,overlay.removePrefix("order:"),::popOverlay,{closeOverlay();requestTab(AppTab.Cart)})
+                                        if(owner!=null)PrimaryOrderDetailReadScreen(owner,overlay.removePrefix("order:"),::popOverlay,{closeOverlay();requestTab(AppTab.Cart)},::openProduct)
                                     }else OrderDetailScreen(
                                         orderId = overlay.removePrefix("order:"),
                                         cartState = cart,
@@ -1056,7 +1085,6 @@ private fun VelnoxNavHost(
                     }
                 }
             }
-        }
 
         val activeNotice = session.notice
         // Do not display "session_unverified" (offline) to customers; it runs and retries silently in background
@@ -1075,6 +1103,7 @@ private fun VelnoxNavHost(
         ) {
             VelnoxSplashScreen()
         }
+    }
     }
     }
 }
@@ -1373,7 +1402,10 @@ private fun TabContent(
 
         AppTab.Orders -> if(BuildConfig.PRIMARY_MARKETPLACE_MODE){
             val owner=sessionState.user?.takeIf{it.accountType=="marketplace"}?.id
-            if(owner!=null)PrimaryOrdersReadScreen(owner,{onOpenOverlay("order:$it")},{onOpenTab(AppTab.Home)})
+            if(owner!=null)PrimaryOrdersReadScreen(
+                owner, {onOpenOverlay("order:$it")}, {onOpenTab(AppTab.Home)},
+                initialFilter = OrdersFilter.entries.firstOrNull { it.name == activeOrdersFilter } ?: OrdersFilter.All,
+            )
         }else OrdersScreen(
             onOpenOrder = { onOpenOverlay("order:$it") },
             onBrowseProducts = { onOpenTab(AppTab.Home) },
@@ -1411,7 +1443,7 @@ private fun TabContent(
                     onOpenSettings = { onOpenOverlay("settings") },
                     onOpenEditProfile = { onOpenOverlay(SettingsPage.EditProfile.key) },
                     onOpenAddresses = { onOpenOverlay(SettingsPage.Addresses.key) },
-                    onOpenOrders = { onOpenTab(AppTab.Orders) },
+                    onOpenOrders = { onSelectOrdersFilter(OrdersFilter.All) },
                     onOpenWishlist = { onOpenOverlay("wishlist") },
                     onOpenMessages = { onOpenOverlay("messages") },
                     onOpenHelpCenter = { onOpenOverlay(SettingsPage.HelpCenter.key) },

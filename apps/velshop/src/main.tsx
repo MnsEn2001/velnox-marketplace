@@ -80,7 +80,7 @@ const ShopPrimaryCheckoutReturn = lazy(() => import("@/pages/ShopPrimaryCheckout
 const ShopCheckoutSuccess = lazy(() => import("@/pages/ShopCheckoutSuccess"));
 const ShopCheckoutCancel = lazy(() => import("@/pages/ShopCheckoutCancel"));
 const PrimaryBuyerOrders=lazy(()=>import("@/pages/PrimaryBuyerOrders"));
-function BuyerOrderSurface({children,detail=false}:{children:React.ReactNode;detail?:boolean}){const {user,isLoading}=useAuth();return isLoading?null:user?.accountType==="marketplace"?<PrimaryBuyerOrders detail={detail}/>:children;}
+function BuyerOrderSurface({children,detail=false,mode="detail"}:{children:React.ReactNode;detail?:boolean;mode?:"detail"|"tracking"|"payment"}){const {user,isLoading}=useAuth();return isLoading?null:user?.accountType==="marketplace"?<PrimaryBuyerOrders detail={detail} mode={mode}/>:children;}
 const MyOrders = lazy(() => import("@/pages/MyOrders"));
 const ShopOrderDetail = lazy(() => import("@/pages/ShopOrderDetail"));
 const ShopTracking = lazy(() => import("@/pages/ShopTracking"));
@@ -157,7 +157,7 @@ createRoot(document.getElementById("root")!).render(
             path="/orders/:orderId/tracking"
             element={
               <RequireAuth>
-                <BuyerOrderSurface detail><ShopTracking /></BuyerOrderSurface>
+                <BuyerOrderSurface detail mode="tracking"><ShopTracking /></BuyerOrderSurface>
               </RequireAuth>
             }
           />
@@ -165,7 +165,7 @@ createRoot(document.getElementById("root")!).render(
             path="/orders/:orderId/pay"
             element={
               <RequireAuth>
-                <BuyerOrderSurface detail><ShopPaymentQr /></BuyerOrderSurface>
+                <BuyerOrderSurface detail mode="payment"><ShopPaymentQr /></BuyerOrderSurface>
               </RequireAuth>
             }
           />

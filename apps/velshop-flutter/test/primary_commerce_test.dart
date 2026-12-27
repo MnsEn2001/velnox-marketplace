@@ -57,7 +57,7 @@ void main() {
           'ownerId': owner, 'testOnly': false,
           'items': cartReads == 1 ? [
             {'id': other, 'productName': 'Before delivery', 'quantity': 1,
-              'availableStock': 3, 'priceSnapshot': 12.34},
+              'availableStock': 3, 'priceSnapshot': 12.34, 'eligible': true},
           ] : [],
         };
       }
@@ -68,6 +68,7 @@ void main() {
         home: PrimaryCommerceScreen(addresses: false, ownerId: owner)));
     await tester.pumpAndSettle();
     expect(find.text('Before delivery'), findsOneWidget);
+    await tester.ensureVisible(find.text('เลือกขนส่ง'));
     await tester.tap(find.text('เลือกขนส่ง'));
     await tester.pumpAndSettle();
     await tester.pageBack();
@@ -75,6 +76,44 @@ void main() {
     expect(cartReads, 2);
     expect(find.text('Before delivery'), findsNothing);
     expect(find.text('ยังไม่มีข้อมูล'), findsOneWidget);
+  });
+  testWidgets('narrow cart only allows explicitly selected eligible rows',
+      (tester) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(320, 640);
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    const unavailable = '33333333-3333-4333-8333-333333333333';
+    messenger.setMockMethodCallHandler(MobileAuth.channel, (call) async {
+      final args = Map<String, dynamic>.from(call.arguments as Map);
+      expect(args['ownerId'], owner);
+      expect(args['operation'], 'cart');
+      return {
+        'ownerId': owner, 'testOnly': false, 'items': [
+          {'id': other, 'productName': 'Eligible product', 'quantity': 1,
+            'availableStock': 3, 'priceSnapshot': 100, 'eligible': true},
+          {'id': unavailable, 'productName': 'Unavailable product',
+            'quantity': 1, 'availableStock': 0, 'priceSnapshot': 20, 'eligible': false},
+        ]
+      };
+    });
+    await tester.pumpWidget(MaterialApp(
+      builder: (context, child) => MediaQuery(
+          data: MediaQuery.of(context).copyWith(textScaler: const TextScaler.linear(2)), child: child!),
+      home: const PrimaryCommerceScreen(addresses: false, ownerId: owner),
+    ));
+    await tester.pumpAndSettle();
+    final list = find.byKey(const ValueKey('primary-commerce-list'));
+    final scroll = find.descendant(of: list, matching: find.byType(Scrollable));
+    await tester.scrollUntilVisible(find.text('Eligible product'), 140, scrollable: scroll);
+    final check = find.byWidgetPredicate((w) => w is Checkbox && w.semanticLabel == 'เลือก Eligible product');
+    expect(tester.widget<Checkbox>(check).value, isTrue);
+    await tester.tap(check);
+    await tester.pumpAndSettle();
+    await tester.scrollUntilVisible(find.text('เลือกขนส่ง'), 150, scrollable: scroll);
+    expect(tester.widget<FilledButton>(find.widgetWithText(FilledButton, 'เลือกขนส่ง')).onPressed, isNull);
+    expect(find.text('เลือก 0 รายการจาก 2 รายการ'), findsOneWidget);
+    expect(tester.takeException(), isNull);
   });
   test('sandbox response rejected', () async {
     messenger.setMockMethodCallHandler(MobileAuth.channel,
@@ -144,10 +183,11 @@ void main() {
         'testOnly': false,
         'items': [
           {
-            'id': 'a',
+            'id': other,
             'productName': 'Original customer',
             'quantity': 1,
             'availableStock': 3,
+            'eligible': true,
             'priceSnapshot': 12.34
           }
         ]
@@ -176,10 +216,11 @@ void main() {
         'testOnly': false,
         'items': [
           {
-            'id': 'a',
+            'id': other,
             'productName': 'Product',
             'quantity': qty,
             'availableStock': 3,
+            'eligible': true,
             'priceSnapshot': 12.34
           }
         ]

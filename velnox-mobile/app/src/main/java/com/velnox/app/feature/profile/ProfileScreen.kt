@@ -409,6 +409,33 @@ fun ProfileScreen(
                     onOpenOrdersWithFilter = onOpenOrdersWithFilter,
                 )
             }
+            if (primary) item {
+                // The primary endpoint returns paginated rows, not global counts.
+                // Provide actual shortcuts without inventing totals from legacy state.
+                SectionCard(title = stringResource(R.string.profile_orders)) {
+                    SettingRow(icon = VelnoxIcons.Package, title = stringResource(R.string.profile_orders_view_all), onClick = onOpenOrders)
+                    val filters = listOf(
+                        Triple(OrdersFilter.Pending, R.string.profile_shortcut_to_pay, VelnoxIcons.Wallet),
+                        Triple(OrdersFilter.Processing, R.string.profile_shortcut_to_ship, VelnoxIcons.Package),
+                        Triple(OrdersFilter.Shipping, R.string.profile_shortcut_to_receive, VelnoxIcons.Truck),
+                        Triple(OrdersFilter.Completed, R.string.orders_tab_completed, VelnoxIcons.Star),
+                        Triple(OrdersFilter.Cancelled, R.string.orders_tab_cancelled, VelnoxIcons.RotateCcw),
+                    )
+                    filters.forEach { (filter, label, icon) ->
+                        CardDivider()
+                        SettingRow(icon = icon, title = stringResource(label), onClick = {
+                            onOpenOrdersWithFilter?.invoke(filter) ?: onOpenOrders()
+                        })
+                    }
+                }
+            }
+            if (primary) item {
+                SectionCard {
+                    SettingRow(icon = VelnoxIcons.Heart, title = stringResource(R.string.profile_stats_wishlist), onClick = onOpenWishlist)
+                    CardDivider()
+                    SettingRow(icon = VelnoxIcons.MessageCircle, title = stringResource(R.string.profile_stats_messages), onClick = onOpenMessages)
+                }
+            }
 
             item {
                 val addressCount = AddressBookState.addresses.size
