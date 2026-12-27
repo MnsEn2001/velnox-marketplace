@@ -375,12 +375,12 @@ export default function CenterPortal() {
           <span className="inline-flex items-center gap-1.5 rounded-squircle-xs bg-accent px-2.5 py-1 text-xs font-medium text-emerald-800"><Check className="size-3.5"/>{tr("ยืนยันเซสชันจริงแล้ว","Live session verified")}</span>
         </div>
         {error&&<p role="alert" className="mb-4 rounded-squircle bg-red-50 px-4 py-3 text-sm text-red-700">{error}</p>}
-        {currentKey==="overview"&&available.length>1&&<section className="mb-6" aria-label={tr("ไปยังงานที่ได้รับสิทธิ์","Available workflows")}>
+        {currentKey==="overview"&&available.length>1&&<section className="hidden lg:block mb-6" aria-label={tr("ไปยังงานที่ได้รับสิทธิ์","Available workflows")}>
           <h2 className="mb-3 text-base font-semibold">{tr("ไปยังงานที่ได้รับสิทธิ์","Available workflows")}</h2>
           <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">{available.filter(section=>section.id!=="overview").map(section=><button key={section.id} type="button" onClick={()=>selectSection(section.id)} className="flex gap-3 min-h-24 min-w-0 rounded-squircle border bg-white p-4 text-left hover:border-emerald-300 hover:shadow-soft focus-visible:outline-brand focus-visible:outline-2"><span className="grid size-10 shrink-0 place-items-center rounded-squircle bg-accent"><section.icon className="size-5 text-brand-strong"/></span><span className="min-w-0 flex-1"><span className="block text-sm font-semibold">{section.title[thai?0:1]}</span><span className="mt-1 block text-xs leading-5 text-slate-500">{section.description[thai?0:1]}</span></span><ArrowRight className="size-4 shrink-0 text-slate-400"/></button>)}</div>
         </section>}
         <div id={currentKey?"center-"+currentKey:"center-account"} tabIndex={-1} className="scroll-mt-36 sm:scroll-mt-[88px] min-w-0 focus-visible:outline-brand focus-visible:outline-2">
-          {currentKey==="overview"&&<CenterQaOverviewPanel {...panelProps} primary={status.primary} key={actor.id+":"+overviewRevision}/>}
+          {currentKey==="overview"&&<CenterQaOverviewPanel {...panelProps} primary={status.primary} onProductReview={available.some(section=>section.id==="product-review")?()=>selectSection("product-review"):undefined} key={actor.id+":"+overviewRevision}/>}
           {currentKey==="customer-support"&&<CenterCustomerSupportPanel {...panelProps} key={actor.id}/>}
           {currentKey==="order-support"&&<CenterPrimaryOrderSupport {...panelProps} key={actor.id}/>}
           {currentKey==="carrier-tariffs"&&<CenterPrimaryCarrierTariffs {...panelProps} key={actor.id}/>}

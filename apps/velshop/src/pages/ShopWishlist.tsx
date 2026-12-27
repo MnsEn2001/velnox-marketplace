@@ -7,7 +7,7 @@ import { Button } from "@velnox/shared/components/ui/button";
 import { Skeleton } from "@velnox/shared/components/ui/skeleton";
 import { useCart } from "@/lib/cart";
 import { formatBaht } from "@velnox/shared/lib/commerce";
-import { Heart, ImageOff, Loader2, Plus, ShoppingBag, Star, Trash2 } from "lucide-react";
+import { Heart, ImageOff, Loader2, Plus, Search, ShoppingBag, Star, Trash2 } from "lucide-react";
 import { useCallback, useState } from "react";
 import { Link, useNavigate } from "react-router";
 import { toast } from "@velnox/shared/lib/flash-toast";
@@ -19,6 +19,16 @@ export default function ShopWishlist() {
 
   const wishlist=useWishlist();
   const items=wishlist.rows,error=wishlist.error,busyId=wishlist.busyId,load=wishlist.retry;
+  const [query,setQuery]=useState("");
+  const [availability,setAvailability]=useState("all");
+  const [sort,setSort]=useState("saved");
+  const th=lang==="th";
+  const inStock=(row:WishlistRow)=>!row.unavailable&&(wishlist.primary?row.inStock===true:(row.availableStock??0)>0);
+  const filtered=(items??[]).filter(row=>
+    (!query.trim()||[row.productName,row.shopName??"",row.unavailable?(th?"สินค้าไม่พร้อมใช้งาน":"Product unavailable"):""].some(v=>v.toLocaleLowerCase().includes(query.trim().toLocaleLowerCase())))&&
+    (availability==="all"||(availability==="inStock"?inStock(row):availability==="outOfStock"?!row.unavailable&&!inStock(row):row.unavailable))
+  ).sort((a,b)=>sort==="saved"?0: a.unavailable!==b.unavailable?(a.unavailable?1:-1): sort==="priceAsc"?a.price-b.price:b.price-a.price);
+  const resetFilters=()=>{setQuery("");setAvailability("all");setSort("saved");};
   const [failedImages, setFailedImages] = useState<Set<string>>(new Set());
 
   const handleImageError = useCallback((url: string) => {
@@ -68,7 +78,7 @@ export default function ShopWishlist() {
   };
 
   const gridClass =
-    "mt-8 grid grid-cols-2 gap-3 sm:grid-cols-3 sm:gap-4 lg:grid-cols-4 xl:grid-cols-5";
+    "mt-6 grid grid-cols-1 gap-3 min-[380px]:grid-cols-2 sm:grid-cols-3 sm:gap-4 lg:grid-cols-4 xl:grid-cols-5";
 
   return (
     <div className="min-h-screen bg-background text-slate-900">
@@ -85,6 +95,14 @@ export default function ShopWishlist() {
           {wishlist.primary&&items&&!wishlist.writable&&<p role="status" className="mt-2 text-sm text-slate-600">{lang==="th"?"ดูรายการที่บันทึกไว้ได้ แต่ยังไม่เปิดแก้ไข":"Saved items are available to view; editing is not enabled."}</p>}
         </div>
 
+        {!!items?.length&&<section aria-label={th?"ตัวกรองรายการโปรด":"Wishlist filters"} className="mt-5 rounded-xl border border-slate-200 bg-white p-3 sm:p-4">
+          <div className="grid gap-3 sm:grid-cols-[1fr_11rem_11rem]">
+            <label className="text-sm font-medium text-slate-700">{th?"ค้นหาสินค้าหรือร้านค้า":"Search products or shops"}<span className="relative mt-1 block"><Search aria-hidden="true" className="pointer-events-none absolute left-3 top-3.5 size-4 text-slate-400"/><input type="search" value={query} onChange={e=>setQuery(e.target.value)} className="h-11 w-full rounded-md border border-slate-200 bg-background pl-9 pr-3"/></span></label>
+            <label className="text-sm font-medium text-slate-700">{th?"สถานะสินค้า":"Availability"}<select className="mt-1 h-11 w-full rounded-md border border-slate-200 bg-background px-3" value={availability} onChange={e=>setAvailability(e.target.value)}><option value="all">{th?"ทั้งหมด":"All items"}</option><option value="inStock">{th?"มีสินค้า":"In stock"}</option><option value="outOfStock">{th?"สินค้าหมด":"Out of stock"}</option><option value="unavailable">{th?"ไม่พร้อมใช้งาน":"Unavailable"}</option></select></label>
+            <label className="text-sm font-medium text-slate-700">{th?"เรียงลำดับ":"Sort by"}<select className="mt-1 h-11 w-full rounded-md border border-slate-200 bg-background px-3" value={sort} onChange={e=>setSort(e.target.value)}><option value="saved">{th?"ลำดับที่บันทึก":"Saved order"}</option><option value="priceAsc">{th?"ราคาต่ำไปสูง":"Price low to high"}</option><option value="priceDesc">{th?"ราคาสูงไปต่ำ":"Price high to low"}</option></select></label>
+          </div>
+          <div className="mt-3 flex flex-wrap items-center justify-between gap-2"><p role="status" className="text-sm text-slate-500">{th?`แสดง ${filtered.length} จาก ${items.length} รายการ`:`Showing ${filtered.length} of ${items.length} items`}</p>{(query||availability!=="all"||sort!=="saved")&&<Button variant="ghost" className="min-h-11" onClick={resetFilters}>{th?"ล้างตัวกรอง":"Reset filters"}</Button>}</div>
+        </section>}
         {items === null && !error ? (
           <div className={gridClass}>
             {Array.from({ length: 8 }).map((_, i) => (
@@ -123,14 +141,16 @@ export default function ShopWishlist() {
               </Link>
             </Button>
           </div>
+        ) : filtered.length===0 ? (
+          <div className="mt-6 rounded-xl border border-dashed border-slate-300 bg-white p-8 text-center"><p className="text-sm text-slate-600">{th?"ไม่พบสินค้าที่ตรงกับตัวกรอง":"No saved items match these filters."}</p><Button variant="outline" className="mt-3 min-h-11" onClick={resetFilters}>{th?"แสดงทั้งหมด":"Show all"}</Button></div>
         ) : (
           <div className={gridClass}>
-            {items!.map((row) => {
+            {filtered.map((row) => {
               if(row.unavailable)return (
                 <div key={row.id} className="flex flex-col justify-between rounded-xl border border-slate-200 bg-white p-3">
                   <span className="flex aspect-square items-center justify-center bg-slate-50"><ImageOff className="size-7 text-slate-300"/></span>
                   <p className="mt-2 text-sm font-medium">{lang==="th"?"สินค้าไม่พร้อมใช้งาน":"Product unavailable"}</p>
-                  <Button variant="ghost" size="icon" className="mt-2 size-7 text-slate-500" disabled={!!busyId||!wishlist.writable} aria-label={lang==="th"?"ลบสินค้าที่ไม่พร้อมใช้งาน":"Remove unavailable item"} onClick={()=>void handleRemove(row)}><Trash2 className="size-4"/></Button>
+                  <Button variant="ghost" size="icon" className="mt-2 size-11 text-slate-500" disabled={!!busyId||!wishlist.writable} aria-label={lang==="th"?"ลบสินค้าที่ไม่พร้อมใช้งาน":"Remove unavailable item"} onClick={()=>void handleRemove(row)}><Trash2 className="size-4"/></Button>
                 </div>
               );
               const imageUrl = row.productImageUrl && !failedImages.has(row.productImageUrl)
@@ -193,7 +213,7 @@ export default function ShopWishlist() {
                       )}
                     </div>
 
-                    <div className="mt-2 flex items-center justify-between gap-2 border-t border-slate-100 pt-2.5">
+                    <div className="mt-2 flex flex-wrap items-center justify-between gap-2 border-t border-slate-100 pt-2.5">
                       <p className="text-sm font-bold tabular-nums tracking-tight text-slate-900">
                         {row.priceSatang!==undefined?exactWishlistPrice(row.priceSatang):formatBaht(row.price)}
                         {row.unit && (
@@ -204,7 +224,7 @@ export default function ShopWishlist() {
                         <Button
                           variant="ghost"
                           size="icon"
-                          className="size-7 rounded-sm text-slate-400 hover:bg-rose-50 hover:text-rose-500"
+                          className="size-11 rounded-sm text-slate-400 hover:bg-rose-50 hover:text-rose-500"
                           onClick={() => void handleRemove(row)}
                           disabled={!!busyId||!wishlist.writable}
                           aria-label={t("wishlist.ariaRemove", { name: row.productName })}
@@ -217,7 +237,7 @@ export default function ShopWishlist() {
                         </Button>
                         <Button
                           size="icon"
-                          className="size-7 rounded-sm bg-slate-900 text-white hover:bg-slate-800"
+                          className="size-11 rounded-sm bg-slate-900 text-white hover:bg-slate-800"
                           disabled={outOfStock}
                           onClick={() => handleAdd(row)}
                           aria-label={
