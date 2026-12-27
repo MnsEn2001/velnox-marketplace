@@ -11,9 +11,16 @@ import {useLanguage} from "@velnox/shared/lib/i18n";
 import {formatBaht} from "@velnox/shared/lib/commerce";
 import PrimarySellerProductGallery from "./PrimarySellerProductGallery";
 import PrimarySellerFulfillment from "./PrimarySellerFulfillment";
-import {Store,Plus,Package,Image,ImageOff,Search,Eye,Pencil,Loader2,List,Trash2,Boxes,RefreshCw} from "lucide-react";
+import {Store,Plus,Package,Image,ImageOff,Search,Eye,Pencil,Loader2,List,Trash2,Boxes,RefreshCw,Download,ChevronLeft,ChevronRight} from "lucide-react";
 import {primarySellerRequest,primarySession,categoryList,productList,product,dataOf,draftPayload,variantPayload,integer,type Category,type Product,type VariantInput} from "@/lib/primary-seller-products";
 type Session=NonNullable<ReturnType<typeof primarySession>>;
+const PAGE_SIZE=20;
+// Quote all text fields and block spreadsheet formula interpretation, including leading whitespace.
+function csvCell(value:string|number){const raw=String(value);const safe=typeof value==="string"&&/^[\s\uFEFF]*[=+@-]|^[\t\r\n]/.test(raw)?"'"+raw:raw;return '"'+safe.replace(/"/g,'""')+'"';}
+function inventoryCsv(rows:Product[],categories:Category[],th:boolean){
+ const headers=th?["รหัสสินค้า","ชื่อสินค้า","หมวดหมู่","สถานะ","ราคา (บาท)","สต็อกทั้งหมด","สำรอง","คงเหลือ"]:["Product ID","Name","Category","Status","Price (THB)","Total","Reserved","Available"];
+ return "\uFEFF"+[headers,...rows.map(p=>[p.id,p.name,categories.find(c=>c.id===p.categoryId)?.[th?"nameTh":"name"]||p.categorySlug,p.status,p.price,p.inventory.quantity,p.inventory.reservedQuantity,p.inventory.available])].map(row=>row.map(csvCell).join(",")).join("\r\n")+"\r\n";
+}
 const blank={categoryId:"",name:"",description:"",priceBaht:"",originalPriceBaht:"",totalQuantity:"0"};
 export default function PrimarySellerProducts({inventory=false}:{inventory?:boolean}){
  const {t,lang}=useLanguage(),th=lang==="th",txt=(a:string,b:string)=>th?a:b;
@@ -25,8 +32,11 @@ export default function PrimarySellerProducts({inventory=false}:{inventory?:bool
  const [gallery,setGallery]=useState<Product|null>(null);
  const [logistics,setLogistics]=useState<{product:Product|null}|null>(null);
  const lock=useRef(false);
+ const [page,setPage]=useState(1),[exporting,setExporting]=useState(false);
+ const mounted=useRef(true),exportLock=useRef(false),snapshotVersion=useRef(0);
+ useEffect(()=>{mounted.current=true;return()=>{mounted.current=false;snapshotVersion.current++}},[]);
  const unavailable=()=>txt("ระบบจัดการสินค้ายังไม่พร้อม กรุณาลองใหม่","Product management unavailable. Please try again.");
- const expired=()=>{setSession(null);setProducts(null);setCategories(null);setForm(null);setEditing(null);setVariantForm(null);setStock(null);setReview(null);setGallery(null);setLogistics(null);setDetail(null);navigate("/auth?marketplace=1",{replace:true})};
+ const expired=()=>{snapshotVersion.current++;setSession(null);setProducts(null);setCategories(null);setForm(null);setEditing(null);setVariantForm(null);setStock(null);setReview(null);setGallery(null);setLogistics(null);setDetail(null);navigate("/auth?marketplace=1",{replace:true})};
  function msg(code:string){return ({
   DRAFT_LIMIT:txt("ถึงขีดจำกัดสินค้าฉบับร่าง","Draft limit reached."),
   PRODUCT_NOT_EDITABLE:txt("สถานะสินค้านี้ไม่สามารถแก้ไขได้","This product status cannot be changed."),
@@ -38,31 +48,35 @@ export default function PrimarySellerProducts({inventory=false}:{inventory?:bool
   NOT_FOUND:txt("ไม่พบสินค้าที่สามารถจัดการได้","Product not found or unavailable."),
  })[code]??unavailable();}
  async function load(signal?:AbortSignal){
-  setLoading(true);setError("");setProducts(null);setCategories(null);
+  const version=++snapshotVersion.current;setLoading(true);setError("");setProducts(null);setCategories(null);
   try{
    const me=await primarySellerRequest("me","GET",undefined,signal);
-   if(signal?.aborted)return;
+   if(signal?.aborted||!mounted.current||version!==snapshotVersion.current)return;
    if(me.status===401){expired();return;}
    const current=me.ok?primarySession(me.payload):null;
    if(!current){setSession(null);setError(unavailable());return;}
    setSession(current);
    const [c,p]=await Promise.all([primarySellerRequest("categories","GET",undefined,signal,current.shop.id),primarySellerRequest("products","GET",undefined,signal,current.shop.id)]);
-   if(signal?.aborted)return;if(c.status===401||p.status===401){expired();return;}
+   if(signal?.aborted||!mounted.current||version!==snapshotVersion.current)return;if(c.status===401||p.status===401){expired();return;}
    const cats=c.ok?categoryList(c.payload):null,items=p.ok?productList(p.payload):null;
    if(!cats||!items||items.some(item=>item.shopId!==current.shop.id)){setError(unavailable());return;}
+   const latest=await primarySellerRequest("me","GET",undefined,signal);
+   if(signal?.aborted||!mounted.current||version!==snapshotVersion.current)return;
+   if(latest.status===401){expired();return;}
+   if(!latest.ok||primarySession(latest.payload)?.shop.id!==current.shop.id){expired();return;}
    setCategories(cats);setProducts(items);
-  }catch{if(!signal?.aborted)setError(unavailable());}
-  finally{if(!signal?.aborted)setLoading(false);}
+  }catch{if(!signal?.aborted&&mounted.current&&version===snapshotVersion.current)setError(unavailable());}
+  finally{if(!signal?.aborted&&mounted.current&&version===snapshotVersion.current)setLoading(false);}
  }
  useEffect(()=>{const c=new AbortController();void load(c.signal);return()=>c.abort()},[]);
  async function mutate(path:string,method:"POST"|"PATCH",body:Record<string,unknown>|undefined,expectedId:string|null,expectedStatus?:string){
-  if(lock.current||!session||!products||!categories)return;lock.current=true;setBusy(true);setError("");setNotice("");
+  if(lock.current||exportLock.current||!session||!products||!categories)return;lock.current=true;setBusy(true);setError("");setNotice("");
   try{
    const response=await primarySellerRequest(path,method,body,undefined,session.shop.id);
    if(response.status===401){expired();return;}
    const item=response.ok?product(dataOf(response.payload)):null;
    if(!item||item.shopId!==session.shop.id||(expectedId&&item.id!==expectedId)||(expectedStatus&&item.status!==expectedStatus)){setError(msg(response.code));return;}
-   setProducts(previous=>previous?.some(p=>p.id===item.id)?previous.map(p=>p.id===item.id?item:p):[item,...(previous??[])]);
+   snapshotVersion.current++;setProducts(previous=>previous?.some(p=>p.id===item.id)?previous.map(p=>p.id===item.id?item:p):[item,...(previous??[])]);
    setForm(null);setEditing(null);setVariantForm(null);setStock(null);setReview(null);
    if(expectedId===null&&item.status==="draft")setGallery(item);
    setNotice(expectedStatus==="pending_review"?txt("ส่งตรวจสอบแล้ว ยังไม่ได้เผยแพร่","Submitted for review; not published."):txt("บันทึกข้อมูลสินค้าแล้ว","Product saved."));
@@ -73,6 +87,22 @@ export default function PrimarySellerProducts({inventory=false}:{inventory?:bool
  if(sort==="stock")shown.sort((a,b)=>a.inventory.available-b.inventory.available);
  if(sort==="name")shown.sort((a,b)=>a.name.localeCompare(b.name,lang));
  if(sort==="price")shown.sort((a,b)=>a.price-b.price);
+ const pages=Math.max(1,Math.ceil(shown.length/PAGE_SIZE)),currentPage=Math.min(page,pages),visible=shown.slice((currentPage-1)*PAGE_SIZE,currentPage*PAGE_SIZE);
+ useEffect(()=>{setPage(1)},[query,filter,stockFilter,categoryFilter,sort]);
+ useEffect(()=>{setFilter(params.get("status")==="pending_review"?"pending_review":"all");setStockFilter(params.get("stock")==="low"?"low":"all")},[params]);
+ async function downloadInventory(){
+  if(exportLock.current||lock.current||!session||!products||!categories||!shown.length||loading)return;
+  exportLock.current=true;setExporting(true);setError("");const owner=session.shop.id,version=snapshotVersion.current;
+  try{
+   const me=await primarySellerRequest("me");
+   if(!mounted.current||version!==snapshotVersion.current)return;
+   if(me.status===401){expired();return;}
+   if(!me.ok||primarySession(me.payload)?.shop.id!==owner||shown.some(p=>p.shopId!==owner)){expired();return;}
+   const csv=inventoryCsv(shown,categories,th);const url=URL.createObjectURL(new Blob([csv],{type:"text/csv;charset=utf-8"}));
+   const a=document.createElement("a");a.href=url;a.download="velnox-inventory-"+new Date().toISOString().slice(0,10)+".csv";document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),1000);
+   setNotice(txt("ดาวน์โหลดรายการที่กรองแล้ว","Filtered inventory downloaded."));
+  }catch{if(mounted.current&&version===snapshotVersion.current)setError(unavailable())}finally{exportLock.current=false;if(mounted.current)setExporting(false)}
+ }
  const counts=products?[
  {label:txt("สินค้าในรายการ","Catalog snapshot"),value:products.length},
  {label:txt("คงเหลือ (ชิ้น)","Available units"),value:products.reduce((a,p)=>a+p.inventory.available,0)},
@@ -84,7 +114,7 @@ export default function PrimarySellerProducts({inventory=false}:{inventory?:bool
  const status=(p:Product)=><Badge variant="outline">{stateLabel(p.status)}</Badge>;
  const identity=(p:Product)=><div className="flex gap-3 items-center min-w-0"><span className="flex size-11 shrink-0 items-center justify-center rounded-md bg-slate-100"><ImageOff className="size-4 text-slate-300"/></span><div className="min-w-0"><p className="truncate text-sm font-semibold">{p.name}</p><p className="truncate text-xs text-slate-500">{categories?.find(c=>c.id===p.categoryId)?.[th?"nameTh":"name"]||p.categorySlug}</p></div></div>;
  return <div className="primary-seller-page min-h-screen bg-background text-slate-900"><PrimarySellerHeader/>
- <main className="mx-auto w-full max-w-6xl px-4 py-6 sm:px-6 sm:py-8"><div className="mb-5 flex flex-wrap items-start justify-between gap-3"><div><p className="mb-1 flex items-center gap-1.5 text-xs font-semibold text-brand-deep">{inventory?<Boxes className="size-4"/>:<Package className="size-4"/>}{txt("การจัดการร้านค้า","SHOP OPERATIONS")}</p><h1 className="text-2xl font-bold">{inventory?txt("คลังสินค้า","Inventory"):txt("จัดการสินค้า","Product management")}</h1><p className="mt-1 text-sm text-slate-500">{inventory?txt("ตรวจสอบจำนวนคงเหลือและสต็อกที่สำรองไว้","Review availability and reserved stock"):txt("จัดการฉบับร่าง รายการขาย และข้อมูลสินค้า","Manage drafts, listings and product details")}</p></div><Button className="min-h-11" variant="outline" disabled={loading||busy} onClick={()=>void load()}><RefreshCw className="size-4"/>{txt("รีเฟรชข้อมูล","Refresh data")}</Button></div>
+ <main className="mx-auto w-full max-w-6xl px-4 py-6 sm:px-6 sm:py-8"><div className="mb-5 flex flex-wrap items-start justify-between gap-3"><div><p className="mb-1 flex items-center gap-1.5 text-xs font-semibold text-brand-deep">{inventory?<Boxes className="size-4"/>:<Package className="size-4"/>}{txt("การจัดการร้านค้า","SHOP OPERATIONS")}</p><h1 className="text-2xl font-bold">{inventory?txt("คลังสินค้า","Inventory"):txt("จัดการสินค้า","Product management")}</h1><p className="mt-1 text-sm text-slate-500">{inventory?txt("ตรวจสอบจำนวนคงเหลือและสต็อกที่สำรองไว้","Review availability and reserved stock"):txt("จัดการฉบับร่าง รายการขาย และข้อมูลสินค้า","Manage drafts, listings and product details")}</p></div><Button className="min-h-11" variant="outline" disabled={loading||busy||exporting} onClick={()=>void load()}><RefreshCw className="size-4"/>{txt("รีเฟรชข้อมูล","Refresh data")}</Button></div>
  {session&&<div className="rounded-xl border bg-white p-4"><Button className="mb-2 w-full gap-1.5 sm:float-right sm:mb-0 sm:ml-3 sm:w-auto" variant="outline" disabled={session.shop.verificationStatus!=="verified"} onClick={()=>setLogistics({product:null})}><Store className="size-4"/>{txt("ต้นทางจัดส่ง","Dispatch origin")}</Button><p className="font-semibold break-words">{session.shop.name}</p><p className="text-xs text-slate-500">{txt("ร้านค้า Velnox ระบบหลัก การชำระเงินยังทดสอบเท่านั้น","Primary marketplace shop; payments remain in test mode.")}</p><p className="text-xs text-slate-500">{txt("สถานะการยืนยันร้านค้า","Shop verification")}: {({verified:txt("ยืนยันแล้ว","Verified"),pending:txt("รอตรวจสอบ","Pending review"),unverified:txt("ยังไม่ยืนยัน","Unverified"),rejected:txt("ไม่ผ่านการยืนยัน","Not verified")} as Record<string,string>)[session.shop.verificationStatus??""]??txt("ไม่ทราบสถานะ","Unknown")}</p></div>}
  {counts&&<div aria-label={txt("สรุปคลังสินค้า","Inventory summary")} className="mt-4 grid grid-cols-2 gap-3 xl:grid-cols-4">{counts.map(({label,value})=><div key={label} className="rounded-squircle-lg border bg-white p-4"><p className="text-sm text-slate-500">{label}</p><p className="mt-2 text-2xl font-bold tabular-nums">{value.toLocaleString(lang)}</p></div>)}</div>}
  <section className="mt-6" aria-labelledby="shop-products-title"><div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between"><div className="flex gap-2 items-center"><h2 id="shop-products-title" className="text-lg font-semibold">{inventory?txt("รายการคลังสินค้า","Inventory records"):t("sellerDash.shop.productsTitle")}</h2>{products&&<span className="rounded-full bg-slate-100 px-2 py-0.5 text-xs">{products.length}</span>}</div><div className="flex min-w-0 gap-2 items-center"><div className="relative min-w-0 flex-1"><Search className="absolute left-3 top-1/2 size-4 -translate-y-1/2 text-slate-500"/><Input value={query} onChange={e=>setQuery(e.target.value)} className="h-11 pl-9" placeholder={t("sellerDash.shop.searchPlaceholder")} aria-label={t("sellerDash.shop.searchAria")}/></div><Button className="h-11 gap-1.5" disabled={loading||busy||!products||!categories?.length} onClick={()=>{setEditing(null);setForm({...blank});setError("")}}><Plus className="size-4"/>{t("sellerDash.shop.ctaAddProduct")}</Button></div></div>
@@ -92,12 +122,13 @@ export default function PrimarySellerProducts({inventory=false}:{inventory?:bool
  <label className="grid gap-1 text-xs font-medium text-slate-600">{txt("หมวดหมู่","Category")}<select className="h-11 min-w-0 rounded-squircle border bg-white px-3 text-sm" value={categoryFilter} onChange={e=>setCategoryFilter(e.target.value)}><option value="all">{txt("ทุกหมวดหมู่","All categories")}</option>{categories?.map(c=><option key={c.id} value={c.id}>{th?c.nameTh||c.name:c.name}</option>)}</select></label>
  <label className="grid gap-1 text-xs font-medium text-slate-600">{txt("สถานะสต็อก","Stock availability")}<select className="h-11 min-w-0 rounded-squircle border bg-white px-3 text-sm" value={stockFilter} onChange={e=>setStockFilter(e.target.value)}><option value="all">{txt("ทุกสถานะสต็อก","All stock")}</option><option value="low">{txt("สต็อกต่ำ / หมด (≤5)","Low / out (≤5)")}</option><option value="empty">{txt("สินค้าหมด","Out of stock")}</option><option value="reserved">{txt("มีสต็อกสำรอง","Has reserved stock")}</option></select></label>
  <label className="grid gap-1 text-xs font-medium text-slate-600">{txt("เรียงลำดับ","Sort by")}<select className="h-11 min-w-0 rounded-squircle border bg-white px-3 text-sm" value={sort} onChange={e=>setSort(e.target.value)}><option value="default">{txt("ลำดับจากระบบ","Server order")}</option><option value="stock">{txt("สต็อกน้อยก่อน","Lowest stock")}</option><option value="name">{txt("ชื่อสินค้า","Product name")}</option><option value="price">{txt("ราคาต่ำก่อน","Lowest price")}</option></select></label>
- </div><div className="flex gap-1.5 overflow-x-auto pb-1">{filterItems.map(k=><button key={k} aria-pressed={filter===k} onClick={()=>setFilter(k)} className={`inline-flex min-h-11 shrink-0 rounded-squircle-sm border px-3 py-1.5 items-center text-xs font-medium ${filter===k?"border-brand bg-brand text-white":"border-slate-200 bg-white text-slate-600"}`}>{k==="all"?txt("ทั้งหมด","All"):stateLabel(k)}</button>)}</div><div className="flex flex-wrap items-center justify-between gap-2"><p className="text-xs text-slate-500">{products?txt("แสดง","Showing")+" "+shown.length+" / "+products.length:txt("กำลังโหลดรายการ","Loading records")}</p><Button variant="ghost" className="min-h-11" onClick={()=>{setQuery("");setCategoryFilter("all");setStockFilter("all");setFilter("all");setSort("default")}}>{txt("ล้างตัวกรอง","Clear filters")}</Button></div></div>
+ </div><div className="flex gap-1.5 overflow-x-auto pb-1">{filterItems.map(k=><button key={k} aria-pressed={filter===k} onClick={()=>setFilter(k)} className={`inline-flex min-h-11 shrink-0 rounded-squircle-sm border px-3 py-1.5 items-center text-xs font-medium ${filter===k?"border-brand bg-brand text-white":"border-slate-200 bg-white text-slate-600"}`}>{k==="all"?txt("ทั้งหมด","All"):stateLabel(k)}</button>)}</div><div className="flex flex-wrap items-center justify-between gap-2"><p className="text-xs text-slate-500">{products?txt("แสดง","Showing")+" "+shown.length+" / "+products.length:txt("กำลังโหลดรายการ","Loading records")}</p><div className="flex flex-wrap gap-2"><Button variant="outline" className="min-h-11" disabled={loading||busy||exporting||!session||!shown.length} onClick={()=>void downloadInventory()}><Download className="size-4"/>{txt("ส่งออก CSV ที่กรองแล้ว","Export filtered CSV")}</Button><Button variant="ghost" className="min-h-11" onClick={()=>{setQuery("");setCategoryFilter("all");setStockFilter("all");setFilter("all");setSort("default")}}>{txt("ล้างตัวกรอง","Clear filters")}</Button></div></div></div>
  {loading&&<div className="mt-4 grid gap-2" aria-busy="true">{[0,1,2].map(i=><div key={i} className="h-20 animate-pulse rounded-xl bg-slate-100"/>)}</div>}
  {error&&<div role="alert" className="rounded-xl border border-rose-200 bg-white p-3 mt-3 text-rose-800 text-sm">{error}<Button className="ml-2" variant="outline" disabled={busy} onClick={()=>void load()}>{t("sellerDash.shop.retry")}</Button></div>}
  {notice&&<p role="status" className="mt-2 text-sm text-brand">{notice}</p>}
  {!loading&&products&&shown.length===0&&<div className="mt-4 rounded-xl border border-dashed bg-white p-10 text-center"><Package className="mx-auto size-7 text-brand"/><p className="mt-4 text-sm font-semibold">{products.length?t("sellerDash.shop.emptyFilteredTitle"):t("sellerDash.shop.emptyTitle")}</p></div>}
- {shown.length>0&&<><div className="mt-4 hidden overflow-hidden rounded-xl border bg-white xl:block"><Table><TableHeader><TableRow>{["colProduct","colPrice","colStock","colStatus","colActions"].map(k=><TableHead key={k}>{t("sellerDash.shop."+k)}</TableHead>)}</TableRow></TableHeader><TableBody>{shown.map(p=><TableRow key={p.id}><TableCell>{identity(p)}</TableCell><TableCell>{formatBaht(p.price)}</TableCell><TableCell>{p.inventory.available} / {p.inventory.quantity}</TableCell><TableCell>{status(p)}</TableCell><TableCell>{controls(p)}</TableCell></TableRow>)}</TableBody></Table></div><div className="mt-4 grid gap-3 xl:hidden">{shown.map(p=><article key={p.id} className="rounded-xl border bg-white p-4">{identity(p)}<div className="mt-3 flex flex-wrap justify-between gap-2 text-sm">{formatBaht(p.price)} · {txt("คงเหลือ","Available")} {p.inventory.available}/{p.inventory.quantity}{status(p)}</div>{controls(p)}</article>)}</div></>}
+ {shown.length>0&&<><div className="mt-4 hidden overflow-hidden rounded-xl border bg-white xl:block"><Table><TableHeader><TableRow>{["colProduct","colPrice","colStock","colStatus","colActions"].map(k=><TableHead key={k}>{t("sellerDash.shop."+k)}</TableHead>)}</TableRow></TableHeader><TableBody>{visible.map(p=><TableRow key={p.id}><TableCell>{identity(p)}</TableCell><TableCell>{formatBaht(p.price)}</TableCell><TableCell>{p.inventory.available} / {p.inventory.quantity}</TableCell><TableCell>{status(p)}</TableCell><TableCell>{controls(p)}</TableCell></TableRow>)}</TableBody></Table></div><div className="mt-4 grid gap-3 xl:hidden">{visible.map(p=><article key={p.id} className="rounded-xl border bg-white p-4">{identity(p)}<div className="mt-3 flex flex-wrap justify-between gap-2 text-sm">{formatBaht(p.price)} · {txt("คงเหลือ","Available")} {p.inventory.available}/{p.inventory.quantity}{status(p)}</div>{controls(p)}</article>)}</div></>}
+ {shown.length>PAGE_SIZE&&<nav aria-label={txt("หน้ารายการสินค้า","Product list pages")} className="mt-4 flex flex-wrap items-center justify-between gap-3 rounded-squircle border bg-white p-3"><p className="text-sm text-slate-600" role="status">{txt("รายการ","Items")} {(currentPage-1)*PAGE_SIZE+1}–{Math.min(currentPage*PAGE_SIZE,shown.length)} / {shown.length}</p><div className="flex items-center gap-2"><Button type="button" variant="outline" className="h-11" disabled={currentPage===1} onClick={()=>setPage(currentPage-1)}><ChevronLeft className="size-4"/>{txt("ก่อนหน้า","Previous")}</Button><span className="text-sm tabular-nums">{currentPage}/{pages}</span><Button type="button" variant="outline" className="h-11" disabled={currentPage===pages} onClick={()=>setPage(currentPage+1)}>{txt("ถัดไป","Next")}<ChevronRight className="size-4"/></Button></div></nav>}
  </section></main>
  {logistics&&session&&(!logistics.product||logistics.product.shopId===session.shop.id)&&<PrimarySellerFulfillment key={session.shop.id+":"+(logistics.product?.id??"origin")} shopId={session.shop.id} product={logistics.product} close={()=>setLogistics(null)}/>}
  {gallery&&session&&gallery.shopId===session.shop.id&&<PrimarySellerProductGallery key={session.shop.id+":"+gallery.id} product={gallery} shopId={session.shop.id} close={()=>setGallery(null)} expired={expired}/>}

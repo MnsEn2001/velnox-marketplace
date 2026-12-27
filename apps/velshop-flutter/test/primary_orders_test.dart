@@ -114,10 +114,16 @@ void main() {
     ));
     await tester.pumpAndSettle();
     final list = find.byKey(const ValueKey('orders-list'));
-    final scroll = find.descendant(of: list, matching: find.byType(Scrollable));
+    // The search TextField also contains a horizontal Scrollable. The first
+    // descendant is the vertical order list built by the keyed ListView.
+    final scroll = find.descendant(of: list, matching: find.byWidgetPredicate(
+        (widget) => widget is Scrollable && widget.axisDirection == AxisDirection.down)).first;
     await tester.scrollUntilVisible(find.text('โหลดเพิ่มเติม'), 150, scrollable: scroll);
+    await tester.pumpAndSettle();
     expect(find.text('VL-Fixture'), findsNothing);
-    await tester.tap(find.text('โหลดเพิ่มเติม'));
+    final more = find.text('โหลดเพิ่มเติม').hitTestable();
+    expect(more, findsOneWidget);
+    await tester.tap(more);
     await tester.pumpAndSettle();
     await tester.scrollUntilVisible(find.text('Shipped fixture'), 120, scrollable: scroll);
     expect(find.text('Shipped fixture'), findsOneWidget);
@@ -218,9 +224,18 @@ void main() {
         const MaterialApp(home: PrimaryOrdersScreen(ownerId: owner)));
     await tester.pumpAndSettle();
     expect(find.text('VL-Fixture'), findsOneWidget);
-    await tester.ensureVisible(find.text('ดูรายละเอียด'));
-    await tester.tap(find.text('ดูรายละเอียด'));
+    final scroll = find.descendant(
+      of: find.byKey(const ValueKey('orders-list')),
+      matching: find.byWidgetPredicate((widget) =>
+          widget is Scrollable && widget.axisDirection == AxisDirection.down)).first;
+    final detail = find.text('ดูรายละเอียด');
+    // ensureVisible on its own does not pump the scroll offset before tap.
+    await tester.scrollUntilVisible(detail, 140, scrollable: scroll);
     await tester.pumpAndSettle();
+    expect(detail.hitTestable(), findsOneWidget);
+    await tester.tap(detail.hitTestable());
+    await tester.pumpAndSettle();
+    expect(find.text('รายละเอียดคำสั่งซื้อ'), findsOneWidget);
     expect(find.text('Test product'), findsOneWidget);
     expect(find.text('ยกเลิกคำสั่งซื้อ'), findsNothing);
     expect(ops, ['primaryOrders', 'primaryOrder', 'orderSupport']);

@@ -20,9 +20,14 @@ tests=(
   verify-shop-journey-20261227.cjs
   verify-seller-journey-20261227.cjs
   verify-center-journey-20261227.cjs
+  verify-primary-notifications-browser.cjs
+  verify-primary-wishlist-browser.cjs
 )
 if [[ "${1:-}" == "--full" ]]; then
-  for p in scripts/verify-primary-*-browser.cjs; do tests+=("${p##*/}"); done
+  for p in scripts/verify-primary-*-browser.cjs; do
+    case "${p##*/}" in verify-primary-notifications-browser.cjs|verify-primary-wishlist-browser.cjs) continue;; esac
+    tests+=("${p##*/}")
+  done
   tests+=(verify-center-owner-enrollment-browser.cjs verify-catalog-truth-browser.cjs verify-prelaunch-policy-browser.cjs verify-lazy-i18n-browser.cjs verify-turnstile-retry-browser.cjs verify-seller-turnstile-retry-browser.cjs)
 fi
 failed=0

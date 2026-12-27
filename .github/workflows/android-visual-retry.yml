@@ -8,11 +8,11 @@ on:
       release_run:
         description: Verified signed release workflow run ID
         required: true
-        default: '52016412786'
+        default: '52029617343'
       apk_sha256:
         description: Expected Velnox APK SHA-256
         required: true
-        default: 'c817eba729001c1fa67106f2499876223bbdb83a3401cf3c65bd052491d95f51'
+        default: '72238ef2337b1a5af3b7a5fb124b9b5f40f4b38b8aa6892d8d09875dbd212a0c'
 permissions:
   contents: read
   actions: read
@@ -27,8 +27,8 @@ jobs:
       - name: Retrieve existing signed release without rebuilding or resigning
         env:
           GH_TOKEN: ${{ github.token }}
-          RELEASE_RUN: ${{ inputs.release_run || '52016412786' }}
-          EXPECTED_APK_SHA: ${{ inputs.apk_sha256 || 'c817eba729001c1fa67106f2499876223bbdb83a3401cf3c65bd052491d95f51' }}
+          RELEASE_RUN: ${{ inputs.release_run || '52029617343' }}
+          EXPECTED_APK_SHA: ${{ inputs.apk_sha256 || '72238ef2337b1a5af3b7a5fb124b9b5f40f4b38b8aa6892d8d09875dbd212a0c' }}
         run: |
           set -euo pipefail
           [[ "$RELEASE_RUN" =~ ^[0-9]+$ ]]

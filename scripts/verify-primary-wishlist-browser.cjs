@@ -4,7 +4,7 @@ const assert=require("node:assert/strict"),fs=require("node:fs/promises"),path=r
 const {chromium}=require(process.env.PLAYWRIGHT_MODULE||"playwright");
 const id=n=>"39000000-0000-4000-8000-"+String(n).padStart(12,"0");
 const buyer=id(1),other=id(2),shop=id(3),productId=id(4),delisted=id(5),media=id(6);
-const row=(n)=>({productId:n,savedAt:"2026-12-24T07:30:00Z",product:n===delisted?null:{id:n,shopId:shop,name:n===productId?"Fixture wishlist product":"Other product "+n.slice(-3),shopName:"Fixture shop",currency:"THB",priceSatang:"12345",inStock:true,imageMediaId:media}});
+const row=(n)=>({productId:n,savedAt:"2026-12-24T07:30:00Z",product:n===delisted?null:{id:n,shopId:shop,name:n===productId?"Fixture wishlist product":"Other product "+n.slice(-3),shopName:"Fixture shop",currency:"THB",priceSatang:n===productId?"12345":String((200-Number(n.slice(-3)))*100),inStock:n!==id(100),imageMediaId:media}});
 (async()=>{
  const browser=await chromium.launch({executablePath:process.env.CHROMIUM_EXECUTABLE||undefined,args:["--no-sandbox"]});
  try{
@@ -56,22 +56,31 @@ const row=(n)=>({productId:n,savedAt:"2026-12-24T07:30:00Z",product:n===delisted
  await retry.waitFor({timeout:15000});assert.equal(await main.getByText("Other product 100").count(),0);
  unavailable=false;await retry.click();
  await main.getByText("Other product 131",{exact:true}).waitFor();
- assert(pageReads>=2);const unavailableItem=main.getByText(/สินค้าไม่พร้อมใช้งาน|Product unavailable/);await unavailableItem.waitFor();
+ assert(pageReads>=2);
+ const search=main.getByRole("searchbox",{name:/ค้นหาสินค้าหรือร้านค้า|Search products or shops/});
+ await search.fill("Other product 131");assert.equal(await main.getByText("Other product 131",{exact:true}).count(),1);assert.equal(await main.getByText("Other product 100",{exact:true}).count(),0);
+ await search.fill("not-found-000");await main.getByText(/ไม่พบสินค้าที่ตรง|No saved items match/).waitFor();
+ await main.getByRole("button",{name:/แสดงทั้งหมด|Show all/}).click();
+ const stockFilter=main.getByRole("combobox",{name:/สถานะสินค้า|Availability/});await stockFilter.selectOption("outOfStock");assert.equal(await main.getByText("Other product 100",{exact:true}).count(),1);assert.equal(await main.getByText("Other product 131",{exact:true}).count(),0);await stockFilter.selectOption("unavailable");assert.equal(await main.getByText("Other product 131",{exact:true}).count(),0);
+ assert.equal(requests.length,0);
+ const unavailableItem=main.getByText(/สินค้าไม่พร้อมใช้งาน|Product unavailable/);await unavailableItem.waitFor();
  const tile=unavailableItem.locator("..");assert.equal(await tile.locator("a").count(),0);await tile.getByRole("button").click();
  await unavailableItem.waitFor({state:"detached"});assert.equal(sets.get(buyer).has(delisted),false);
+ await main.getByRole("button",{name:/แสดงทั้งหมด|Show all/}).click();await main.getByText("Other product 131",{exact:true}).waitFor();
+ const sort=main.getByRole("combobox",{name:/เรียงลำดับ|Sort by/});await sort.selectOption("priceAsc");assert.equal(await main.getByText(/^Other product \d+$/).first().innerText(),"Other product 131");await sort.selectOption("priceDesc");assert.equal(await main.getByText(/^Other product \d+$/).first().innerText(),"Other product 100");
  assert.deepEqual(requests[0],{productId:delisted,saved:false});
  for(const width of [320,390,768,1440]){await page.setViewportSize({width,height:844});assert(await page.locator("html").evaluate(el=>el.scrollWidth<=el.clientWidth+1),"overflow "+width)}
  await page.setViewportSize({width:390,height:844});
  await page.goto(origin+"/products/"+productId);
  const heart=page.getByRole("button",{name:/เพิ่มในรายการโปรด|Add to wishlist/}).first();
- await heart.waitFor({timeout:15000});await page.waitForFunction(()=>document.querySelector('button[aria-pressed="false"]')!==null);
- await heart.click();await page.waitForFunction(()=>document.querySelector('button[aria-pressed="true"]')!==null);assert(sets.get(buyer).has(productId));
+ await heart.waitFor({timeout:15000});await heart.and(page.locator('[aria-pressed="false"]')).waitFor();
+ await heart.click();await heart.and(page.locator('[aria-pressed="true"]')).waitFor();assert(sets.get(buyer).has(productId));
  await page.goto(origin+"/shops/"+shop);const cardHeart=page.getByRole("button",{name:/เพิ่มในรายการโปรด|Add to wishlist/}).first();
- await cardHeart.waitFor({timeout:15000});await page.waitForFunction(()=>document.querySelector('button[aria-pressed="true"]')!==null);
- ambiguous=true;await cardHeart.click();await page.waitForFunction(()=>!document.querySelector('button[aria-pressed="true"]'));assert(!sets.get(buyer).has(productId));
+ await cardHeart.waitFor({timeout:15000});await cardHeart.and(page.locator('[aria-pressed="true"]')).waitFor();
+ ambiguous=true;await cardHeart.click();await cardHeart.and(page.locator('[aria-pressed="true"]')).waitFor({state:"hidden"});assert(!sets.get(buyer).has(productId));
  // On ambiguous response, reload confirmed state before another toggle.
- const count=requests.length;await cardHeart.click();await page.waitForFunction(()=>document.querySelector('button[aria-pressed="false"]')!==null);assert.equal(requests.length,count);
- await cardHeart.click();await page.waitForFunction(()=>document.querySelector('button[aria-pressed="true"]')!==null);assert(sets.get(buyer).has(productId));
+ const count=requests.length;await cardHeart.click();await cardHeart.and(page.locator('[aria-pressed="false"]')).waitFor();assert.equal(requests.length,count);
+ await cardHeart.click();await cardHeart.and(page.locator('[aria-pressed="true"]')).waitFor();assert(sets.get(buyer).has(productId));
  // The same confirmed state appears on the original home and catalog cards.
  for(const route of ["/","/products"]){
   await page.goto(origin+route);
@@ -88,8 +97,8 @@ const row=(n)=>({productId:n,savedAt:"2026-12-24T07:30:00Z",product:n===delisted
  await page.goto(origin+"/wishlist");await main.getByText("Fixture wishlist product",{exact:true}).waitFor();
  assert.equal(await main.getByText("฿123.45",{exact:true}).count()>=1,true);
  // Swap shared cookie after /me and before actual state write: no other owner's mutation.
- await page.goto(origin+"/products/"+productId);await heart.waitFor();await page.waitForFunction(()=>document.querySelector('button[aria-pressed="true"]')!==null);
- const beforeMismatch=requests.length;swapBeforeWrite=true;await heart.click();await page.waitForFunction(()=>!document.querySelector('button[aria-pressed="true"]'));
+ await page.goto(origin+"/products/"+productId);await heart.waitFor();await heart.and(page.locator('[aria-pressed="true"]')).waitFor();
+ const beforeMismatch=requests.length;swapBeforeWrite=true;await heart.click();await heart.and(page.locator('[aria-pressed="true"]')).waitFor({state:"hidden"});
  assert.equal(rejectedMismatch,1);assert.equal(requests.length,beforeMismatch);assert(sets.get(buyer).has(productId));assert.equal(sets.get(other).size,0);
  active=buyer;
  swapAfterRead=true;await page.goto(origin+"/wishlist");await retry.waitFor({timeout:15000});assert.equal(await main.getByText("Fixture wishlist product",{exact:true}).count(),0);
@@ -100,7 +109,7 @@ const row=(n)=>({productId:n,savedAt:"2026-12-24T07:30:00Z",product:n===delisted
  await main.getByText(/ดูรายการที่บันทึกไว้ได้|Saved items are available to view/).waitFor();
  assert(await main.getByRole("button",{name:/ลบ.*Fixture wishlist product|Remove.*Fixture wishlist product/}).first().isDisabled());
  await page.goto(origin+"/products/"+productId);await heart.waitFor();
- await page.waitForFunction(()=>document.querySelector('button[aria-pressed="true"]')!==null);
+ await heart.and(page.locator('[aria-pressed="true"]')).waitFor();
  assert(await heart.isDisabled());assert.equal(requests.length,beforeReadOnly);
 
  console.log("PASS actual built wishlist page, cursor 33 rows, null product removal only, exact price, home/catalog/detail/shop hearts, ambiguous mutation re-read, atomic expected-owner swap-before-write, account switch hides old rows, responsive 4 widths, no legacy requests");

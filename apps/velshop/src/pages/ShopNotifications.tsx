@@ -16,6 +16,8 @@ import {
   RefreshCw,
   RotateCcw,
   Sparkles,
+  Search,
+  MessageCircle,
   Truck,
   Trash2,
   type LucideIcon,
@@ -45,6 +47,7 @@ const TYPE_ICONS: Record<string, LucideIcon> = {
   promotion: Sparkles,
   system: BellRing,
   seller: Package,
+  chat: MessageCircle,
 };
 
 export default function ShopNotifications() {
@@ -53,7 +56,8 @@ export default function ShopNotifications() {
 }
 function ShopNotificationsOwner({owner}:{owner?:string}) {
   const navigate=useNavigate();
-  const { t } = useLanguage();
+  const { t, lang } = useLanguage();
+  const th = lang === "th";
   const myNotifications = useAction(api.customer.myNotifications);
   const markRead = useAction(api.customer.markNotificationReadAction);
   const markAll = useAction(api.customer.markAllNotificationsRead);
@@ -65,6 +69,9 @@ function ShopNotificationsOwner({owner}:{owner?:string}) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState(false);
   const [confirmClear,setConfirmClear]=useState(false);
+  const [query,setQuery]=useState("");
+  const [view,setView]=useState<"all"|"unread"|"read">("all");
+  const [category,setCategory]=useState("all");
   const active=useRef(false);
   const flight=useRef(false);
   const load = useCallback(async () => {
@@ -96,6 +103,21 @@ function ShopNotificationsOwner({owner}:{owner?:string}) {
   }, [load,run]);
 
   const unread = serverUnread??items?.filter((n) => !n.isRead).length??0;
+  const groups = [
+    {value:"all",label:th?"ทุกประเภท":"All types",types:[]},
+    {value:"commerce",label:th?"คำสั่งซื้อและการจัดส่ง":"Orders and delivery",types:["order","payment","shipping","return","refund"]},
+    {value:"chat",label:th?"ข้อความ":"Messages",types:["chat"]},
+    {value:"promotion",label:th?"โปรโมชัน":"Promotions",types:["promotion"]},
+    {value:"other",label:th?"ระบบและอื่น ๆ":"System and other",types:[]},
+  ];
+  const group = groups.find(g=>g.value===category);
+  const matchesCategory = (n:NotificationRow) => category==="all"|| (category==="other"
+    ? !groups.some(g=>g.types.includes(n.type)) : !!group?.types.includes(n.type));
+  const matches = (items??[]).filter(n=>
+    (view==="all"||(view==="unread"?!n.isRead:n.isRead))&&matchesCategory(n)&&
+    (!query.trim()||[n.title,n.message??""].some(v=>v.toLocaleLowerCase().includes(query.trim().toLocaleLowerCase()))));
+  const hasFilters = view!=="all"||category!=="all"||!!query.trim();
+  const resetFilters = () => {setQuery("");setView("all");setCategory("all");};
   const open = (n:NotificationRow)=>{
     if(!active.current)return;
     if(owner&&n.link==="messages")navigate("/chat");
@@ -137,12 +159,32 @@ function ShopNotificationsOwner({owner}:{owner?:string}) {
             </p>
           </div>
           <div className="flex flex-wrap gap-2">
-            <Button variant="outline" size="sm" disabled={busy} aria-label={t("notifications.refresh")} onClick={()=>void run(async()=>{await load();})}><RefreshCw className="size-4"/></Button>
-            {unread>0&&<Button variant="outline" size="sm" disabled={busy} className="gap-1.5 border-slate-200 text-slate-600" onClick={()=>void change("readAll")}><CheckCheck className="size-3.5"/>{t("notifications.markAll")}</Button>}
-            {owner&&!!items?.length&&<Button variant="outline" size="sm" disabled={busy} className="gap-1.5" onClick={()=>setConfirmClear(true)}><Trash2 className="size-3.5"/>{t("notifications.clearAll")}</Button>}
+            <Button variant="outline" size="sm" disabled={busy} className="min-h-11 min-w-11" aria-label={t("notifications.refresh")} onClick={()=>void run(async()=>{await load();})}><RefreshCw className="size-4"/></Button>
+            {unread>0&&<Button variant="outline" size="sm" disabled={busy} className="min-h-11 gap-1.5 border-slate-200 text-slate-600" onClick={()=>void change("readAll")}><CheckCheck className="size-3.5"/>{t("notifications.markAll")}</Button>}
+            {owner&&!!items?.length&&<Button variant="outline" size="sm" disabled={busy} className="min-h-11 gap-1.5" onClick={()=>setConfirmClear(true)}><Trash2 className="size-3.5"/>{t("notifications.clearAll")}</Button>}
           </div>
         </div>
 
+        {!!items?.length&&<section aria-label={th?"ตัวกรองการแจ้งเตือน":"Notification filters"} className="mt-6 rounded-xl border border-slate-200 bg-white p-3 sm:p-4">
+          <div role="group" aria-label={th?"สถานะการอ่าน":"Read status"} className="flex flex-wrap gap-2">
+            {(["all","unread","read"] as const).map(value=><Button key={value} variant={view===value?"default":"outline"} aria-pressed={view===value} className="min-h-11" onClick={()=>setView(value)}>
+              {value==="all"?(th?"ทั้งหมด":"All"):value==="unread"?(th?"ยังไม่ได้อ่าน":"Unread"):(th?"อ่านแล้ว":"Read")}
+            </Button>)}
+          </div>
+          <div className="mt-3 grid gap-3 sm:grid-cols-[1fr_12rem]">
+            <label className="text-sm font-medium text-slate-700">{th?"ค้นหาการแจ้งเตือน":"Search notifications"}
+              <span className="relative mt-1 block"><Search aria-hidden="true" className="pointer-events-none absolute left-3 top-3.5 size-4 text-slate-400"/><input type="search" className="h-11 w-full rounded-md border border-slate-200 bg-background pl-9 pr-3" value={query} onChange={e=>setQuery(e.target.value)} /></span>
+            </label>
+            <label className="text-sm font-medium text-slate-700">{th?"ประเภท":"Type"}
+              <select className="mt-1 h-11 w-full rounded-md border border-slate-200 bg-background px-3" value={category} onChange={e=>setCategory(e.target.value)}>{groups.map(g=><option key={g.value} value={g.value}>{g.label}</option>)}</select>
+            </label>
+          </div>
+          <div className="mt-3 flex flex-wrap items-center justify-between gap-2 text-sm text-slate-500">
+            <p role="status">{th?`แสดง ${matches.length} จาก ${items.length} รายการที่โหลด`:`Showing ${matches.length} of ${items.length} loaded notifications`}</p>
+            {hasFilters&&<Button variant="ghost" className="min-h-11" onClick={resetFilters}>{th?"ล้างตัวกรอง":"Reset filters"}</Button>}
+          </div>
+          {hasFilters&&<p className="text-xs text-slate-500">{th?"การอ่านทั้งหมดและล้างทั้งหมดจะมีผลกับทั้งกล่องแจ้งเตือน ไม่ใช่เฉพาะผลค้นหา":"Mark all read and clear all apply to the entire inbox, not just search results."}</p>}
+        </section>}
         {error && (items?.length ?? 0) === 0 ? (
           <div className="mt-10 flex flex-col items-center rounded-2xl border border-slate-200 bg-white px-6 py-16 text-center">
             <span className="flex size-14 items-center justify-center rounded-2xl bg-amber-50">
@@ -169,9 +211,14 @@ function ShopNotificationsOwner({owner}:{owner?:string}) {
             <h2 className="mt-5 text-lg font-semibold text-slate-900">{t("notifications.emptyTitle")}</h2>
             <p className="mt-1.5 max-w-sm text-sm leading-6 text-slate-500">{t("notifications.emptyDesc")}</p>
           </div>
+        ) : matches.length===0 ? (
+          <div className="mt-8 rounded-xl border border-dashed border-slate-300 bg-white p-8 text-center">
+            <p className="text-sm text-slate-600">{th?"ไม่พบการแจ้งเตือนที่ตรงกับตัวกรอง":"No notifications match these filters."}</p>
+            <Button variant="outline" className="mt-3 min-h-11" onClick={resetFilters}>{th?"แสดงทั้งหมด":"Show all"}</Button>
+          </div>
         ) : (
-          <div className="mt-8 space-y-2.5">
-            {items.map((n) => {
+          <div className="mt-5 space-y-2.5">
+            {matches.map((n) => {
               const Icon = TYPE_ICONS[n.type] ?? BellRing;
               return (
                 <div key={n.id} className="flex items-stretch gap-2">
@@ -191,15 +238,15 @@ function ShopNotificationsOwner({owner}:{owner?:string}) {
                     <Icon className="size-4" />
                   </span>
                   <span className="min-w-0 flex-1">
-                    <span className="flex items-center justify-between gap-2">
-                      <span className="truncate text-sm font-semibold text-slate-900">{n.title}</span>
+                    <span className="flex flex-wrap items-center justify-between gap-2">
+                      <span className="min-w-0 break-words text-sm font-semibold text-slate-900">{n.title}</span>
                       {!n.isRead && <Badge className="shrink-0 rounded-full bg-brand text-white hover:bg-brand">{t("notifications.new")}</Badge>}
                     </span>
-                    {n.message && <span className="mt-0.5 block text-sm leading-5 text-slate-600">{n.message}</span>}
+                    {n.message && <span className="mt-0.5 block break-words text-sm leading-5 text-slate-600">{n.message}</span>}
                     <span className="mt-1 block text-2xs text-slate-400">{formatIsoDateTime(n.createdAt)}</span>
                   </span>
                 </button>
-                {owner&&<Button variant="ghost" size="icon" disabled={busy} aria-label={t("notifications.dismiss")} onClick={()=>void change("dismiss",n)}><Trash2 className="size-4"/></Button>}
+                {owner&&<Button variant="ghost" size="icon" className="min-h-11 min-w-11" disabled={busy} aria-label={t("notifications.dismiss")} onClick={()=>void change("dismiss",n)}><Trash2 className="size-4"/></Button>}
                 </div>
               );
             })}

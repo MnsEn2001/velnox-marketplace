@@ -40,7 +40,7 @@ async function file(route,url){
     assert.deepEqual(req.postDataJSON(),{});authenticated=false;return json({});
    }
    if(p.startsWith("/api/center-qa/")){
-    if(!authenticated||expired)return json(null,401);
+    if(!authenticated||expired)return json(null,expired&&width===390?403:401);
     assert.equal(req.headers()["x-velnox-center-actor"],actor.id);
     reads.push(p);
     if(p==="/api/center-qa/overview")return json(counters);
@@ -74,6 +74,15 @@ async function file(route,url){
   assert.equal(await overview.locator("dd").count(),18);
   assert.equal(await nav.getByRole("button").count(),5);
   assert.deepEqual(reads,["/api/center-qa/overview"],"other workspaces must not prefetch sensitive lists");
+  const priorities=overview.getByRole("region",{name:/สัญญาณงานที่ต้องตรวจ|Operational priorities/});
+  const priorityCards=priorities.getByRole("article");
+  assert.equal(await priorityCards.count(),3);
+  const countByLabel=async label=>priorityCards.filter({has:page.getByRole("heading",{name:label,exact:true})}).locator("p").first().innerText();
+  assert.equal(await countByLabel(/ผู้ขายรอตรวจ|Pending sellers/),"1");
+  assert.equal(await countByLabel(/สินค้ารอตรวจ|Pending products/),"1");
+  assert.equal(await countByLabel(/คำสั่งซื้อยังไม่จำแนก|Unclassified orders/),"4");
+  assert.equal(await priorities.getByRole("button").count(),1,"only authorized product review has an action");
+  assert.equal(await overview.locator("time").count(),1,"show actual last successful fetch time");
   await checkOverflow("overview");
   if(process.env.VELNOX_UI_EVIDENCE)await page.screenshot({path:path.join(process.env.VELNOX_UI_EVIDENCE,"center-workspace-"+width+".png"),fullPage:true});
   await select(/ช่วยเหลือลูกค้า|Customer support/,"customer-support");
@@ -90,7 +99,10 @@ async function file(route,url){
   await page.getByText(/ยังไม่มีอัตราจริงในรายการ|No real carrier tariffs/).waitFor();
   assert(await page.getByRole("button",{name:/เปิดอัตราจริง|Activate documented tariff/}).isDisabled());
   await checkOverflow("tariff form");
-  await select(/ตรวจสอบสินค้า|Product review/,"product-review");
+  await select(/ภาพรวม|Overview/,"overview");
+  await priorities.getByRole("button",{name:/เปิดคิวตรวจสอบสินค้า|Open product review queue/}).click();
+  await page.waitForFunction(()=>document.activeElement?.id==="center-product-review");
+  assert.equal(new URL(page.url()).searchParams.get("tab"),"product-review");
   await page.getByText(product.name,{exact:true}).waitFor();
   assert(await page.getByRole("button",{name:/^(อนุมัติ|Approve)$/}).isDisabled(),"unverified seller cannot publish");
   assert.deepEqual(failures,[]);
@@ -117,6 +129,13 @@ async function file(route,url){
   // Even if a response returns an owner role, no workspace without password+totp proof.
   role="owner";currentMethod="password";await page.reload();await signIn.waitFor();
   assert.equal(await nav.count(),0);assert.equal(reads.length,count);
+  // Counts stay visible but permissions cannot be bypassed by a dashboard shortcut.
+  currentMethod="password+totp";capabilities={...caps,productReview:false};
+  await page.goto(origin+"/auth?tab=overview");
+  await priorities.waitFor();
+  assert.equal(await priorities.getByRole("button").count(),0);
+  assert.equal(await nav.getByRole("button",{name:/ตรวจสอบสินค้า|Product review/}).count(),0);
+  capabilities={...caps};
   // A verified deep link resolves to the permitted order-support module only.
   currentMethod="password+totp";
   await page.goto(origin+"/auth?returnTo="+encodeURIComponent("/?tab=orders"));

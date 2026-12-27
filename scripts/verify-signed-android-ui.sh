@@ -84,7 +84,21 @@ PY_NAV
  python3 - "$out/${width}-market.xml" <<'PY_MARKET'
 import sys,xml.etree.ElementTree as E
 nodes=list(E.parse(sys.argv[1]).iter("node"))
-assert any((n.get("content-desc") in {"Market","ตลาด"} or n.get("text") in {"Market","ตลาด"}) and n.get("selected")=="true" for n in nodes),"Market tab was not selected"
+# Normal Compose navigation exposes the text/content-description leaf beneath a
+# selected, focusable parent with the exact same bounds; compact layout merges
+# the name into that selected node. Both are genuine accessibility state.
+def selected_market(nodes):
+    parents={child:parent for parent in nodes for child in parent}
+    for node in nodes:
+        if node.get("content-desc") not in {"Market","ตลาด"} and node.get("text") not in {"Market","ตลาด"}:
+            continue
+        current=node
+        while current is not None and current.get("bounds")==node.get("bounds"):
+            if current.get("selected")=="true" and current.get("focusable")=="true":
+                return True
+            current=parents.get(current)
+    return False
+assert selected_market(nodes),"Market tab was not selected"
 PY_MARKET
  # The three protected tabs must visibly open the native login gate and then
  # dismiss back to Market without creating a session. Reuse the fresh XML after
@@ -134,7 +148,21 @@ PY_DISMISS
   python3 - "$out/${width}-$protected-return.xml" <<'PY_RETURN'
 import sys,xml.etree.ElementTree as E
 nodes=list(E.parse(sys.argv[1]).iter("node"))
-assert any((n.get("content-desc") in {"Market","ตลาด"} or n.get("text") in {"Market","ตลาด"}) and n.get("selected")=="true" for n in nodes),"Guest dismissal lost original Market tab"
+# Normal Compose navigation exposes the text/content-description leaf beneath a
+# selected, focusable parent with the exact same bounds; compact layout merges
+# the name into that selected node. Both are genuine accessibility state.
+def selected_market(nodes):
+    parents={child:parent for parent in nodes for child in parent}
+    for node in nodes:
+        if node.get("content-desc") not in {"Market","ตลาด"} and node.get("text") not in {"Market","ตลาด"}:
+            continue
+        current=node
+        while current is not None and current.get("bounds")==node.get("bounds"):
+            if current.get("selected")=="true" and current.get("focusable")=="true":
+                return True
+            current=parents.get(current)
+    return False
+assert selected_market(nodes),"Guest dismissal lost original Market tab"
 assert not any(n.get("text") in {"Sign in to your account","เข้าสู่ระบบบัญชีของคุณ"} for n in nodes),"Login still visible after guest dismissal"
 PY_RETURN
   cp "$out/${width}-$protected-return.xml" "$out/${width}-market.xml"
