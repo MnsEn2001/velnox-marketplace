@@ -435,12 +435,15 @@ void main() {
     expect(find.text('ยอดชำระเงินทั้งหมด —'), findsOneWidget);
     expect(
         find.text('ยังไม่มีค่าจัดส่งจริงที่รองรับที่อยู่นี้'), findsOneWidget);
-    expect(
-        tester
-            .widget<FilledButton>(
-                find.widgetWithText(FilledButton, 'ยังไม่เปิดชำระเงิน'))
-            .onPressed,
-        isNull);
+    // The responsive line item may push the blocked checkout button below
+    // the lazy viewport. Reach it exactly as a buyer would scroll to it.
+    final blocked = find.widgetWithText(FilledButton, 'ยังไม่เปิดชำระเงิน');
+    final scroll = find.descendant(
+        of: find.byKey(const ValueKey('delivery-preview-list')),
+        matching: find.byType(Scrollable)).first;
+    await tester.scrollUntilVisible(blocked, 150, scrollable: scroll);
+    await tester.pumpAndSettle();
+    expect(tester.widget<FilledButton>(blocked).onPressed, isNull);
   });
   testWidgets(
       'serial native bridge, explicit Sandbox consent then quote then same order',

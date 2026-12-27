@@ -63,23 +63,40 @@ void main() {
     await tester.pumpWidget(const MaterialApp(home: ProductDetailsScreen(
         product: product, loadChoices: variants, commerceEnabled: true)));
     await tester.pumpAndSettle();
+    final scroll = find.descendant(
+        of: find.byKey(const ValueKey('product-detail-list')),
+        matching: find.byType(Scrollable)).first;
+    // ListView only mounts children near the viewport: always begin at the
+    // known top, traverse to the control, and pump the final scroll layout.
+    Future<void> reveal(Finder target) async {
+      tester.state<ScrollableState>(scroll).position.jumpTo(0);
+      await tester.pumpAndSettle();
+      await tester.scrollUntilVisible(target, 150, scrollable: scroll);
+      await tester.pumpAndSettle();
+    }
+
     final buy = find.widgetWithText(FilledButton, 'ซื้อทันที');
-    await tester.ensureVisible(buy);
+    await reveal(buy);
     expect(tester.widget<FilledButton>(buy).onPressed, isNull);
     final available = find.text('Available variant');
-    await tester.ensureVisible(available);
-    await tester.tap(available);
+    await reveal(available);
+    expect(available.hitTestable(), findsOneWidget);
+    await tester.tap(available.hitTestable());
     await tester.pumpAndSettle();
-    await tester.ensureVisible(find.byTooltip('เพิ่มจำนวน'));
-    await tester.tap(find.byTooltip('เพิ่มจำนวน'));
+    final increase = find.byTooltip('เพิ่มจำนวน');
+    await reveal(increase);
+    expect(increase.hitTestable(), findsOneWidget);
+    await tester.tap(increase.hitTestable());
     await tester.pumpAndSettle();
     final add = find.text('เพิ่มลงรถเข็น');
-    await tester.ensureVisible(add);
-    await tester.tap(add);
+    await reveal(add);
+    expect(add.hitTestable(), findsOneWidget);
+    await tester.tap(add.hitTestable());
     await tester.pumpAndSettle();
     expect(operations, ['add']);
-    await tester.ensureVisible(buy);
-    await tester.tap(buy);
+    await reveal(buy);
+    expect(buy.hitTestable(), findsOneWidget);
+    await tester.tap(buy.hitTestable());
     await tester.pumpAndSettle();
     final delivery = tester.widget<DeliveryPreviewScreen>(
         find.byType(DeliveryPreviewScreen));

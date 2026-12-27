@@ -586,7 +586,8 @@ class _DeliveryPreviewState extends State<DeliveryPreviewScreen> {
   @override
   Widget build(BuildContext context) => Scaffold(
       appBar: AppBar(title: const Text('ทำการสั่งซื้อ')),
-      body: ListView(padding: const EdgeInsets.all(16), children: [
+      body: ListView(key: const ValueKey('delivery-preview-list'),
+          padding: const EdgeInsets.all(16), children: [
         const Text('ที่อยู่จัดส่ง',
             style: TextStyle(fontWeight: FontWeight.w600)),
         if (busy) const LinearProgressIndicator(),
