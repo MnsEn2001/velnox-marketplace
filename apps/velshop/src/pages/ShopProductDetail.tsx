@@ -47,14 +47,12 @@ import {
   MessageCircle,
   Minimize2,
   Minus,
-  Pencil,
   Plus,
   RefreshCw,
   Share2,
   ShoppingCart,
   Star,
   Store,
-  Trash2,
   Zap,
   LayoutGrid,
 } from "lucide-react";
@@ -85,13 +83,6 @@ interface ReviewSummary {
   total: number;
   avgRating: number;
   distribution: Record<number, number>;
-}
-
-interface MyReview {
-  id: string;
-  rating: number;
-  comment: string | null;
-  createdAt: number;
 }
 
 type TabKey = "recommend" | "details" | "reviews";
@@ -238,9 +229,6 @@ export default function ShopProductDetail() {
   },[categoryTree,lang]);
   const getProduct = useAction(api.commerce.getProductDetail);
   const productReviews = useAction(api.customer.productReviews);
-  const createReview = useAction(api.customer.createReviewAction);
-  const updateReview = useAction(api.customer.updateReviewAction);
-  const deleteReview = useAction(api.customer.deleteReviewAction);
   const createConversation = useAction(api.customer.createConversationAction);
   const catalogProducts = useAction(api.commerce.catalogProductsAction);
   const { add } = useCart();
@@ -269,10 +257,7 @@ export default function ShopProductDetail() {
   const [reviewsLoading, setReviewsLoading] = useState(true);
   const [reviewsLoadingMore, setReviewsLoadingMore] = useState(false);
   const [reviewsError, setReviewsError] = useState(false);
-  const [myReview, setMyReview] = useState<MyReview | null>(null);
-  const [reviewDraft, setReviewDraft] = useState({ rating: 5, comment: "" });
-  const [editingReview, setEditingReview] = useState(false);
-  const [reviewBusy, setReviewBusy] = useState(false);
+
   const wishlist=useWishlist();
   const wishlisted=wishlist.ids.has(productId??""), wishToggling=wishlist.busyId===productId;
   const [activeTab, setActiveTab] = useState<TabKey>("details");
@@ -300,7 +285,7 @@ export default function ShopProductDetail() {
 
   /* ── Load product + dependent data ──────────────────────────────── */
 
-  /** Load the reviews page + rating summary + the viewer's own review. */
+  /** Load the reviews page + rating summary. */
   const loadReviews = useCallback(async () => {
     if (!productId) return;
     try {
@@ -311,7 +296,8 @@ export default function ShopProductDetail() {
         setReviews(revData as ReviewRow[]);
         setReviewSummary((s) => ({ ...s, total: revData.length }));
       } else {
-        const items = Array.isArray(revData.items) ? revData.items : [];
+        if (!revData || !Array.isArray(revData.items)) throw new Error("Review data unavailable");
+        const items = revData.items;
         setReviews(items as ReviewRow[]);
         setReviewSummary({
           total: Number(revData.total ?? items.length),
@@ -320,11 +306,10 @@ export default function ShopProductDetail() {
         });
         setReviewHasMore(!!revData.hasMore);
         setReviewCursor(revData.nextCursor ?? null);
-        setMyReview(revData.myReview ?? null);
       }
     } catch (err) {
       console.error("Load reviews error:", err);
-      setReviews([]);setReviewSummary({total:0,avgRating:0,distribution:{5:0,4:0,3:0,2:0,1:0}});setReviewHasMore(false);setReviewCursor(null);setMyReview(null);
+      setReviews([]);setReviewSummary({total:0,avgRating:0,distribution:{5:0,4:0,3:0,2:0,1:0}});setReviewHasMore(false);setReviewCursor(null);
       setReviewsError(true);
     } finally {
       setReviewsLoading(false);
@@ -419,66 +404,7 @@ export default function ShopProductDetail() {
     }
   }, [productId, reviewCursor, reviewsLoadingMore, productReviews, t]);
 
-  const submitReview = useCallback(async () => {
-    if (!productId || reviewBusy) return;
-    if (!Number.isInteger(reviewDraft.rating) || reviewDraft.rating < 1 || reviewDraft.rating > 5 || reviewDraft.comment.trim().length === 0) {
-      toast.error(t("productDetail.reviewRequired"));
-      return;
-    }
-    setReviewBusy(true);
-    try {
-      const payload = {
-        productId,
-        rating: reviewDraft.rating,
-        comment: reviewDraft.comment.trim(),
-      };
-      if (myReview) {
-        await updateReview({ reviewId: myReview.id, ...payload });
-        toast.success(t("productDetail.reviewUpdated"));
-      } else {
-        await createReview(payload);
-        toast.success(t("productDetail.reviewSubmitted"));
-      }
-      setEditingReview(false);
-      setReviewDraft({ rating: 5, comment: "" });
-      await loadReviews();
-    } catch (err) {
-      console.error("Submit review error:", err);
-      toast.error(t("productDetail.reviewRequired"));
-    } finally {
-      setReviewBusy(false);
-    }
-  }, [productId, reviewBusy, reviewDraft, myReview, updateReview, createReview, loadReviews, t]);
 
-  const startEditReview = useCallback(() => {
-    if (!myReview) return;
-    setReviewDraft({ rating: myReview.rating, comment: myReview.comment ?? "" });
-    setEditingReview(true);
-  }, [myReview]);
-
-  const cancelEditReview = useCallback(() => {
-    setEditingReview(false);
-    setReviewDraft({ rating: 5, comment: "" });
-  }, []);
-
-  const handleDeleteReview = useCallback(async () => {
-    if (!myReview || reviewBusy) return;
-    if (!window.confirm(t("productDetail.confirmDeleteReview"))) return;
-    setReviewBusy(true);
-    try {
-      await deleteReview({ reviewId: myReview.id });
-      toast.success(t("productDetail.reviewDeleted"));
-      setMyReview(null);
-      setEditingReview(false);
-      setReviewDraft({ rating: 5, comment: "" });
-      await loadReviews();
-    } catch (err) {
-      console.error("Delete review error:", err);
-      toast.error(t("productDetail.reviewRequired"));
-    } finally {
-      setReviewBusy(false);
-    }
-  }, [myReview, reviewBusy, deleteReview, loadReviews, t]);
 
   /* ── Product view tracking ──────────────────────────────────────── */
 
@@ -1362,6 +1288,10 @@ export default function ShopProductDetail() {
             {/* Tab: Reviews */}
             {activeTab === "reviews" && (
               <div className="space-y-5">
+                <div role="status" className="rounded-2xl border border-slate-200 bg-white p-4 text-sm text-slate-600">
+                  <p className="flex items-center gap-2 font-semibold text-slate-800"><BadgeCheck className="size-4 shrink-0 text-slate-500" aria-hidden="true"/>{tr("การเขียนรีวิวยังไม่เปิดให้บริการ","Writing reviews is not available yet","သုံးသပ်ချက်ရေးသားခြင်းကို မဖွင့်လှစ်ရသေးပါ")}</p>
+                  <p className="mt-1">{tr("เมื่อเปิดให้บริการ จะรองรับรีวิวจากผู้ซื้อที่ได้รับสินค้าแล้วเท่านั้น","When available, reviews will require a delivered purchase.","ဖွင့်လှစ်ပြီးပါက ပစ္စည်းလက်ခံရရှိပြီးသော ဝယ်သူများသာ သုံးသပ်ချက်ရေးနိုင်ပါမည်။")}</p>
+                </div>
                 {reviewsLoading ? (
                   <div className="flex items-center justify-center gap-2 rounded-2xl border border-slate-200 bg-white px-6 py-12 text-sm text-slate-400">
                     <Loader2 className="size-4 animate-spin" />
@@ -1377,76 +1307,6 @@ export default function ShopProductDetail() {
                   </div>
                 ) : (
                   <>
-                    {/* Review composer (signed-in) */}
-                    {isAuthenticated ? (
-                      <div className="rounded-2xl border border-slate-200 bg-white p-5">
-                        <p className="text-sm font-semibold text-slate-900">
-                          {editingReview ? t("productDetail.updateReview") : myReview ? t("productDetail.yourReview") : t("productDetail.writeReview")}
-                        </p>
-                        <div className="mt-3 flex items-center gap-1">
-                          {[1, 2, 3, 4, 5].map((n) => (
-                            <button
-                              key={n}
-                              type="button"
-                              onClick={() => setReviewDraft((d) => ({ ...d, rating: n }))}
-                              className="rounded-md p-1 transition-transform hover:scale-110 focus:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/40"
-                              aria-label={t("productDetail.ariaStar", { count: n })}
-                            >
-                              <Star className={`size-5 ${n <= reviewDraft.rating ? "fill-amber-400 text-amber-400" : "text-slate-200"}`} />
-                            </button>
-                          ))}
-                        </div>
-
-                        <textarea
-                          value={reviewDraft.comment}
-                          onChange={(e) => setReviewDraft((d) => ({ ...d, comment: e.target.value }))}
-                          placeholder={t("productDetail.reviewCommentPlaceholder")}
-                          aria-label={t("productDetail.reviewCommentAria")}
-                          rows={3}
-                          maxLength={2000}
-                          className="mt-3 w-full resize-none rounded-md border border-slate-200 bg-white px-3.5 py-2.5 text-sm text-slate-900 outline-none transition-colors placeholder:text-slate-400 focus:border-emerald-500 focus:ring-2 focus:ring-emerald-500/20"
-                        />
-                        <div className="mt-3 flex flex-wrap items-center gap-2">
-                          <Button
-                            type="button"
-                            onClick={() => void submitReview()}
-                            disabled={reviewBusy}
-                            className="gap-1.5 bg-slate-900 text-white hover:bg-slate-800"
-                          >
-                            {reviewBusy && <Loader2 className="size-3.5 animate-spin" />}
-                            {myReview && !editingReview ? t("productDetail.updateReview") : t("productDetail.submitReview")}
-                          </Button>
-                          {myReview && (
-                            <>
-                              {!editingReview && (
-                                <Button type="button" variant="outline" size="sm" className="border-slate-200 text-slate-600" onClick={startEditReview}>
-                                  <Pencil className="size-3.5" />
-                                  {t("productDetail.editReview")}
-                                </Button>
-                              )}
-                              {editingReview && (
-                                <Button type="button" variant="ghost" size="sm" className="text-slate-500" onClick={cancelEditReview}>
-                                  {t("productDetail.cancelEdit")}
-                                </Button>
-                              )}
-                              <Button type="button" variant="outline" size="sm" className="gap-1.5 border-red-200 text-red-600 hover:bg-red-50" onClick={() => void handleDeleteReview()} disabled={reviewBusy}>
-                                <Trash2 className="size-3.5" />
-                                {t("productDetail.deleteReview")}
-                              </Button>
-                            </>
-                          )}
-                        </div>
-                      </div>
-                    ) : (
-                      <div className="rounded-2xl border border-slate-200 bg-white p-5 text-center">
-                        <p className="text-sm font-semibold text-slate-900">{t("productDetail.reviewLoginTitle")}</p>
-                        <p className="mt-1 text-xs text-slate-400">{t("productDetail.reviewLoginDesc")}</p>
-                        <Button type="button" className="mt-4 gap-1.5 bg-slate-900 text-white hover:bg-slate-800" onClick={() => navigate(`/auth?returnTo=${encodeURIComponent(`/product/${productId}`)}`)}>
-                          {t("auth.signIn")}
-                        </Button>
-                      </div>
-                    )}
-
                     {/* Summary + list */}
                     {reviewSummary.total > 0 && <div className="rounded-2xl border border-slate-200 bg-white p-5"><RatingDistribution summary={reviewSummary} t={t} /></div>}
                     {reviews.length === 0 ? (
@@ -1493,13 +1353,7 @@ export default function ShopProductDetail() {
                                 ))}
                               </div>
                             )}
-                            {r.mine && (
-                              <div className="mt-2 flex items-center gap-2">
-                                <button type="button" onClick={startEditReview} className="text-xs font-medium text-slate-500 transition-colors hover:text-slate-700">{t("productDetail.editReview")}</button>
-                                <span className="text-slate-200">·</span>
-                                <button type="button" onClick={() => void handleDeleteReview()} className="text-xs font-medium text-red-500 transition-colors hover:text-red-700">{t("productDetail.deleteReview")}</button>
-                              </div>
-                            )}
+
                           </div>
                         ))}
                         {reviewHasMore && (

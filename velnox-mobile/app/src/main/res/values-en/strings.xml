@@ -478,6 +478,7 @@
     <string name="product_recommendations_empty">No recommendations available</string>
     <string name="product_specifications_title">Specifications</string>
     <string name="product_reviews_empty">No reviews yet</string>
+    <string name="product_reviews_unavailable">Product reviews are currently unavailable</string>
     <string name="product_reviews_count">%1$d reviews</string>
     <string name="product_confirm">Confirm</string>
     <string name="product_options_selected">Selected: %1$s</string>

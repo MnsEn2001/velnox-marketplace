@@ -382,18 +382,8 @@ catalogRoutes.get("/announcements", async (c) => {
 /**
  * GET & POST /api/v1/products/:id/reviews
  */
-catalogRoutes.get("/products/:id/reviews", async (c) => {
-  return c.json({ success: true, data: { reviews: [], total: 0 } });
-});
-
-catalogRoutes.post("/products/:id/reviews", async (c) => {
-  const body = (await c.req.json().catch(() => null)) as any;
-  return c.json({ success: true, data: { id: crypto.randomUUID(), ...body } }, 201);
-});
-
-/**
- * GET /api/v1/shops/:id/reviews
- */
-catalogRoutes.get("/shops/:id/reviews", async (c) => {
-  return c.json({ success: true, data: { reviews: [], total: 0 } });
-});
+// The legacy endpoint has no persistent verified-purchase review store.
+// Do not report a successful write or an authoritative empty list.
+catalogRoutes.get("/products/:id/reviews", (c) => c.json({success:false,error:{code:"REVIEWS_UNAVAILABLE",message:"Verified-purchase reviews are not enabled."}},503));
+catalogRoutes.post("/products/:id/reviews", (c) => c.json({success:false,error:{code:"REVIEWS_UNAVAILABLE",message:"Verified-purchase reviews are not enabled."}},503));
+catalogRoutes.get("/shops/:id/reviews", (c) => c.json({success:false,error:{code:"REVIEWS_UNAVAILABLE",message:"Verified-purchase reviews are not enabled."}},503));

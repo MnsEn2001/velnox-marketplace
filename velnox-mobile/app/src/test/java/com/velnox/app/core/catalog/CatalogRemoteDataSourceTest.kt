@@ -366,4 +366,21 @@ class CatalogRemoteDataSourceTest {
         assertEquals("https://img.test/1.jpg", reviews.items.first().images.first())
         assertEquals(1, reviews.distribution["5"])
     }
+    @Test
+    fun `unavailable or malformed reviews never become an authoritative empty list`() = runBlocking {
+        val cases = listOf(
+            404 to "{}",
+            503 to "{\"success\":false}",
+            200 to "{\"success\":true,\"data\":{\"reviews\":[],\"total\":0}}",
+            200 to "{\"success\":true,\"data\":{\"items\":[{\"id\":\"r1\"}],\"total\":1,\"avgRating\":5}}",
+        )
+        for ((status, body) in cases) {
+            val result = CatalogRemoteDataSource(baseUrl = "https://example.test", client = client(status, body)).reviews("prod-1")
+            assertTrue(result is CatalogResult.Failed)
+        }
+        val empty = CatalogRemoteDataSource(baseUrl = "https://example.test", client = client(200, "{\"success\":true,\"data\":{\"items\":[],\"total\":0,\"avgRating\":0}}" )).reviews("prod-1")
+        assertTrue(empty is CatalogResult.Ok)
+        assertEquals(0, (empty as CatalogResult.Ok).value.total)
+    }
+
 }

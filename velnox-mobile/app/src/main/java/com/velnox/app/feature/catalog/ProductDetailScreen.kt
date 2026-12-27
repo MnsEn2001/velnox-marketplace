@@ -1042,7 +1042,7 @@ fun ProductDetailScreen(
                                             contentAlignment = Alignment.Center,
                                         ) {
                                             Text(
-                                                text = stringResource(R.string.product_reviews_empty),
+                                                text = stringResource(if (revData == null) R.string.product_reviews_unavailable else R.string.product_reviews_empty),
                                                 style = TextXs,
                                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                             )

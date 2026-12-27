@@ -269,11 +269,12 @@ const ACTION_MAP: Record<string, (args?: any) => Promise<any>> = {
   "api.seller.orderTrackingRefresh": (a) => apiPost(`/api/seller/orders/${a.id}/tracking/refresh`),
   "api.customer.myWishlist": () => apiGet("/api/customer/wishlist"),
   "api.customer.toggleWishlistAction": (a) => apiPost("/api/customer/wishlist/toggle", a),
-  "api.customer.reviewProduct": (a) => apiPost(`/api/products/${a.productId}/reviews`, a),
+  // Never allow the non-persistent legacy review endpoint to acknowledge a write.
+  "api.customer.reviewProduct": async () => { throw new ApiError(503,"Verified-purchase reviews are not enabled.","REVIEWS_UNAVAILABLE"); },
   "api.customer.productReviews": (a) => apiGetFresh(`/api/products/${a.productId}/reviews${a.before ? `?before=${encodeURIComponent(String(a.before))}` : ""}`),
-  "api.customer.createReviewAction": (a) => apiPost(`/api/products/${a.productId}/reviews`, a),
-  "api.customer.updateReviewAction": (a) => apiPatch(`/api/reviews/${a.reviewId}`, a),
-  "api.customer.deleteReviewAction": (a) => apiDelete(`/api/reviews/${a.reviewId}`),
+  "api.customer.createReviewAction": async () => { throw new ApiError(503,"Verified-purchase reviews are not enabled.","REVIEWS_UNAVAILABLE"); },
+  "api.customer.updateReviewAction": async () => { throw new ApiError(503,"Verified-purchase reviews are not enabled.","REVIEWS_UNAVAILABLE"); },
+  "api.customer.deleteReviewAction": async () => { throw new ApiError(503,"Verified-purchase reviews are not enabled.","REVIEWS_UNAVAILABLE"); },
   "api.customer.shopReviews": (a) => apiGet(`/api/shops/${a.shopId}/reviews`),
 
   "api.customer.myNotifications": (a) => (a?.expectedOwner||getAuthState().user?.accountType==="marketplace")?primaryCommerceRequest(a?.expectedOwner,"notifications","GET"):apiGetFresh("/api/customer/notifications"),

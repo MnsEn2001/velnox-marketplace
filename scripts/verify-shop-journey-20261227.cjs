@@ -11,13 +11,14 @@ const order={id:oid,shopId:shop,shopName:"Fixture shop",orderNumber:"Fixture ord
  const product=map({...raw,id:pid,title:"[ทดสอบ] Fixture phone case"},[{id:id(8),product_id:pid,name:"Black",price_satang:17900,stock:3}]),recommended=map({...raw,id:otherProduct,title:"Fixture recommended product"});
  const browser=await chromium.launch({executablePath:process.env.CHROMIUM_EXECUTABLE||undefined,args:["--no-sandbox"]});try{
  for(const width of [320,390,768,1440]){
- const ctx=await browser.newContext({viewport:{width,height:844},locale:"th-TH",serviceWorkers:"block"});let wrong=false,status="paid",ownerRequests=0,mutation=0;const errors=[];
+ const ctx=await browser.newContext({viewport:{width,height:844},locale:"th-TH",serviceWorkers:"block"});let wrong=false,status="paid",ownerRequests=0,mutation=0,reviewStub=false;const errors=[];
  await ctx.route("**/*",async route=>{
   const r=route.request(),u=new URL(r.url()),p=u.pathname;
   if(![origin,"https://velnox-api.ma0979354966-js91934.workers.dev"].includes(u.origin))return route.abort();
   const resp=(data,code=200)=>route.fulfill({status:code,headers:{"Access-Control-Allow-Origin":origin,"Access-Control-Allow-Credentials":"true"},json:code===200?{success:true,data}:{success:false,error:{code:"UNAVAILABLE"}}});
   if(p==="/api/products/catalog")return resp({items:[product,recommended],total:2});
   if(p==="/api/products/"+pid)return resp(product);
+  if(p==="/api/products/"+pid+"/reviews"){if(r.method()!=="GET")mutation++;return reviewStub?resp({reviews:[],total:0}):resp(null,503);}
   if(p.startsWith("/api/categories")||p==="/api/shops"||p==="/api/announcements")return resp([]);
   if(p==="/api/auth/provisional/me")return resp({user:{accountType:"marketplace",accountId:owner,name:"Fixture buyer",email:"fixture@example.invalid",emailVerified:false,scope:"provisional-browse"}});
   if(p==="/api/auth/provisional/status")return resp({enabled:true,turnstileRequired:true,accountType:"marketplace"});
@@ -43,6 +44,18 @@ const order={id:oid,shopId:shop,shopName:"Fixture shop",orderNumber:"Fixture ord
  await dialog.getByRole("button",{name:/Close|ปิด/}).click();await dialog.waitFor({state:"hidden"});
  await page.getByRole("button",{name:/^แนะนำ$|^Recommended$/}).click();await page.getByText("Fixture recommended product",{exact:true}).first().waitFor();await overflow();
  await screenshot("product");
+ // Both a 503 and an old false-success envelope must be visibly unavailable;
+ // no authenticated review writer is shown until verified-purchase persistence exists.
+ for(const stub of [false,true]){
+  reviewStub=stub;
+  if(stub){await page.reload();await page.getByText("Fixture description only",{exact:true}).waitFor();}
+  await page.getByRole("button",{name:/^รีวิว|^Reviews/}).first().click();
+  await page.getByText(/การเขียนรีวิวยังไม่เปิดให้บริการ|Writing reviews is not available yet/).waitFor();
+  await page.getByText(/ไม่สามารถโหลดรีวิวได้|Failed to load reviews/).waitFor();
+  assert.equal(await page.getByRole("button",{name:/^ส่งรีวิว$|^Submit review$/}).count(),0);
+  assert.equal(await page.locator("textarea").count(),0);assert.equal(mutation,0);await overflow();
+ }
+ await screenshot("reviews-unavailable");
  await page.goto(origin+"/orders/"+oid);await page.getByText(order.orderNumber,{exact:true}).waitFor();await page.getByRole("region",{name:/คำขอเกี่ยวกับคำสั่งซื้อ|Order support requests/}).getByRole("button",{name:/ขอยกเลิกคำสั่งซื้อ|Request cancellation/}).waitFor();
  assert.equal(await page.locator('[aria-current="step"]').count(),1);
  await page.getByRole("link",{name:/ดูสถานะการจัดส่ง|View delivery status/}).click();await page.waitForURL("**/tracking");await page.getByRole("heading",{name:/ติดตามคำสั่งซื้อ|Track order/}).waitFor();
@@ -53,7 +66,7 @@ const order={id:oid,shopId:shop,shopName:"Fixture shop",orderNumber:"Fixture ord
  status="cancelled";await page.goto(origin+"/orders/"+oid);await page.getByText(order.orderNumber,{exact:true}).waitFor();assert.equal(await page.locator('[aria-current="step"]').count(),0);await screenshot("order");
  await page.goto(origin+"/help");await page.getByRole("heading",{name:/งานที่ใช้บ่อย|Popular tasks/}).waitFor();assert.equal(await page.getByRole("navigation",{name:/ข้อมูลนโยบาย|Policies/}).locator("a").count(),3);await overflow();await screenshot("help");
  assert.equal(errors.length,0,JSON.stringify(errors));assert.equal(mutation,0,"unexpected writes");await ctx.close();
- console.log("PASS buyer journey "+width+": default product details, authentic recommendation response, variant price, order/tracking/payment state, wrong owner cleared, canceled status, help links; no mutations or overflow");
+ console.log("PASS buyer journey "+width+": default product details, authentic recommendation response, variant price, unavailable reviews (503 and legacy stub), order/tracking/payment state, wrong owner cleared, canceled status, help links; no mutations or overflow");
  }
  }finally{await browser.close();}
 })().catch(e=>{console.error(e);process.exitCode=1});

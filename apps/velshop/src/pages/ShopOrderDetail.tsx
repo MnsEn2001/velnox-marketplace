@@ -18,16 +18,7 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
 } from "@velnox/shared/components/ui/alert-dialog";
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
-} from "@velnox/shared/components/ui/dialog";
 import { Skeleton } from "@velnox/shared/components/ui/skeleton";
-import { Textarea } from "@velnox/shared/components/ui/textarea";
 import { api, ApiError } from "@velnox/shared/lib/api-routes";
 import {
   formatBaht,
@@ -60,7 +51,6 @@ import {
   Package,
   QrCode,
   RefreshCw,
-  Star,
   Truck,
   XCircle,
 } from "lucide-react";
@@ -224,7 +214,7 @@ const RESERVATION_TONE_STYLES: Record<
 };
 
 export default function ShopOrderDetail() {
-  const { t } = useLanguage();
+  const { t, lang } = useLanguage();
   const { orderId } = useParams<{ orderId: string }>();
   const navigate = useNavigate();
   const orderDetail = useAction(api.customer.orderDetail);
@@ -238,7 +228,6 @@ export default function ShopOrderDetail() {
   const reorder = useAction(api.customer.reorderAction);
   const createConversation = useAction(api.customer.createConversationAction);
   const cancelOrder = useAction(api.commerce.cancelOrderAction);
-  const reviewProduct = useAction(api.customer.reviewProduct);
   const [order, setOrder] = useState<OrderDetail | null>(null);
   const [error, setError] = useState<string | null>(null);
   /**
@@ -256,10 +245,6 @@ export default function ShopOrderDetail() {
 
   // cancel dialog
   const [cancelOpen, setCancelOpen] = useState(false);
-  // review dialog
-  const [reviewTarget, setReviewTarget] = useState<OrderItemRow | null>(null);
-  const [reviewRating, setReviewRating] = useState(5);
-  const [reviewComment, setReviewComment] = useState("");
 
   /** Translated label for a tracking status, falling back to the raw status. */
   const trackingLabel = useCallback(
@@ -374,27 +359,6 @@ export default function ShopOrderDetail() {
       }
     } catch (err) {
       toast.error(err instanceof Error ? err.message : t("orderDetail.buyAgainFailed"));
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  const handleSubmitReview = async () => {
-    if (!order || !reviewTarget) return;
-    setBusy(true);
-    try {
-      await reviewProduct({
-        productId: reviewTarget.productId,
-        orderId: order.id,
-        rating: reviewRating,
-        comment: reviewComment.trim() || undefined,
-      });
-      toast.success(t("orderDetail.reviewSuccess"));
-      setReviewTarget(null);
-      setReviewComment("");
-      setReviewRating(5);
-    } catch (err) {
-      toast.error(err instanceof Error ? err.message : t("orderDetail.reviewFailed"));
     } finally {
       setBusy(false);
     }
@@ -897,23 +861,9 @@ export default function ShopOrderDetail() {
                       </p>
                     </div>
                   </div>
-                  <div className="flex shrink-0 items-center gap-3">
+                  <div className="flex shrink-0 flex-col items-end gap-1 sm:flex-row sm:items-center sm:gap-3">
                     <p className="text-sm font-bold tabular-nums text-slate-900">{formatBaht(item.subtotal)}</p>
-                    {REVIEWABLE.has(order.status) && (
-                      <Button
-                        variant="outline"
-                        size="sm"
-                        className="gap-1 border-slate-200 text-slate-600"
-                        onClick={() => {
-                          setReviewTarget(item);
-                          setReviewRating(5);
-                          setReviewComment("");
-                        }}
-                      >
-                        <Star className="size-3.5" />
-                        {t("orderDetail.review")}
-                      </Button>
-                    )}
+                    {REVIEWABLE.has(order.status) && <span className="text-xs text-slate-500">{lang==="th"?"ยังไม่เปิดเขียนรีวิว":lang==="my"?"သုံးသပ်ချက်ရေးသား၍ မရသေးပါ":"Reviews not open yet"}</span>}
                   </div>
                 </div>
               );
@@ -1215,60 +1165,7 @@ export default function ShopOrderDetail() {
         </AlertDialogContent>
       </AlertDialog>
 
-      {/* Review */}
-      <Dialog open={reviewTarget !== null} onOpenChange={(open) => !open && setReviewTarget(null)}>
-        <DialogContent className="bg-white sm:max-w-sm">
-          <DialogHeader>
-            <DialogTitle className="text-slate-900">{t("orderDetail.reviewTitle")}</DialogTitle>
-            <DialogDescription>{reviewTarget?.productName}</DialogDescription>
-          </DialogHeader>
-          <div className="space-y-4">
-            <div>
-              <label className="text-xs font-medium text-slate-500">{t("orderDetail.rating")}</label>
-              <div className="mt-2 flex gap-1">
-                {Array.from({ length: 5 }).map((_, i) => (
-                  <button
-                    key={i}
-                    type="button"
-                    onClick={() => setReviewRating(i + 1)}
-                    className="transition-transform hover:scale-110"
-                    aria-label={t("orderDetail.stars", { n: i + 1 })}
-                  >
-                    <Star
-                      className={`size-6 ${i < reviewRating ? "fill-amber-400 text-amber-400" : "text-slate-200"}`}
-                    />
-                  </button>
-                ))}
-              </div>
-            </div>
-            <div>
-              <label className="text-xs font-medium text-slate-500">{t("orderDetail.comment")}</label>
-              <Textarea
-                value={reviewComment}
-                onChange={(e) => setReviewComment(e.target.value)}
-                placeholder={t("orderDetail.commentPlaceholder")}
-                className="mt-1.5 rounded-md border-slate-200 text-sm"
-                rows={3}
-              />
-            </div>
-            <p className="rounded-md bg-accent px-3 py-2 text-xs text-emerald-700">
-              {t("orderDetail.verifiedNote")}
-            </p>
-          </div>
-          <DialogFooter>
-            <Button variant="outline" className="border-slate-200 text-slate-600" onClick={() => setReviewTarget(null)}>
-              {t("orderDetail.close")}
-            </Button>
-            <Button
-              className="gap-1.5 bg-slate-900 text-white hover:bg-slate-800"
-              onClick={handleSubmitReview}
-              disabled={busy}
-            >
-              {busy ? t("orderDetail.sending") : t("orderDetail.submitReview")}
-            </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
+
 
       <ShopFooter />
     </div>

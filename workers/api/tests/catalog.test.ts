@@ -4,6 +4,17 @@ import { createApplication } from "./test-application.js";
 describe("Catalog Domain Tests (Categories, Products, Shops)", () => {
   const app = createApplication();
 
+  it("legacy review reads and writes fail closed instead of fabricating success", async () => {
+    for (const [method, path] of [["GET","/api/v1/products/prod-001/reviews"],["POST","/api/v1/products/prod-001/reviews"],["GET","/api/v1/shops/shop-001/reviews"]]) {
+      const res = await app.request(path, { method, ...(method === "POST" ? { body: JSON.stringify({rating:5,comment:"fixture"}), headers:{"Content-Type":"application/json"} } : {}) });
+      expect(res.status).toBe(503);
+      const payload = (await res.json()) as any;
+      expect(payload.success).toBe(false);
+      expect(payload.error.code).toBe("REVIEWS_UNAVAILABLE");
+      expect(payload.data).toBeUndefined();
+    }
+  });
+
   it("GET /api/v1/categories returns hierarchical category tree", async () => {
     const res = await app.request("/api/v1/categories");
     expect(res.status).toBe(200);

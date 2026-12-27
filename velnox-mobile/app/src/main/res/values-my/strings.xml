@@ -478,6 +478,7 @@
     <string name="product_recommendations_empty">လောလောဆယ် အကြံပြုချက် မရှိပါ</string>
     <string name="product_specifications_title">အချက်အလက်များ</string>
     <string name="product_reviews_empty">သုံးသပ်ချက် မရှိသေးပါ</string>
+    <string name="product_reviews_unavailable">ကုန်ပစ္စည်းသုံးသပ်ချက်များကို လက်ရှိဖွင့်၍မရပါ</string>
     <string name="product_reviews_count">သုံးသပ်ချက် %1$d ခု</string>
     <string name="product_confirm">အတည်ပြုပါ</string>
     <string name="product_options_selected">ရွေးချယ်ထားသော: %1$s</string>
