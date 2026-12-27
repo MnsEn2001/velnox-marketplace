@@ -1,0 +1,16 @@
+# Verified-purchase review readiness — 27 December 2026
+
+## Immediate correctness gate
+The legacy Worker product-review POST returned an ID without persistence, and its reads returned an unconditional empty list. Production's non-local route gate already denies this endpoint. The legacy product and order-detail UI nevertheless contained composers that interpreted resolved promises as successful review submissions. Native Android also interpreted 404 or malformed successful envelopes as a genuine empty review list. Do not advertise review functionality from these stubs.
+
+This patch disables legacy writes explicitly at the Worker and shared client, removes product and legacy order review writers, preserves read-only list rendering for recognized data, and displays honest unavailability while the verified-purchase API is not ready. Android does not turn unavailable or malformed responses into empty or five-star reviews. No production data or Worker flags are changed by this source patch.
+
+## Next implementation gate: primary persistent reviews (not live yet)
+Use an additive migration in **both** split schema lineages, using the current marketplace principal and scoped database functions. Do not layer the old initial schema or add permission to raw customer tables. The real review workflow requires:
+1. Buyer: authenticated eligible delivered/paid order item owned by actor, matching product and seller; verify real payment environment; explicit fixture-only namespace for Sandbox integration. Unique order-item constraint, idempotent request/replay validation, rating 1–5 and bounded text. A changed request must not silently overwrite. Read back persisted review rather than infer success from HTTP alone.
+2. Public: only visible published reviews on published product of matching shop; paginated stable cursor, persisted aggregate with hidden/reported decisions applied consistently, anonymized public buyer label; no email, contact, address, payment or order identifiers. Never include Sandbox fixture reviews in the real aggregate.
+3. Seller: permission-checked own-shop listing, response and report actions; seller cannot remove criticism, edit buyer text/rating, or access another seller's rows.
+4. VelCenter: separate moderator capability, MFA-authenticated, reasoned accept/dismiss report and publication decision, audit entry and idempotent replay. No blanket permissions, raw database access or payments.
+5. Web and native clients: show review actions only on verified eligibility result; disable old legacy stubs. Respect original theme and responsive layout. Test duplicate submission, lost response, revoked/mismatched buyer/seller/Moderator, undelivered/refunded/test order, invalid stars, public aggregate after moderation and readback. Use disposable PostgreSQL fixtures before considering a reviewed primary migration, then separate authorized live acceptance. No live charge or paid service required for development.
+
+Benchmarks: [Shop reviews and delivery eligibility](https://help.shopify.com/en/manual/online-sales-channels/shop/product-reviews), [Shopify review reply and report](https://help.shopify.com/en/manual/online-sales-channels/shop/product-reviews/manage).

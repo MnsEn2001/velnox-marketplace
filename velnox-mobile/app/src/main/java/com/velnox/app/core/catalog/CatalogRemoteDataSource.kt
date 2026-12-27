@@ -208,17 +208,10 @@ class CatalogRemoteDataSource(
         router.executeWithFailover(isIdempotent = true) { host, dialect ->
             val raw = get(host, "/api/products/${encode(productId)}/reviews")
             when (raw) {
-                is Raw.Failure -> {
-                    // Graceful degradation for endpoints not yet ported to Workers
-                    if (raw.error == CatalogError.NotFound) {
-                        CatalogResult.Ok(ProductReviewsData(items = emptyList(), total = 0))
-                    } else {
-                        CatalogResult.Failed(raw.error)
-                    }
-                }
+                is Raw.Failure -> CatalogResult.Failed(raw.error)
                 is Raw.Success -> {
-                    val data = raw.dataObject() ?: return@executeWithFailover CatalogResult.Ok(ProductReviewsData())
-                    parseReviews(data)?.let { CatalogResult.Ok(it) } ?: CatalogResult.Ok(ProductReviewsData())
+                    val data = raw.dataObject() ?: return@executeWithFailover CatalogResult.Failed(CatalogError.Server)
+                    parseReviews(data)?.let { CatalogResult.Ok(it) } ?: CatalogResult.Failed(CatalogError.Server)
                 }
             }
         }
@@ -570,8 +563,12 @@ class CatalogRemoteDataSource(
     }
 
     private fun parseReviews(data: JSONObject): ProductReviewsData? {
-        val total = data.optInt("total", 0)
-        val avgRating = data.numberOrNull("avgRating") ?: 0.0
+        // A legacy stub returning {reviews:[], total:0} is not a real review response.
+        val itemsArray = data.optJSONArray("items") ?: return null
+        val total = data.optInt("total", -1)
+        if (total < 0 || total < itemsArray.length()) return null
+        val avgRating = data.numberOrNull("avgRating") ?: return null
+        if (!avgRating.isFinite() || avgRating !in 0.0..5.0) return null
         val distObj = data.optJSONObject("distribution")
         val distMap = LinkedHashMap<String, Int>()
         if (distObj != null) {
@@ -583,34 +580,32 @@ class CatalogRemoteDataSource(
         }
 
         val itemsList = ArrayList<ProductReview>()
-        val itemsArray = data.optJSONArray("items")
-        if (itemsArray != null) {
-            for (i in 0 until itemsArray.length()) {
-                val rObj = itemsArray.optJSONObject(i) ?: continue
-                val rId = rObj.stringOrNull("id") ?: continue
-                val rating = rObj.optInt("rating", 5)
-                val comment = rObj.stringOrNull("comment")
-                val userObj = rObj.optJSONObject("user")
-                val author = userObj?.stringOrNull("name")
-                    ?: rObj.stringOrNull("authorName")
-                    ?: rObj.stringOrNull("userName")
-                val createdAt = rObj.optLong("createdAt", 0L).takeIf { it > 0 }
-                val imagesList = ArrayList<String>()
-                val imgArray = rObj.optJSONArray("images")
-                if (imgArray != null) {
-                    for (j in 0 until imgArray.length()) {
-                        imgArray.optString(j).takeIf { it.isNotBlank() }?.let { imagesList += it }
-                    }
+        for (i in 0 until itemsArray.length()) {
+            val rObj = itemsArray.optJSONObject(i) ?: return null
+            val rId = rObj.stringOrNull("id") ?: return null
+            val rating = rObj.optInt("rating", -1)
+            if (rating !in 1..5) return null
+            val comment = rObj.stringOrNull("comment")
+            val userObj = rObj.optJSONObject("user")
+            val author = userObj?.stringOrNull("name")
+                ?: rObj.stringOrNull("authorName")
+                ?: rObj.stringOrNull("userName")
+            val createdAt = rObj.optLong("createdAt", 0L).takeIf { it > 0 }
+            val imagesList = ArrayList<String>()
+            val imgArray = rObj.optJSONArray("images")
+            if (imgArray != null) {
+                for (j in 0 until imgArray.length()) {
+                    imgArray.optString(j).takeIf { it.isNotBlank() }?.let { imagesList += it }
                 }
-                itemsList += ProductReview(
-                    id = rId,
-                    rating = rating,
-                    comment = comment,
-                    authorName = author,
-                    createdAt = createdAt,
-                    images = imagesList,
-                )
             }
+            itemsList += ProductReview(
+                id = rId,
+                rating = rating,
+                comment = comment,
+                authorName = author,
+                createdAt = createdAt,
+                images = imagesList,
+            )
         }
 
         return ProductReviewsData(

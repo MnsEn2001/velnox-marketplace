@@ -478,6 +478,7 @@
     <string name="product_recommendations_empty">ไม่มีสินค้าแนะนำในขณะนี้</string>
     <string name="product_specifications_title">คุณสมบัติสินค้า</string>
     <string name="product_reviews_empty">ยังไม่มีรีวิวสำหรับสินค้านี้</string>
+    <string name="product_reviews_unavailable">ยังไม่สามารถโหลดรีวิวสินค้าได้</string>
     <string name="product_reviews_count">%1$d รีวิว</string>
     <string name="product_confirm">ยืนยัน</string>
     <string name="product_options_selected">เลือกแล้ว: %1$s</string>
