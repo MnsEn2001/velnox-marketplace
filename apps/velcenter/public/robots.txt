@@ -1,6 +1,5 @@
 User-agent: *
 Allow: /
 
-# VelShop (public marketplace) — crawlable
-# VelSeller / VelCenter — private dashboards, NOINDEX via <meta robots> per entry
-Sitemap: https://velnox.com/sitemap.xml
+# Let crawlers read the prelaunch noindex directive in page HTML.
+# No sitemap is advertised until verified public production routes are ready.

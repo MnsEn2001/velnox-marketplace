@@ -37,6 +37,12 @@ const order={id:oid,shopId:shop,shopName:"Fixture shop",orderNumber:"Fixture ord
  const overflow=async()=>assert(await page.locator("html").evaluate(el=>el.scrollWidth<=el.clientWidth+1),"overflow "+width+" "+page.url());
  const screenshot=async(name)=>{if(process.env.VELNOX_SHOP_JOURNEY_SHOTS){await fs.mkdir(process.env.VELNOX_SHOP_JOURNEY_SHOTS,{recursive:true});await page.screenshot({path:path.join(process.env.VELNOX_SHOP_JOURNEY_SHOTS,name+"-"+width+".png"),fullPage:true});}};
  await page.goto(origin+"/products/"+pid);await page.getByText("Fixture description only",{exact:true}).waitFor();
+ const assertNoMerchantSeo=async()=>{
+  assert.equal(await page.locator('head meta[name="robots"]').getAttribute("content"),"noindex, nofollow");
+  assert.equal(await page.locator('head script[type="application/ld+json"]').count(),0,"prelaunch must not advertise merchant offers");
+  assert.equal(await page.locator('head meta[property="og:type"]').getAttribute("content"),"website");
+ };
+ await assertNoMerchantSeo();
  await page.getByText(/สินค้าทดสอบเท่านั้น|Test item only/).waitFor();await page.getByText(/เลือกขนส่งด้วยตัวเอง|Choose your delivery/).waitFor();
  assert.equal(await page.getByRole("button",{name:/^รายละเอียด$|^Details$/}).getAttribute("aria-pressed"),"true");
  await page.getByRole("button",{name:/เลือกตัวเลือก|Select options|เลือกสินค้า|Choose options/}).first().click();
@@ -56,6 +62,12 @@ const order={id:oid,shopId:shop,shopName:"Fixture shop",orderNumber:"Fixture ord
   assert.equal(await page.locator("textarea").count(),0);assert.equal(mutation,0);await overflow();
  }
  await screenshot("reviews-unavailable");
+ // Direct product load and real client-side links must leave no commercial metadata.
+ await page.getByRole("link",{name:/ตลาด|^Market$/}).first().click();await page.waitForURL(origin+"/products");
+ await page.getByText("[ทดสอบ] Fixture phone case",{exact:true}).first().waitFor();
+ await page.waitForFunction(()=>/^(สินค้าทั้งหมด|All products) — VelShop$/.test(document.title));
+ await assertNoMerchantSeo();
+
  await page.goto(origin+"/orders/"+oid);await page.getByText(order.orderNumber,{exact:true}).waitFor();await page.getByRole("region",{name:/คำขอเกี่ยวกับคำสั่งซื้อ|Order support requests/}).getByRole("button",{name:/ขอยกเลิกคำสั่งซื้อ|Request cancellation/}).waitFor();
  assert.equal(await page.locator('[aria-current="step"]').count(),1);
  await page.getByRole("link",{name:/ดูสถานะการจัดส่ง|View delivery status/}).click();await page.waitForURL("**/tracking");await page.getByRole("heading",{name:/ติดตามคำสั่งซื้อ|Track order/}).waitFor();

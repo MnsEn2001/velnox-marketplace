@@ -11,6 +11,11 @@ export VELNOX_CHROMIUM="${VELNOX_CHROMIUM:-${CHROMIUM_EXECUTABLE:-}}"
 for portal in velshop velseller velcenter; do
   bun --filter "@velnox/$portal" typecheck || exit 1
   bun --filter "@velnox/$portal" build || exit 1
+  # No private/prelaunch entry should be indexable, even with JS disabled.
+  grep -q 'name="robots" content="noindex, nofollow"' "apps/$portal/dist/index.html" || exit 1
+  if grep -Eiq '^[[:space:]]*Sitemap:|velnox\.com' "apps/$portal/dist/robots.txt" || grep -q '<loc>' "apps/$portal/dist/sitemap.xml"; then
+    echo "FAIL prelaunch crawler metadata $portal"; exit 1
+  fi
 done
 tests=(
   verify-ui-entry-points-browser.cjs
