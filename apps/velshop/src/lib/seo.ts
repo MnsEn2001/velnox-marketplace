@@ -38,8 +38,11 @@ function upsertCanonical(href: string): void {
   el.setAttribute("href", href);
 }
 
-function upsertJsonLd(data: object | object[]): void {
+function removeJsonLd(): void {
   document.head.querySelectorAll('script[data-seo-jsonld="true"]').forEach((s) => s.remove());
+}
+
+function upsertJsonLd(data: object | object[]): void {
   const script = document.createElement("script");
   script.type = "application/ld+json";
   script.setAttribute("data-seo-jsonld", "true");
@@ -66,7 +69,25 @@ export function setSeo(input: SeoInput): void {
   if (input.ogImage) {
     upsertMeta("property", "og:image", input.ogImage);
     upsertMeta("name", "twitter:image", input.ogImage);
+  } else {
+    document.head.querySelectorAll('meta[property="og:image"], meta[name="twitter:image"]').forEach((el) => el.remove());
   }
   upsertCanonical(url.split("?")[0]);
-  if (input.jsonLd) upsertJsonLd(input.jsonLd);
+  // Omission means no structured data on this page, not reuse of old offers.
+  removeJsonLd();
+  // Prelaunch: no commercial structured data until real checkout and item
+  // eligibility are verified. Never infer merchant availability from stock.
+  if (input.jsonLd && !document.head.querySelector('meta[name="robots"][content*="noindex"]')) upsertJsonLd(input.jsonLd);
+}
+
+/** Clear managed detail metadata when leaving a product route, including
+ * destinations with no page-specific SEO effect. The static robots directive
+ * must survive every SPA navigation. */
+export function resetSeo(): void {
+  removeJsonLd();
+  document.head.querySelectorAll(
+    'link[rel="canonical"], meta[property^="og:"], meta[name^="twitter:"]',
+  ).forEach((el) => el.remove());
+  document.title = "Velnox — VelShop · Commerce that remembers you";
+  upsertMeta("name", "description", "VelShop — Velnox marketplace · Commerce that remembers you");
 }

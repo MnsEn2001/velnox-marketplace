@@ -26,7 +26,7 @@ import {
   formatRelativeTime,
   type StoreProduct,
 } from "@velnox/shared/lib/commerce";
-import { setSeo } from "@/lib/seo";
+import { resetSeo, setSeo } from "@/lib/seo";
 import { ACTION_BUTTON_CLASSES } from "@/lib/productActions";
 import { useAction } from "@velnox/shared/lib/api-routes";
 import { GalleryLightbox } from "@velnox/shared/components/shop/GalleryLightbox";
@@ -780,18 +780,15 @@ export default function ShopProductDetail() {
 
   useEffect(() => {
     if (!product) return;
-    const rating = reviewSummary.total > 0 ? { ratingValue: reviewSummary.avgRating.toFixed(1), ratingCount: reviewSummary.total } : undefined;
     setSeo({
       title: `${product.name} — VelShop`,
       description: product.description ?? t("productDetail.seoDesc", { name: product.name, price: formatBaht(product.price), unit: product.unit, shop: product.shopName ?? t("productDetail.defaultShop") }),
-      ogType: "product", ogImage: (activeImage?.displayUrl || activeImage?.url || validGallery[0]?.img?.displayUrl) ?? undefined,
-      jsonLd: {
-        "@context": "https://schema.org", "@type": "Product", name: product.name, description: product.description ?? undefined, image: (activeImage?.displayUrl || activeImage?.url || validGallery[0]?.img?.displayUrl) ?? undefined,
-        ...(rating ? { aggregateRating: { "@type": "AggregateRating", ...rating } } : {}),
-        offers: { "@type": "Offer", priceCurrency: "THB", price: product.price, availability: outOfStock ? "https://schema.org/OutOfStock" : "https://schema.org/InStock" },
-      },
+      // No Product/Offer schema or merchant availability during prelaunch:
+      // stock by itself cannot establish whether an item is really buyable.
+      ogImage: (activeImage?.displayUrl || activeImage?.url || validGallery[0]?.img?.displayUrl) ?? undefined,
     });
-  }, [product, reviewSummary, images, validGallery, activeImage, outOfStock, t]);
+    return resetSeo;
+  }, [product, validGallery, activeImage, t]);
 
   /* ── Scroll restoration for refresh + back/forward ───────────────── */
   useEffect(() => {
