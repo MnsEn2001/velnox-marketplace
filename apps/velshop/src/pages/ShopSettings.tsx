@@ -24,14 +24,17 @@ export default function ShopSettings(){
     ]:[]),
     {to:protectedLink("/addresses"),label:t("profile.addresses"),icon:MapPin},
     {to:protectedLink("/notifications"),label:t("profile.notifications"),icon:Bell},
+  ];
+  const policyRows=[
     {to:"/cookies",label:t("cookies.pageTitle"),icon:Cookie},
     {to:"/privacy",label:t("profile.privacy"),icon:ShieldCheck},
     {to:"/terms",label:t("profile.terms"),icon:FileText},
     {to:"/help",label:t("profile.help"),icon:LifeBuoy},
   ];
-  return <div className="min-h-screen bg-background text-slate-900">
+  const group=(name:string,items:typeof rows)=><section className="min-w-0 rounded-xl border bg-white"><h2 className="border-b px-4 py-3 text-sm font-semibold">{name}</h2><nav aria-label={name} className="divide-y">{items.map(({to,label,icon:Icon})=><Link key={to} to={to} className="flex min-h-12 items-center gap-3 px-4 py-2.5 text-sm font-medium hover:bg-slate-50 focus-visible:outline-2 focus-visible:outline-brand"><Icon className="size-5 shrink-0 text-slate-500" aria-hidden/><span className="min-w-0 flex-1 break-words">{label}</span><ChevronRight className="size-4 shrink-0 text-slate-400" aria-hidden/></Link>)}</nav></section>;
+  return <div className="min-h-screen bg-background pb-24 text-slate-900 md:pb-0">
     <ShopHeader/>
-    <main className="mx-auto w-full max-w-2xl px-4 py-6 sm:px-6 sm:py-10">
+    <main className="mx-auto w-full max-w-4xl px-4 py-5 sm:px-6 sm:py-6">
       <h1 className="flex items-center gap-2 text-2xl font-bold"><Settings2 className="size-5 text-brand" aria-hidden/>{title}</h1>
       <p className="mt-1 text-sm text-slate-600">{tr("จัดการบัญชี ภาษา และความเป็นส่วนตัว","Manage your account, language and privacy","အကောင့်၊ ဘာသာစကားနှင့် ကိုယ်ရေးကိုယ်တာကို စီမံပါ")}</p>
       <section className="mt-5 rounded-2xl border bg-white p-4">
@@ -41,7 +44,10 @@ export default function ShopSettings(){
           <Button type="button" variant="outline" className="min-h-11" onClick={openSettings}>{t("cookies.settings")}</Button>
         </div>
       </section>
-      <nav aria-label={title} className="mt-4 divide-y overflow-hidden rounded-2xl border bg-white">{rows.map(({to,label,icon:Icon})=><Link key={to} to={to} className="flex min-h-12 items-center gap-3 px-4 py-2.5 text-sm font-medium hover:bg-slate-50 focus-visible:outline-2 focus-visible:outline-brand"><Icon className="size-5 shrink-0 text-slate-500" aria-hidden/><span className="min-w-0 flex-1 break-words">{label}</span><ChevronRight className="size-4 shrink-0 text-slate-400" aria-hidden/></Link>)}</nav>
+      <div className="mt-4 grid items-start gap-4 md:grid-cols-2">
+        {group(tr("บัญชีและความปลอดภัย","Account & security","အကောင့်နှင့် လုံခြုံရေး"),rows)}
+        {group(tr("ความเป็นส่วนตัวและความช่วยเหลือ","Privacy & support","ကိုယ်ရေးကိုယ်တာနှင့် အကူအညီ"),policyRows)}
+      </div>
     </main>
   </div>;
 }

@@ -53,8 +53,8 @@ export function ProductCard({ product, onOpen: _onOpen, onAdd: _onAdd, badgeLabe
   const detailUrl = `/products/${product.id}`;
 
   // Split price into whole + decimal for typographic hierarchy
-  const priceWhole = Math.floor(displayPrice).toLocaleString();
-  const priceDecimal = (displayPrice % 1).toFixed(2).slice(1);
+  const [priceWhole, fraction] = new Intl.NumberFormat("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 }).format(displayPrice).split(".");
+  const priceDecimal = fraction === "00" ? "" : "." + fraction;
 
   function CardLink({ to, ...props }: React.ComponentProps<typeof Link>) {
     if (catalogOnly) {
@@ -63,7 +63,7 @@ export function ProductCard({ product, onOpen: _onOpen, onAdd: _onAdd, badgeLabe
     return <Link to={to} {...props} />;
   }
   return (
-    <div className={`flex flex-col overflow-hidden border border-slate-200 bg-white transition-colors hover:border-slate-300 ${compact ? "rounded-lg" : "rounded-xl"}`}>
+    <div className={`relative min-w-0 flex flex-col overflow-hidden border border-slate-200 bg-white transition-colors hover:border-slate-300 ${compact ? "rounded-lg" : "rounded-xl"}`}>
       {/* ── Image (navigates to Product Detail) ── */}
       <CardLink
         to={detailUrl}
@@ -83,8 +83,9 @@ export function ProductCard({ product, onOpen: _onOpen, onAdd: _onAdd, badgeLabe
 	              style={{ contentVisibility: "auto", containIntrinsicSize: "300px 300px" }}
 	            />
 	          ) : (
-            <span className="flex size-full items-center justify-center">
-              <ImageOff className="size-8 text-slate-300" />
+            <span className="flex size-full flex-col items-center justify-center gap-2 text-center text-xs text-slate-500">
+              <ImageOff aria-hidden className="size-8 text-slate-300" />
+              {t("productDetail.noImage")}
             </span>
           );
         })()}
@@ -100,6 +101,7 @@ export function ProductCard({ product, onOpen: _onOpen, onAdd: _onAdd, badgeLabe
               -{Math.round(displayDiscountPercent)}%
             </span>
           )}
+      </CardLink>
         {!catalogOnly && onWishlist && (
           <button
             type="button"
@@ -107,7 +109,7 @@ export function ProductCard({ product, onOpen: _onOpen, onAdd: _onAdd, badgeLabe
             disabled={wishToggling||wishlistDisabled}
             aria-pressed={wishlistUnknown?undefined:!!wishlisted}
             aria-busy={wishlistDisabled&&!wishlistUnknown?true:undefined}
-            className={`absolute right-1 top-1 flex items-center justify-center rounded-squircle-sm bg-white/80 backdrop-blur-sm transition-colors hover:bg-white ${compact ? "size-7" : "right-2 top-2 size-8"}`}
+            className={`absolute right-1 top-1 z-10 flex items-center justify-center rounded-squircle-sm bg-white/80 backdrop-blur-sm transition-colors hover:bg-white ${compact ? "size-11" : "right-2 top-2 size-11"}`}
             aria-label={t("product.ariaWishlist")}
           >
             {wishToggling ? (
@@ -117,7 +119,7 @@ export function ProductCard({ product, onOpen: _onOpen, onAdd: _onAdd, badgeLabe
             )}
           </button>
         )}
-      </CardLink>
+
 
       {/* ── Info ── */}
       <div className={`flex flex-1 flex-col ${compact ? "gap-0.5 p-1.5" : "p-3 sm:p-3.5"}`}>
@@ -132,10 +134,10 @@ export function ProductCard({ product, onOpen: _onOpen, onAdd: _onAdd, badgeLabe
         {/* Price — current price + struck-through original when discounted. */}
         <div className="flex min-w-0 flex-wrap items-baseline gap-x-1.5 gap-y-1">
           <div className="flex items-baseline gap-x-1">
-            <span className="text-xl font-bold tabular-nums tracking-tight text-red-600" style={{ overflowWrap: "anywhere" }}>{priceWhole}</span>
-            <span className="text-2xs font-medium text-red-600">{priceDecimal}</span>
+            <span className="text-xl font-bold tabular-nums tracking-tight text-red-600" style={{ overflowWrap: "anywhere" }}>฿{priceWhole}</span>
+            {priceDecimal && <span className="text-xs font-medium text-red-600">{priceDecimal}</span>}
           </div>
-          <span className="text-xs font-normal text-slate-400">{product.unit ? `/${product.unit}` : ""}</span>
+          <span className="text-xs font-normal text-slate-600">{product.unit ? `/${product.unit}` : ""}</span>
           {displayCompareAtPrice != null && displayCompareAtPrice > displayPrice && (
             <span className="text-2xs text-slate-400 line-through tabular-nums" style={{ overflowWrap: "anywhere" }}>
               {formatBaht(displayCompareAtPrice)}
@@ -188,8 +190,8 @@ export function ProductCard({ product, onOpen: _onOpen, onAdd: _onAdd, badgeLabe
         )}
 
         {/* Stock warning (non-compact only, when no reviews/sold) */}
-        {!catalogOnly && !compact && !hasReviews && sold === 0 && (
-          <p className={`mt-0.5 text-2xs ${outOfStock ? "font-medium text-red-500" : available <= 5 ? "font-medium text-amber-600" : "text-slate-400"}`}>
+        {!catalogOnly && !compact && (
+          <p className={`mt-0.5 text-2xs ${outOfStock ? "font-medium text-red-500" : available <= 5 ? "font-medium text-amber-700" : "text-slate-600"}`}>
             {outOfStock ? t("product.outOfStock") : available <= 5 ? t("product.lowStock", { count: available, unit: product.unit }) : t("product.inStockShort")}
           </p>
         )}

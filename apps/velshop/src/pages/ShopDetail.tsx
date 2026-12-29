@@ -14,7 +14,7 @@ import { formatBaht, type StoreProduct } from "@velnox/shared/lib/commerce";
 import { useTracking } from "@velnox/shared/lib/track";
 import { setSeo } from "@/lib/seo";
 import { useAction } from "@velnox/shared/lib/api-routes";
-import { ArrowLeft, ChevronDown, ChevronUp, MessageCircle, Package, ShieldCheck, Star, Store } from "lucide-react";
+import { ArrowLeft, ChevronDown, ChevronUp, MessageCircle, Package, Search, Store, X } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router";
 import {startPrimaryChat} from "@velnox/shared/lib/primary-chat";
@@ -58,6 +58,8 @@ export default function ShopDetail() {
   const [descExpanded, setDescExpanded] = useState(false);
   const [searchQuery, setSearchQuery] = useState("");
   const [sortBy, setSortBy] = useState<string>("newest");
+  const [stockOnly, setStockOnly] = useState(false);
+  const [revision, setRevision] = useState(0);
   const [selectedProduct, setSelectedProduct] = useState<StoreProduct | null>(null);
   const [chatStarting, setChatStarting] = useState(false);
   const chatStartRef=useRef<AbortController|null>(null);
@@ -96,19 +98,35 @@ export default function ShopDetail() {
     } catch {toast.error(t("productDetail.wishlistFailed"));}
   };
 
-  const load = useCallback(async () => {
+  useEffect(() => {
     if (!shopId) return;
+    let active = true;
     setLoading(true);
-    try {
-      const res = await shopDetail({ shopId });
-      setShop(res.shop as ShopRow);
-      setProducts((res.products ?? []) as StoreProduct[]);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : t("shopDetail.notFound"));
-    } finally {
-      setLoading(false);
-    }
-  }, [shopId, shopDetail, t]);
+    setError(null);
+    setShop(null);
+    setProducts([]);
+    void (async () => {
+      try {
+        const res = await shopDetail({ shopId });
+        if (!active) return;
+        if (!res?.shop || res.shop.id !== shopId || !Array.isArray(res.products)) throw Error("Invalid storefront");
+        setShop(res.shop as ShopRow);
+        setProducts((res.products as StoreProduct[]).filter(p=>p.shopId===shopId));
+      } catch {
+        if (active) setError(t("shopDetail.loadError"));
+      } finally {
+        if (active) setLoading(false);
+      }
+    })();
+    return () => { active = false; };
+  }, [shopId, shopDetail, t, revision]);
+
+  useEffect(() => {
+    setSearchQuery("");
+    setSortBy("newest");
+    setStockOnly(false);
+    setDescExpanded(false);
+  }, [shopId]);
 
   useEffect(() => {
     if (!shop) return;
@@ -119,9 +137,6 @@ export default function ShopDetail() {
     });
   }, [shop, t]);
 
-  useEffect(() => {
-    void load();
-  }, [load]);
 
   // Track shop visit
   useEffect(() => {
@@ -143,25 +158,23 @@ export default function ShopDetail() {
   // Filter + sort products
   const filteredProducts = products
     .filter((p) => {
-      if (!searchQuery) return true;
-      return p.name.toLowerCase().includes(searchQuery.toLowerCase());
+      if (stockOnly && (p.inventory?.available ?? p.inventory?.quantity ?? 0) <= 0) return false;
+      return p.name.toLocaleLowerCase().includes(searchQuery.trim().toLocaleLowerCase());
     })
     .sort((a, b) => {
       if (sortBy === "price_asc") return a.price - b.price;
       if (sortBy === "price_desc") return b.price - a.price;
-      if (sortBy === "popular") return (b.reviewCount ?? 0) - (a.reviewCount ?? 0) || b.createdAt - a.createdAt;
-      if (sortBy === "rating") return (b.rating ?? 0) - (a.rating ?? 0);
       return b.createdAt - a.createdAt; // newest
     });
 
   // ── Loading state ──
-  if (loading) {
+  if (loading || (shop && shop.id !== shopId)) {
     return (
       <div className="min-h-screen bg-background pb-28 text-slate-900 md:pb-12">
         <ShopHeader />
         <main className="mx-auto w-full max-w-6xl px-4 py-10 sm:px-6">
           {/* Cover skeleton */}
-          <Skeleton className="h-40 rounded-2xl sm:h-56" />
+          <Skeleton className="h-24 rounded-2xl sm:h-32" />
           {/* Logo + info skeleton */}
           <div className="relative -mt-10 flex flex-col gap-4 px-4 sm:px-6">
             <Skeleton className="size-20 shrink-0 rounded-2xl border-4 border-white sm:size-24" />
@@ -191,7 +204,8 @@ export default function ShopDetail() {
           <Store className="size-10 text-slate-300" />
           <h1 className="mt-4 text-xl font-bold text-slate-900">{t("shopDetail.notFound")}</h1>
           <p className="mt-2 text-sm text-slate-500">{error ?? t("shopDetail.notFoundDesc")}</p>
-          <Button className="mt-6 gap-1.5 bg-slate-900 text-white hover:bg-slate-800" asChild>
+          {error && <Button className="mt-6 min-h-11" onClick={()=>setRevision(v=>v+1)}>{t("common.retry")}</Button>}
+          <Button className="mt-3 gap-1.5 bg-slate-900 text-white hover:bg-slate-800" asChild>
             <Link to="/">
               <ArrowLeft className="size-4" />
               {t("shopDetail.backHome")}
@@ -210,17 +224,17 @@ export default function ShopDetail() {
     <div className="min-h-screen bg-background pb-28 text-slate-900 md:pb-12">
       <ShopHeader />
 
-      <main className="mx-auto w-full max-w-[1280px] px-3 py-4 sm:px-6 sm:py-6">
+      <main className="mx-auto w-full max-w-6xl px-4 py-4 sm:px-6 sm:py-6">
         {/* Back navigation */}
-        <Link to="/" className="inline-flex items-center gap-1.5 text-sm text-slate-500 transition-colors hover:text-slate-900">
+        <Link to="/products" className="inline-flex min-h-11 items-center gap-1.5 text-sm text-slate-600 transition-colors hover:text-slate-900">
           <ArrowLeft className="size-4" />
-          {t("shopDetail.back")}
+          {t("nav.market")}
         </Link>
 
         {/* ── Shop Header (compact) ── */}
         <section className="mt-3 overflow-hidden rounded-xl border border-slate-200 bg-white">
           {/* Cover image — smaller on mobile */}
-          <div className="relative h-28 w-full overflow-hidden sm:h-44">
+          <div className={`relative w-full overflow-hidden ${coverUrl ? "h-24 sm:h-36" : "h-5 sm:h-7"}`}>
             {coverUrl ? (
               <img src={coverUrl} alt="" className="size-full object-cover" />
             ) : (
@@ -229,9 +243,9 @@ export default function ShopDetail() {
           </div>
 
           {/* Logo + Info */}
-          <div className="relative flex flex-col gap-2 px-3 pb-4 sm:flex-row sm:items-end sm:px-6 sm:pb-5">
+          <div className="relative flex flex-row items-start gap-3 px-3 pb-4 sm:flex-row sm:items-start sm:px-6 sm:pb-5 pt-3">
             {/* Logo — smaller on mobile */}
-            <span className="-mt-8 flex size-16 shrink-0 items-center justify-center overflow-hidden rounded-xl border-3 border-white bg-accent shadow-sm sm:-mt-11 sm:size-20">
+            <span className="flex size-16 shrink-0 items-center justify-center overflow-hidden rounded-xl border-3 border-white bg-accent shadow-sm sm:size-20">
               {logoUrl ? (
                 <img src={logoUrl} alt={shop.name} className="size-full object-cover" />
               ) : (
@@ -246,24 +260,11 @@ export default function ShopDetail() {
               </div>
 
               {/* Stats row */}
-              <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-0.5 text-2xs text-slate-400 sm:mt-1.5 sm:text-xs">
-                {shop.rating != null && (
-                  <span className="flex items-center gap-1">
-                    <Star className="size-3 fill-amber-400 text-amber-400" />
-                    <span className="font-semibold text-slate-900">{shop.rating.toFixed(1)}</span>
-                    <span>{t("shopDetail.reviews", { count: shop.reviewCount })}</span>
-                  </span>
-                )}
+              <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-0.5 text-xs text-slate-600 sm:mt-1.5 sm:text-sm">
                 <span className="flex items-center gap-1">
                   <Package className="size-3" />
                   {t("shopDetail.productCount", { count: shop.productCount })}
                 </span>
-                {shop.orderCount > 0 && (
-                  <span className="text-slate-300">·</span>
-                )}
-                {shop.orderCount > 0 && (
-                  <span>{t("shopDetail.soldOrders", { count: shop.orderCount })}</span>
-                )}
               </div>
 
               <Button
@@ -272,7 +273,7 @@ export default function ShopDetail() {
                 size="sm"
                 onClick={() => void startShopChat()}
                 disabled={chatStarting}
-                className="mt-2 h-8 gap-1.5 rounded-lg border-slate-200 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+                className="mt-3 min-h-11 gap-1.5 rounded-lg border-slate-200 text-sm font-semibold text-slate-700 hover:bg-slate-50"
               >
                 <MessageCircle className="size-3.5 text-brand" />
                 {chatStarting ? t("common.loading") : t("chat.chatWithShop")}
@@ -290,7 +291,8 @@ export default function ShopDetail() {
                     <button
                       type="button"
                       onClick={() => setDescExpanded(!descExpanded)}
-                      className="mt-0.5 flex items-center gap-0.5 text-2xs font-medium text-brand hover:text-emerald-700"
+                      aria-expanded={descExpanded}
+                      className="mt-0.5 flex min-h-11 items-center gap-0.5 text-sm font-medium text-brand hover:text-emerald-700"
                     >
                       {descExpanded ? t("shopDetail.showLess") : t("shopDetail.showMore")}
                       {descExpanded ? <ChevronUp className="size-3" /> : <ChevronDown className="size-3" />}
@@ -310,55 +312,60 @@ export default function ShopDetail() {
         </section>
 
         {/* ── Products Section ── */}
-        <section className="mt-4">
-          <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
-            <h2 className="text-base font-bold tracking-tight text-slate-900 sm:text-lg">
-              {t("shopDetail.productsTitle")}
-              <span className="ml-1.5 text-xs font-normal text-slate-400">({filteredProducts.length})</span>
-            </h2>
+        <section className="mt-5" aria-labelledby="store-products">
+          <div className="rounded-xl border border-slate-200 bg-white p-3 sm:p-4">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h2 id="store-products" className="text-base font-bold tracking-tight text-slate-900 sm:text-lg">
+                {t("shopDetail.productsTitle")}
+              </h2>
+              <p aria-live="polite" className="text-sm text-slate-600">{t("products.found", {count:filteredProducts.length})} / {products.length}</p>
+            </div>
             {products.length > 0 && (
-              <div className="flex items-center gap-2">
-                <input
-                  type="text"
-                  value={searchQuery}
-                  onChange={(e) => setSearchQuery(e.target.value)}
-                  placeholder={t("shopDetail.searchProducts")}
-                  className="h-8 w-full rounded-lg border border-slate-200 bg-white px-2.5 text-xs text-slate-700 placeholder:text-slate-400 focus:border-brand focus:outline-none focus:ring-1 focus:ring-brand/30 sm:w-48"
-                />
-                <select
-                  value={sortBy}
-                  onChange={(e) => setSortBy(e.target.value)}
-                  className="h-8 rounded-lg border border-slate-200 bg-white px-2 text-xs text-slate-700 focus:border-brand focus:outline-none"
-                >
+              <div className="mt-3 grid gap-2 sm:grid-cols-[minmax(0,1fr)_auto_auto] sm:items-center">
+                <div className="relative min-w-0">
+                  <Search aria-hidden className="absolute left-3 top-3.5 size-4 text-slate-500"/>
+                  <input type="search" value={searchQuery} onChange={e=>setSearchQuery(e.target.value)}
+                    aria-label={t("shopDetail.searchProducts")} placeholder={t("shopDetail.searchProducts")}
+                    className="min-h-11 w-full rounded-lg border border-slate-200 bg-white pl-9 pr-3 text-sm focus:border-brand focus:outline-none focus:ring-2 focus:ring-brand/20"/>
+                </div>
+                <select value={sortBy} onChange={e=>setSortBy(e.target.value)} aria-label={t("shopDetail.sortLabel")}
+                  className="min-h-11 min-w-0 rounded-lg border border-slate-200 bg-white px-3 text-sm text-slate-700 focus:border-brand">
                   <option value="newest">{t("shopDetail.sortNewest")}</option>
-                  <option value="popular">{t("shopDetail.sortPopular")}</option>
                   <option value="price_asc">{t("shopDetail.sortPriceLow")}</option>
                   <option value="price_desc">{t("shopDetail.sortPriceHigh")}</option>
-                  <option value="rating">{t("shopDetail.sortRating")}</option>
                 </select>
+                <label className="flex min-h-11 cursor-pointer items-center gap-2 rounded-lg border border-slate-200 px-3 text-sm text-slate-700">
+                  <input type="checkbox" checked={stockOnly} onChange={e=>setStockOnly(e.target.checked)} className="size-4 accent-brand"/>
+                  {t("products.inStockOnly")}
+                </label>
               </div>
             )}
+            {shop.productCount>products.length&&<Link className="mt-2 inline-flex min-h-11 items-center text-sm font-medium text-brand-strong underline" to={`/products?shop=${encodeURIComponent(shop.id)}`}>{t("common.viewAll")} ({shop.productCount})</Link>}
+            {(searchQuery || stockOnly || sortBy !== "newest") && <Button type="button" variant="ghost"
+              className="mt-2 min-h-11 gap-2 text-brand-strong" onClick={()=>{setSearchQuery("");setStockOnly(false);setSortBy("newest");}}>
+              <X className="size-4" aria-hidden/>{t("products.clearAll")}
+            </Button>}
           </div>
 
           {filteredProducts.length === 0 ? (
             <div className="mt-3 flex flex-col items-center rounded-xl border border-dashed border-slate-300 bg-white px-6 py-10 text-center">
               <Package className="size-6 text-slate-300" />
               <p className="mt-2 text-sm font-medium text-slate-600">
-                {searchQuery ? t("shopDetail.noSearchResults") : t("shopDetail.noProducts")}
+                {(searchQuery || stockOnly) ? t("shopDetail.noSearchResults") : t("shopDetail.noProducts")}
               </p>
-              {searchQuery && (
+              {(searchQuery || stockOnly) && (
                 <Button
                   variant="ghost"
                   size="sm"
                   className="mt-1.5 text-brand"
-                  onClick={() => setSearchQuery("")}
+                  onClick={() => {setSearchQuery("");setStockOnly(false)}}
                 >
-                  {t("shopDetail.clearSearch")}
+                  {t("products.clearFilters")}
                 </Button>
               )}
             </div>
           ) : (
-            <div className="mt-4 grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5">
+            <div className="mt-4 grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4">
               {filteredProducts.map((product) => (
                 <ProductCard
                   key={product.id}

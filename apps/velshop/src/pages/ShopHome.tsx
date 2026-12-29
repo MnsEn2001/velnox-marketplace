@@ -345,9 +345,6 @@ export default function ShopHome() {
         </div>
       </nav>
 
-      {/* Top Seller CTA Banner — rounded emerald card, session-dismissible */}
-      <TopBanner catalogOnly={publicOnly} />
-
       {/* Category Strip — horizontal scrollable pills, max 6 categories */}
       {!productsData.loading && popularCategories.length > 0 && (
         <CategoryStrip
@@ -423,7 +420,8 @@ export default function ShopHome() {
           wishTogglingId={wishTogglingId} wishlistDisabled={wishlist.loading||!!wishlist.busyId||(isAuthenticated&&wishlist.rows!==null&&!wishlist.writable)} wishlistUnknown={isAuthenticated&&!wishlist.rows}
         />
       </main>
-
+      {/* Seller onboarding is secondary to the buying journey. */}
+      {!publicOnly && <TopBanner catalogOnly={publicOnly} />}
     </div>
   );
 }
