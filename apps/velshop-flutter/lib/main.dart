@@ -273,7 +273,7 @@ class _ProductDetailsState extends State<ProductDetailsScreen> {
   }
 
   bool get purchaseReady => widget.commerceEnabled && !loading && !busy &&
-      choice != null && choice!.stock >= quantity && quantity >= 1 && quantity <= 99;
+      choice != null && choice!.satang > 0 && choice!.stock >= quantity && quantity >= 1 && quantity <= 99;
 
   Future<String?> account() async {
     final user = await const MobileAuth().account();
@@ -380,10 +380,10 @@ class _ProductDetailsState extends State<ProductDetailsScreen> {
                     RadioListTile<PurchaseChoice>(
                       contentPadding: EdgeInsets.zero,
                       value: option, groupValue: choice,
-                      onChanged: busy || option.stock == 0 ? null : (value) =>
+                      onChanged: busy || option.stock == 0 || option.satang <= 0 ? null : (value) =>
                         setState(() { choice = value; quantity = 1; }),
                       title: Text(option.label),
-                      subtitle: Text('${option.price} · ${option.stock == 0 ? "สินค้าหมด" : "เหลือ ${option.stock} ชิ้น"}'),
+                      subtitle: Text('${option.price} · ${option.satang <= 0 ? "ราคาไม่พร้อม" : option.stock == 0 ? "สินค้าหมด" : "เหลือ ${option.stock} ชิ้น"}'),
                     ),
                   if (widget.commerceEnabled && choice != null && choice!.stock > 0)
                     Wrap(crossAxisAlignment: WrapCrossAlignment.center, children: [
@@ -395,6 +395,17 @@ class _ProductDetailsState extends State<ProductDetailsScreen> {
                         onPressed: busy || quantity >= choice!.stock || quantity >= 99
                           ? null : () => setState(() => quantity++)),
                     ]),
+                  if (widget.commerceEnabled)
+                    Padding(
+                      padding: const EdgeInsets.only(top: 12),
+                      child: Text(
+                        choice != null && choice!.satang > 0 && choice!.stock >= quantity
+                          ? 'ยอดค่าสินค้า (ไม่รวมค่าจัดส่ง): ${reviewMoney(choice!.satang * quantity)}'
+                          : 'เลือกตัวเลือกที่พร้อมขายเพื่อยืนยันราคาและสต็อก',
+                        style: Theme.of(context).textTheme.titleSmall?.copyWith(fontWeight: FontWeight.w700),
+                        key: const ValueKey('product-subtotal'),
+                      ),
+                    ),
                 ],
               ))),
             if (!widget.commerceEnabled)
@@ -411,6 +422,7 @@ class _ProductDetailsState extends State<ProductDetailsScreen> {
                     onPressed: busy ? null : () => action('chat')),
               ]),
               const SizedBox(height: 8),
+              if (busy) const LinearProgressIndicator(),
               FilledButton.icon(
                 style: FilledButton.styleFrom(backgroundColor: const Color(0xff059669),
                   foregroundColor: Colors.white),

@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:velshop_flutter/catalog.dart';
@@ -31,6 +32,7 @@ void main() {
   testWidgets('buy-now and add-to-cart both send the selected variant and quantity',
       (tester) async {
     final operations = <String>[];
+    final pendingAdd = Completer<void>();
     messenger.setMockMethodCallHandler(MobileAuth.channel, (call) async {
       if (call.method == 'account') {
         return {
@@ -47,6 +49,7 @@ void main() {
         expect(a['productId'], productId);
         expect(a['variantId'], variantId);
         expect(a['quantity'], 2);
+        await pendingAdd.future;
         return {
           'ownerId': owner, 'testOnly': false, 'id': cartItem, 'quantity': 2,
           'items': [
@@ -88,10 +91,20 @@ void main() {
     expect(increase.hitTestable(), findsOneWidget);
     await tester.tap(increase.hitTestable());
     await tester.pumpAndSettle();
+    final subtotal = find.byKey(const ValueKey('product-subtotal'));
+    await reveal(subtotal);
+    expect(tester.widget<Text>(subtotal).data, 'ยอดค่าสินค้า (ไม่รวมค่าจัดส่ง): ฿240');
     final add = find.text('เพิ่มลงรถเข็น');
     await reveal(add);
     expect(add.hitTestable(), findsOneWidget);
+    final addButton = find.ancestor(of: add, matching: find.byWidgetPredicate((w) => w is FilledButton));
+    final staleTap = tester.widget<FilledButton>(addButton).onPressed!;
     await tester.tap(add.hitTestable());
+    // Even two pre-frame taps must not issue another mutation.
+    staleTap();
+    await tester.pump();
+    expect(tester.widget<FilledButton>(addButton).onPressed, isNull);
+    pendingAdd.complete();
     await tester.pumpAndSettle();
     expect(operations, ['add']);
     await reveal(buy);

@@ -2,6 +2,7 @@ import {useEffect,useRef,useState} from "react";
 import {RefreshCw,Search,ChevronRight,ClipboardList,X} from "lucide-react";
 import {Button} from "../components/ui/button";
 import {canViewCenterQaOverview} from "./CenterQaOverview";
+import {CenterQueueControls,useCenterQueueWindow} from "./CenterQueueControls";
 import {safeCenterOrderSupport,type CenterOrderSupportQueue as Queue} from "../../cloudflare/center-order-support.mjs";
 const reasons:Record<string,[string,string]>={ordered_by_mistake:["สั่งผิด","Ordered by mistake"],changed_mind:["เปลี่ยนใจ","Changed mind"],delivery_issue:["ปัญหาจัดส่ง","Delivery issue"],damaged:["สินค้าเสียหาย","Damaged"],wrong_item:["สินค้าไม่ตรง","Wrong item"],other:["เหตุผลอื่น","Other"]};
 const states:Record<string,[string,string]>={requested:["รอร้านรับทราบ","Awaiting seller"],acknowledged:["ร้านรับทราบแล้ว","Acknowledged"],withdrawn:["ผู้ซื้อถอนคำขอ","Withdrawn"]};
@@ -28,17 +29,18 @@ export default function CenterPrimaryOrderSupport({role,sessionId,thai,onExpired
   return()=>{active=false;clearTimeout(timeout);ctrl.abort();};
  },[sessionId,retry,allowed,onExpired]);
  useEffect(()=>{if(selected){detail.current?.focus({preventScroll:true});detail.current?.scrollIntoView({block:"nearest"});}},[selected]);
- if(!allowed)return null;
  const current=state?.actor===sessionId?state:null;
  const rows=current?.queue?.items??[];
  const normalized=query.trim().toLocaleLowerCase();
  const filtered=rows.filter(row=>(filter==="all"||filter===row.status)&&(kind==="all"||kind===row.kind)&&[row.orderNumber,row.shopName,row.id,...reasons[row.reason]].some(part=>part.toLocaleLowerCase().includes(normalized)));
- const item=filtered.find(row=>row.id===selected);
+ const window=useCenterQueueWindow(filtered,row=>row.status==="requested");
+ if(!allowed)return null;
+ const item=window.visible.find(row=>row.id===selected);
  const statusTone=(status:string)=>status==="requested"?"bg-amber-50 text-amber-800":status==="acknowledged"?"bg-accent text-emerald-800":"bg-muted text-slate-600";
  const statusLabel=(value:string)=>value==="all"?text("ทั้งหมด","All"):states[value][language];
  const kindLabel=(value:string)=>value==="cancel"?text("ยกเลิก","Cancellation"):text("คืนสินค้า","Return");
  const stamp=(value:string)=>new Date(value).toLocaleString(thai?"th-TH":"en-US");
- const resetFilters=()=>{setFilter("all");setKind("all");setQuery("");setSelected(null);};
+ const resetFilters=()=>{setFilter("all");setKind("all");setQuery("");setSelected(null);window.reset();};
  return <section className="rounded-squircle-lg border bg-card p-3 sm:p-5 text-sm space-y-4" aria-label={text("คำขอหลังการขาย","Order support requests")}>
   <div className="flex items-center justify-between gap-2"><h2 className="flex items-center gap-1.5 font-semibold"><ClipboardList className="size-5 text-brand-strong" aria-hidden/>{text("คำขอหลังการขาย","Order support requests")}</h2>
   <Button variant="outline" type="button" className="min-h-11 rounded-squircle" disabled={!current} onClick={()=>setRetry(n=>n+1)} aria-label={text("รีเฟรชคำขอ","Refresh requests")}><RefreshCw className="size-4" aria-hidden/><span className="hidden sm:inline">{text("รีเฟรช","Refresh")}</span></Button></div>
@@ -46,16 +48,17 @@ export default function CenterPrimaryOrderSupport({role,sessionId,thai,onExpired
   {!current?<p role="status">{text("กำลังอ่านคำขอ","Loading requests")}</p>:current.error?<p role="alert" className="rounded-squircle bg-red-50 p-3 text-red-700">{text("อ่านคำขอไม่สำเร็จ ลองใหม่","Unable to load requests. Try again.")}</p>:<>
    {current.queue?.hasMore&&<p className="rounded-squircle bg-amber-50 p-3 text-xs text-amber-800">{text("แสดง 100 รายการล่าสุดจากรายการทั้งหมด ตัวกรองทำงานเฉพาะรายการที่โหลด","Showing the latest 100 requests. Filters apply only to loaded requests.")}</p>}
    <div className="grid grid-cols-2 sm:grid-cols-4 gap-2" aria-label={text("กรองตามสถานะคำขอ","Filter requests by state")}>
-    {["all","requested","acknowledged","withdrawn"].map(value=><button key={value} type="button" aria-pressed={filter===value} onClick={()=>{setSelected(null);setFilter(value);}} className={"min-h-16 min-w-0 rounded-squircle border p-2.5 text-left "+(filter===value?"border-brand bg-accent text-emerald-900":"bg-white hover:bg-muted")}><span className="block text-xs leading-5">{statusLabel(value)}</span><span className="block text-xl leading-7 font-semibold tabular-nums">{value==="all"?rows.length:rows.filter(row=>row.status===value).length}</span></button>)}
+    {["all","requested","acknowledged","withdrawn"].map(value=><button key={value} type="button" aria-pressed={filter===value} onClick={()=>{setSelected(null);setFilter(value);window.reset();}} className={"min-h-16 min-w-0 rounded-squircle border p-2.5 text-left "+(filter===value?"border-brand bg-accent text-emerald-900":"bg-white hover:bg-muted")}><span className="block text-xs leading-5">{statusLabel(value)}</span><span className="block text-xl leading-7 font-semibold tabular-nums">{value==="all"?rows.length:rows.filter(row=>row.status===value).length}</span></button>)}
    </div>
    <div className="flex flex-col sm:flex-row sm:items-end gap-2">
-    <label className="min-w-0 flex-1 grid gap-1 text-xs font-medium">{text("ค้นหาเลขคำสั่งซื้อหรือร้านค้า","Find an order or shop")}<span className="relative"><Search className="absolute left-3 top-3.5 size-4 text-slate-500" aria-hidden/><input type="search" className="min-h-11 w-full rounded-squircle border bg-white pl-9 pr-3 text-sm font-normal focus-visible:outline-brand" placeholder={text("เลขคำสั่งซื้อ / ชื่อร้านค้า","Order number / shop name")} value={query} onChange={e=>{setSelected(null);setQuery(e.target.value);}}/></span></label>
-    <label className="min-w-0 grid gap-1 text-xs font-medium">{text("ประเภทคำขอ","Request type")}<select className="min-h-11 rounded-squircle border bg-white px-3 text-sm font-normal" value={kind} onChange={e=>{setSelected(null);setKind(e.target.value);}}><option value="all">{text("ทุกประเภท","All types")}</option><option value="cancel">{text("ยกเลิก","Cancellation")}</option><option value="return">{text("คืนสินค้า","Return")}</option></select></label>
+    <label className="min-w-0 flex-1 grid gap-1 text-xs font-medium">{text("ค้นหาเลขคำสั่งซื้อหรือร้านค้า","Find an order or shop")}<span className="relative"><Search className="absolute left-3 top-3.5 size-4 text-slate-500" aria-hidden/><input type="search" className="min-h-11 w-full rounded-squircle border bg-white pl-9 pr-3 text-sm font-normal focus-visible:outline-brand" placeholder={text("เลขคำสั่งซื้อ / ชื่อร้านค้า","Order number / shop name")} value={query} onChange={e=>{setSelected(null);setQuery(e.target.value);window.reset();}}/></span></label>
+    <label className="min-w-0 grid gap-1 text-xs font-medium">{text("ประเภทคำขอ","Request type")}<select className="min-h-11 rounded-squircle border bg-white px-3 text-sm font-normal" value={kind} onChange={e=>{setSelected(null);setKind(e.target.value);window.reset();}}><option value="all">{text("ทุกประเภท","All types")}</option><option value="cancel">{text("ยกเลิก","Cancellation")}</option><option value="return">{text("คืนสินค้า","Return")}</option></select></label>
     <Button variant="ghost" type="button" className="min-h-11 rounded-squircle" onClick={resetFilters}>{text("ล้างตัวกรอง","Clear filters")}</Button>
    </div>
-   <p role="status" className="text-xs text-muted-foreground">{text("กำลังแสดง","Showing")} {filtered.length}/{rows.length} {text("คำขอที่โหลดล่าสุด","of the latest loaded requests")}</p>
+   <CenterQueueControls window={window} thai={thai} onChange={()=>setSelected(null)}/>
+   <p role="status" className="text-xs text-muted-foreground">{text("กำลังแสดง","Showing")} {window.start}–{window.end} {text("จาก","of")} {filtered.length} {text("คำขอที่ตรงตัวกรอง จากที่โหลด","matching requests of the loaded")} {rows.length}</p>
    <div className="grid gap-4 xl:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]">
-   <div className="min-w-0">{filtered.length?<ul className="space-y-2 max-h-[32rem] overflow-auto">{filtered.map(i=><li key={i.id}>
+   <div className="min-w-0">{filtered.length?<ul className="space-y-2 max-h-[32rem] overflow-auto">{window.visible.map(i=><li key={i.id}>
     <button type="button" aria-pressed={selected===i.id} onClick={()=>setSelected(i.id)} className={"min-h-16 w-full rounded-squircle border p-3 text-left break-words "+(selected===i.id?"border-brand bg-accent/50":"bg-white hover:bg-muted")}>
      <span className="flex flex-wrap items-start justify-between gap-2"><span className="font-semibold break-all">{i.orderNumber}</span><span className={"rounded-squircle-xs px-2 py-0.5 text-xs "+statusTone(i.status)}>{states[i.status][language]}</span></span>
      <span className="mt-1 block">{i.shopName} · {kindLabel(i.kind)}</span>

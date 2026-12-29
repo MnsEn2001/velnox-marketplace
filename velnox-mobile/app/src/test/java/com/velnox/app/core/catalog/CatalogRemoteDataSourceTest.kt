@@ -126,6 +126,10 @@ class CatalogRemoteDataSourceTest {
         assertEquals(2, detail.images.size)
         assertEquals(12, detail.variants.size)
         assertEquals("สีแดง / 1m", detail.variants.first().title)
+        val chosen = detail.optionGroups.associate { group -> group.id to group.values[1].id }
+        assertEquals("สีดำ / 1.5m", ProductPurchaseRules.resolve(detail, chosen, null)?.title)
+        assertEquals(chosen[detail.optionGroups.first().id],
+            ProductPurchaseRules.optionId(detail.optionGroups.first(), detail.variants.first { it.title == "สีดำ / 1.5m" }))
         assertEquals(144.53, detail.variants.first().price!!, 0.0001)
         assertEquals(149.0, detail.compareAtPrice!!, 0.0001)
         assertEquals(3, detail.discountPercent)

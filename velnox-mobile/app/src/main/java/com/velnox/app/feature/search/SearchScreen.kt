@@ -616,7 +616,10 @@ private fun SearchResultsContent(
                     .padding(horizontal = PageGutter, vertical = VelnoxSpacing.sm),
                 horizontalArrangement = Arrangement.spacedBy(VelnoxSpacing.xs),
             ) {
-                items(SearchSortOption.values()) { sortOpt ->
+                items(SearchSortOption.values().filter {
+                    !com.velnox.app.BuildConfig.PRIMARY_MARKETPLACE_MODE ||
+                        it !in setOf(SearchSortOption.TOP_SALES, SearchSortOption.RATING)
+                }) { sortOpt ->
                     val isSelected = filter.sortOption == sortOpt
                     val bg = if (isSelected) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceVariant
                     val textCol = if (isSelected) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant

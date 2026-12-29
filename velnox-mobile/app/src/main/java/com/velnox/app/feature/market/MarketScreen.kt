@@ -211,6 +211,9 @@ fun MarketScreen(
     var sort by rememberSaveable(stateSaver = MarketSort.Saver) {
         mutableStateOf(MarketSort.Relevance)
     }
+    // Old saved Popular sort cannot label unverified review counts as popularity.
+    val activeSort = if (com.velnox.app.BuildConfig.PRIMARY_MARKETPLACE_MODE && sort == MarketSort.Popular)
+        MarketSort.Newest else sort
     var filterState by rememberSaveable(
         initialCategorySlug,
         stateSaver = MarketFilterState.Saver,
@@ -269,7 +272,7 @@ fun MarketScreen(
     }
 
     // Primary product list loading
-    LaunchedEffect(debouncedQuery, sort, filterState, reloadKey) {
+    LaunchedEffect(debouncedQuery, activeSort, filterState, reloadKey) {
         isLoading = true
         isError = false
         isLoadingMore = false
@@ -283,7 +286,7 @@ fun MarketScreen(
 
         val requestQuery = filterState.toQuery(
             search = debouncedQuery,
-            sort = sort,
+            sort = activeSort,
             offset = 0,
             limit = CatalogQuery.PAGE_SIZE,
         )
@@ -314,13 +317,13 @@ fun MarketScreen(
         }
     }
 
-    LaunchedEffect(shouldLoadMore, nextOffset, debouncedQuery, sort, filterState, reloadKey, pageRetry) {
+    LaunchedEffect(shouldLoadMore, nextOffset, debouncedQuery, activeSort, filterState, reloadKey, pageRetry) {
         if (!shouldLoadMore || isLoading || isLoadingMore || loadMoreFailed) return@LaunchedEffect
         isLoadingMore = true
         try {
         val nextQuery = filterState.toQuery(
             search = debouncedQuery,
-            sort = sort,
+            sort = activeSort,
             offset = nextOffset,
             limit = CatalogQuery.PAGE_SIZE,
         )
@@ -374,7 +377,7 @@ fun MarketScreen(
 
         // Filter and Sort controls bar
         MarketControlsBar(
-            selectedSort = sort,
+            selectedSort = activeSort,
             activeFilterCount = filterState.activeFilterCount,
             onOpenSort = { showSortMenu = true },
             onOpenFilter = { showFilterSheet = true },
@@ -713,7 +716,7 @@ private fun MarketControlsBar(
                 onDismissRequest = onDismissSortMenu,
                 modifier = Modifier.background(MaterialTheme.colorScheme.surface),
             ) {
-                MarketSort.values().forEach { s ->
+                MarketSort.values().filter { !com.velnox.app.BuildConfig.PRIMARY_MARKETPLACE_MODE || it != MarketSort.Popular }.forEach { s ->
                     DropdownMenuItem(
                         text = {
                             Text(

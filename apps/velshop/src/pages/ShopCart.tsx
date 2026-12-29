@@ -2,6 +2,7 @@ import { ShopHeader } from "@/components/shop/ShopHeader";
 import { ShopFooter } from "@/components/shop/ShopFooter";
 import { useCart, type CartLine } from "@/lib/cart";
 import { useLanguage } from "@/lib/i18n";
+import { isCartLinePurchasable,cartLineMaxQuantity } from "@/lib/cart-availability";
 import { Button } from "@velnox/shared/components/ui/button";
 import { Checkbox } from "@velnox/shared/components/ui/checkbox";
 import {
@@ -38,20 +39,8 @@ import {
   Store,
   Trash2,
 } from "lucide-react";
-import { useCallback, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { Link, Navigate, useNavigate } from "react-router";
-
-/**
- * Identity of a cart row for the QUANTITY stepper — `setQty` addresses a line
- * by product + variant, so busy state follows the same key.
- *
- * Selection uses `line.id` instead (the cart item id): it is unique per row and
- * it is exactly the value the existing checkout flow passes as
- * `selectedCartItems`, so what the user ticks is what gets ordered.
- */
-function lineKey(line: CartLine): string {
-  return `${line.productId}::${line.variantId ?? ""}`;
-}
 
 /** One summary row in the bottom sheet / bar breakdown. */
 function SummaryRow({ label, value }: { label: string; value: string }) {
@@ -64,13 +53,13 @@ function SummaryRow({ label, value }: { label: string; value: string }) {
 }
 
 export default function ShopCart() {
-  const { lines, count, setQty, remove, syncing, error: cartError, reload } = useCart();
+  const { lines, count, setQty, remove, syncing, mutating, error: cartError, reload } = useCart();
   const { user, isAuthenticated, isLoading } = useAuth();
   const primary=user?.accountType==="marketplace";
   const { t,lang } = useLanguage();
   const tr=(th:string,en:string,my:string)=>lang==="th"?th:lang==="my"?my:en;
   const navigate = useNavigate();
-  const [busyId, setBusyId] = useState<string | null>(null);
+
 
   // ── Selection state ──────────────────────────────────────────────
   // The Set is the ONLY stored state. Shop and "select all" checkboxes are
@@ -78,7 +67,18 @@ export default function ShopCart() {
   // behind them (ticking/unticking one item updates both automatically).
   // Pure view state: nothing here writes to the cart, the database, an order
   // or a payment.
-  const [selectedKeys, setSelectedKeys] = useState<ReadonlySet<string>>(() => new Set());
+  const [selection, setSelection] = useState<{owner:string|null;ids:ReadonlySet<string>}>({owner:null,ids:new Set()});
+  const owner=user?.id??null;
+  const purchasable=useMemo(()=>lines.filter(isCartLinePurchasable),[lines]);
+  const purchaseIds=useMemo(()=>new Set(purchasable.map(l=>l.id)),[purchasable]);
+  const selectedKeys=useMemo(()=>new Set(selection.owner===owner?[...selection.ids].filter(id=>purchaseIds.has(id)):[]),[owner,selection,purchaseIds]);
+  useEffect(()=>{setSelection(prev=>{
+    if(prev.owner!==owner)return {owner,ids:new Set()};
+    const ids=new Set([...prev.ids].filter(id=>purchaseIds.has(id)));
+    return ids.size===prev.ids.size?prev:{owner,ids};
+  });},[owner,purchaseIds]);
+  const unavailableCount=lines.length-purchasable.length;
+  const checkoutBlocked=isLoading||syncing||mutating||!!cartError;
 
   /**
    * Order size cap — mirrors `backend/lib/order-limits.ts`
@@ -97,11 +97,11 @@ export default function ShopCart() {
     [lines, fallbackShopName],
   );
 
-  const allState = useMemo(() => selectionState(lines, selectedKeys), [lines, selectedKeys]);
+  const allState = useMemo(() => selectionState(purchasable, selectedKeys), [purchasable, selectedKeys]);
 
   const shopStates = useMemo(() => {
     const map = new Map<string, SelectionState>();
-    for (const group of grouped) map.set(group.key, selectionState(group.lines, selectedKeys));
+    for (const group of grouped) map.set(group.key, selectionState(group.lines.filter(isCartLinePurchasable), selectedKeys));
     return map;
   }, [grouped, selectedKeys]);
 
@@ -130,43 +130,32 @@ export default function ShopCart() {
   const overUnitLimit = selectedUnits > MAX_ORDER_UNITS;
 
   const handleSelectItem = useCallback((id: string) => {
-    setSelectedKeys((prev) => toggleLineSelection(prev, id));
-  }, []);
+    if(purchaseIds.has(id)&&!checkoutBlocked)setSelection({owner,ids:toggleLineSelection(selectedKeys,id)});
+  }, [owner,selectedKeys,purchaseIds,checkoutBlocked]);
 
   const handleSelectShop = useCallback((shopLines: readonly CartLine[]) => {
-    setSelectedKeys((prev) => toggleShopSelection(prev, shopLines));
-  }, []);
+    if(!checkoutBlocked)setSelection({owner,ids:toggleShopSelection(selectedKeys,shopLines.filter(isCartLinePurchasable))});
+  }, [owner,selectedKeys,checkoutBlocked]);
 
   const handleSelectAll = useCallback(() => {
-    setSelectedKeys((prev) => toggleAllSelection(prev, lines));
-  }, [lines]);
+    if(!checkoutBlocked)setSelection({owner,ids:toggleAllSelection(selectedKeys,purchasable)});
+  }, [owner,selectedKeys,purchasable,checkoutBlocked]);
 
   // ── Redirect unauthenticated ─────────────────────────────────────
   if (!isLoading && !isAuthenticated) {
     return <Navigate to="/auth?returnTo=%2Fcart" replace />;
   }
 
-  const handleSetQty = async (line: CartLine, qty: number) => {
-    setBusyId(lineKey(line));
-    setQty(line.productId, qty, line.variantId);
-    setBusyId(null);
+  const handleSetQty = (line: CartLine, qty: number) => {
+    if(checkoutBlocked)return;
+    const max=cartLineMaxQuantity(line);
+    if(qty>=1&&max>=1)setQty(line.productId,Math.min(qty,max),line.variantId);
   };
 
-  const handleCheckout = (checkoutSelectedOnly = false) => {
-    if (!isAuthenticated) {
-      navigate("/auth?returnTo=/checkout");
-      return;
-    }
-    // Over the 100-unit cap: stop here with a clear reason. The checkout
-    // endpoint enforces the same rule (a crafted request cannot bypass it).
-    if (overUnitLimit) return;
-    if (checkoutSelectedOnly && selectedLines.length > 0) {
-      // Pass selected cart item IDs via navigation state — unchanged flow.
-      const ids = selectedLines.map((l) => l.id);
-      navigate("/checkout", { state: { selectedCartItems: ids } });
-    } else {
-      navigate("/checkout");
-    }
+  const handleCheckout = () => {
+    if (!isAuthenticated) {navigate("/auth?returnTo=/checkout");return;}
+    if (checkoutBlocked||overUnitLimit||selectedLines.length===0) return;
+    navigate("/checkout", { state: { selectedCartItems: selectedLines.map(l=>l.id) } });
   };
 
   return (
@@ -185,13 +174,14 @@ export default function ShopCart() {
           </p>
         </div>
 
+        {unavailableCount>0&&!syncing&&<p role="status" className="mt-4 rounded-xl border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900">{tr(`${unavailableCount} รายการยังไม่พร้อมซื้อ กรุณาปรับจำนวนหรือลบรายการออก`,`${unavailableCount} item(s) cannot be purchased. Adjust quantity or remove them.`,`${unavailableCount} ပစ္စည်း ဝယ်ယူ၍မရပါ။ အရေအတွက် ပြောင်းလဲပါ သို့မဟုတ် ဖယ်ရှားပါ။`)}</p>}
         {primary&&lines.length>0&&<div className="mt-4 flex items-start gap-3 rounded-squircle-lg border bg-card p-3 text-sm"><ShoppingBag className="mt-0.5 size-5 shrink-0 text-brand" aria-hidden/><div className="min-w-0"><p className="font-semibold">{tr("ตะกร้าเดียว หลายร้าน","One cart, multiple shops","ခြင်းတစ်ခု၊ ဆိုင်အများအပြား")}</p><p className="mt-1 text-muted-foreground">{tr("เลือกสินค้าจากร้านที่ต้องการ แล้วเลือกขนส่งแยกตามร้านก่อนตรวจสอบยอดรวมครั้งเดียว (Stripe Sandbox เท่านั้น)","Select products across shops, choose delivery per shop, and review one combined total (Stripe Sandbox only).","ဆိုင်အလိုက် ကုန်ပစ္စည်းနှင့် ပို့ဆောင်မှုရွေးပြီး စုစုပေါင်းကို တစ်ကြိမ်တည်း စစ်ဆေးပါ (Stripe Sandbox သာ)။")}</p></div></div>}
 
         {/* A failed refresh with items already on screen: keep them, flag it. */}
         {!syncing && cartError && lines.length > 0 && (
           <div className="mt-4 flex flex-wrap items-center gap-2 rounded-xl border border-amber-200 bg-amber-50/70 px-4 py-3">
             <AlertTriangle className="size-4 shrink-0 text-amber-600" />
-            <p className="text-sm text-amber-800">{t("common.error")}</p>
+            <p className="text-sm text-amber-800">{tr("ยังยืนยันข้อมูลตะกร้าไม่ได้ กรุณารีเฟรชก่อนชำระเงิน","The cart could not be confirmed. Refresh before checkout.","ခြင်းကို အတည်မပြုနိုင်ပါ။ ပြန်လည်စစ်ဆေးပါ။")}</p>
             <button
               type="button"
               onClick={reload}
@@ -240,6 +230,7 @@ export default function ShopCart() {
               <Checkbox
                 checked={checkboxChecked(allState)}
                 onCheckedChange={handleSelectAll}
+                disabled={checkoutBlocked||purchasable.length===0}
                 aria-label={t("cartPage.selectAll")}
                 // size-5 visible box + a transparent 12px halo = a 44px touch
                 // target, so the box is easy to hit one-handed. The halo lives
@@ -247,7 +238,7 @@ export default function ShopCart() {
                 className="relative size-5 after:absolute after:-inset-3 after:content-['']"
               />
               <span className="text-sm font-medium text-slate-700">
-                {allState === "all" ? t("cartPage.deselectAll") : t("cartPage.selectAll")}
+                {allState === "all" ? t("cartPage.deselectAll") : unavailableCount>0?tr("เลือกสินค้าที่ซื้อได้ทั้งหมด","Select all available items","ဝယ်နိုင်သမျှ ရွေးပါ"):t("cartPage.selectAll")}
               </span>
               <span className="ml-auto text-xs text-slate-400">
                 {t("cartPage.itemsCount", { count })}
@@ -268,6 +259,7 @@ export default function ShopCart() {
                     <Checkbox
                       checked={checkboxChecked(shopState)}
                       onCheckedChange={() => handleSelectShop(group.lines)}
+                      disabled={checkoutBlocked||!group.lines.some(isCartLinePurchasable)}
                       aria-label={`${t("cartPage.selectAll")} · ${group.shopName}`}
                       className="relative size-5 after:absolute after:-inset-3 after:content-['']"
                     />
@@ -282,13 +274,14 @@ export default function ShopCart() {
 
                   <div className="divide-y divide-slate-100">
                     {group.lines.map((line) => {
-                      const key = lineKey(line);
                       const isSelected = selectedKeys.has(line.id);
-                      const isBusy = busyId === key;
+                      const max=cartLineMaxQuantity(line);
+                      const available=isCartLinePurchasable(line);
+                      const isBusy=checkoutBlocked;
                       return (
                         <div
                           key={line.id}
-                          className={`flex min-w-0 items-start gap-3 overflow-hidden px-4 py-4 transition-colors sm:items-center sm:gap-4 sm:px-5 ${
+                          className={`grid min-w-0 grid-cols-[auto_auto_minmax(0,1fr)] items-start gap-2 overflow-hidden px-3 py-4 transition-colors sm:grid-cols-[auto_auto_minmax(0,1fr)_auto] sm:items-center sm:gap-4 sm:px-5 ${
                             isSelected ? "bg-[#F0FDF9]" : ""
                           }`}
                         >
@@ -296,6 +289,7 @@ export default function ShopCart() {
                           <div className="mt-1 shrink-0 sm:mt-0">
                             <Checkbox
                               checked={isSelected}
+                              disabled={isBusy||!available}
                               onCheckedChange={() => handleSelectItem(line.id)}
                               aria-label={line.name}
                               className="relative size-5 after:absolute after:-inset-3 after:content-['']"
@@ -307,11 +301,11 @@ export default function ShopCart() {
                             <img
                               src={line.imageUrl}
                               alt={line.name}
-                              className="size-16 shrink-0 rounded-md border border-slate-100 object-cover"
+                              className="size-12 shrink-0 sm:size-16 rounded-md border border-slate-100 object-cover"
                               loading="lazy"
                             />
                           ) : (
-                            <span className="flex size-16 shrink-0 items-center justify-center rounded-md bg-slate-50">
+                            <span className="flex size-12 shrink-0 sm:size-16 items-center justify-center rounded-md bg-slate-50">
                               <ImageOff className="size-5 text-slate-300" />
                             </span>
                           )}
@@ -341,20 +335,21 @@ export default function ShopCart() {
                               </p>
                             )}
                             <p className="mt-0.5 text-xs text-slate-400">
-                              {formatBaht(line.price)} {t("cart.perUnit", { unit: line.unit })}
-                              {line.qty >= line.stock && (
+                              {line.eligible===false?"—":formatBaht(line.price)} {line.eligible!==false&&t("cart.perUnit", { unit: line.unit })}
+                              {available&&line.qty >= max && (
                                 <span className="ml-2 font-medium text-amber-600">
                                   {t("cartPage.maxStock")}
                                 </span>
                               )}
                             </p>
+                            {!available&&<p className="mt-1 text-xs font-medium text-amber-700">{line.eligible===false||max===0?tr("สินค้าไม่พร้อมซื้อ","Unavailable","ဝယ်ယူ၍မရပါ"):tr(`เหลือ ${max} ชิ้น · ปรับจำนวนก่อนซื้อ`,`Only ${max} available · adjust quantity`,`${max} ခုသာ ကျန်ပါသည်`)}</p>}
                             <div className="mt-2 flex items-center gap-1">
                               <Button
                                 variant="outline"
                                 size="icon"
-                                className="size-8 border-slate-200 text-slate-600"
+                                className="size-11 shrink-0 border-slate-200 text-slate-600"
                                 onClick={() => void handleSetQty(line, line.qty - 1)}
-                                disabled={isBusy}
+                                disabled={isBusy||line.qty<=1||max===0}
                                 aria-label={t("cartDrawer.ariaDecrease")}
                               >
                                 <Minus className="size-3" />
@@ -365,9 +360,9 @@ export default function ShopCart() {
                               <Button
                                 variant="outline"
                                 size="icon"
-                                className="size-8 border-slate-200 text-slate-600"
+                                className="size-11 shrink-0 border-slate-200 text-slate-600"
                                 onClick={() => void handleSetQty(line, line.qty + 1)}
-                                disabled={isBusy || line.qty >= line.stock}
+                                disabled={isBusy || line.qty >= max}
                                 aria-label={t("cartDrawer.ariaIncrease")}
                               >
                                 <Plus className="size-3" />
@@ -376,14 +371,15 @@ export default function ShopCart() {
                           </div>
 
                           {/* Price + remove */}
-                          <div className="flex shrink-0 flex-col items-end gap-2">
+                          <div className="col-start-3 flex min-w-0 items-center justify-between gap-2 sm:col-start-auto sm:flex-col sm:items-end">
                             <p className="text-sm font-bold tabular-nums text-slate-900">
-                              {formatBaht(line.qty * line.price)}
+                              {available?formatBaht(line.qty * line.price):"—"}
                             </p>
                             <Button
                               variant="ghost"
                               size="icon"
-                              className="size-8 text-slate-400 hover:text-red-600"
+                              className="size-11 text-slate-400 hover:text-red-600"
+                              disabled={isBusy}
                               onClick={() => remove(line.productId, line.variantId)}
                               aria-label={t("cartDrawer.ariaRemove", { name: line.name })}
                             >
@@ -407,7 +403,7 @@ export default function ShopCart() {
           which keeps the existing `/checkout` flow. */}
       {!syncing && lines.length > 0 && (
         <div className="fixed inset-x-0 bottom-[calc(5rem+env(safe-area-inset-bottom))] z-30 max-w-full px-3 md:bottom-[calc(1rem+env(safe-area-inset-bottom))]">
-          <div className="mx-auto flex w-full max-w-md items-center gap-2 rounded-2xl border border-slate-200/80 bg-white/95 p-2.5 shadow-overlay backdrop-blur sm:p-3">
+          <div className="mx-auto flex w-full max-w-md flex-wrap items-center gap-2 rounded-2xl border border-slate-200/80 bg-white/95 p-2.5 shadow-overlay backdrop-blur sm:p-3">
             <button
               type="button"
               onClick={() => setSummaryOpen(true)}
@@ -421,8 +417,8 @@ export default function ShopCart() {
               <p className="truncate text-lg font-bold tabular-nums tracking-tight text-slate-900">
                 {formatBaht(primary?summary.subtotal:summary.total)}
               </p>
-              <p className="truncate text-2xs text-slate-400">
-                {primary?"ค่าสินค้าเท่านั้น · ยังไม่รวมค่าจัดส่ง":<>{t("cart.subtotal")} {formatBaht(summary.subtotal)} · {t("cart.discount")}{" "}
+              <p className="text-2xs leading-tight text-slate-500">
+                {primary?tr("ค่าสินค้าเท่านั้น · ยังไม่รวมค่าจัดส่ง","Items only · delivery excluded","ပစ္စည်းတန်ဖိုးသာ · ပို့ဆောင်ခမပါ"):<>{t("cart.subtotal")} {formatBaht(summary.subtotal)} · {t("cart.discount")}{" "}
                 {formatBaht(summary.discount)} · {t("cart.shipping")} {formatBaht(summary.shipping)}</>}
               </p>
               <span className="mt-0.5 flex items-center gap-1 text-2xs font-medium text-brand">
@@ -432,7 +428,7 @@ export default function ShopCart() {
             </button>
 
 {overUnitLimit && (
-              <p className="mb-2 flex items-start gap-1.5 rounded-lg bg-amber-50 px-3 py-2 text-2xs font-medium text-amber-700">
+              <p className="order-last w-full flex items-start gap-1.5 rounded-lg bg-amber-50 px-3 py-2 text-2xs font-medium text-amber-700">
                 <AlertTriangle className="mt-0.5 size-3.5 shrink-0" />
                 {t("cartPage.overUnitLimit", { count: selectedUnits, limit: MAX_ORDER_UNITS })}
               </p>
@@ -440,8 +436,8 @@ export default function ShopCart() {
             <Button
               className="h-12 flex-1 gap-1.5 rounded-xl bg-slate-900 text-white hover:bg-slate-800"
               style={{ minWidth: 0, flexShrink: 1 }}
-              disabled={isLoading || selectedLines.length === 0 || overUnitLimit}
-              onClick={() => handleCheckout(true)}
+              disabled={checkoutBlocked || selectedLines.length === 0 || overUnitLimit}
+              onClick={handleCheckout}
             >
               <ShoppingCart className="size-4 shrink-0" />
               <span className="min-w-0 truncate">
@@ -526,10 +522,10 @@ export default function ShopCart() {
             {!primary&&<SummaryRow label={t("cart.discount")} value={formatBaht(summary.discount)} />}
             <SummaryRow
               label={t("cart.shipping")}
-              value={primary?"ตรวจสอบในขั้นตอนเลือกขนส่ง":summary.shipping > 0 ? formatBaht(summary.shipping) : t("checkout.shippingFree")}
+              value={primary?tr("ตรวจสอบในขั้นตอนเลือกขนส่ง","Calculated after delivery selection","ပို့ဆောင်မှုရွေးချယ်ပြီးမှ စစ်ဆေးမည်"):summary.shipping > 0 ? formatBaht(summary.shipping) : t("checkout.shippingFree")}
             />
             <div className="mt-3 flex items-center justify-between border-t border-slate-100 pt-3">
-              <span className="text-sm font-medium text-slate-500">{primary?"ยอดสินค้า (ไม่รวมค่าจัดส่ง)":t("cart.total")}</span>
+              <span className="text-sm font-medium text-slate-500">{primary?tr("ยอดสินค้า (ไม่รวมค่าจัดส่ง)","Items subtotal (delivery excluded)","ပစ္စည်းစုစုပေါင်း (ပို့ဆောင်ခမပါ)"):t("cart.total")}</span>
               <span className="text-xl font-bold tabular-nums tracking-tight text-slate-900">
                 {formatBaht(primary?summary.subtotal:summary.total)}
               </span>
@@ -547,8 +543,8 @@ export default function ShopCart() {
           <div className="flex flex-col gap-2 border-t border-slate-100 px-5 py-4">
             <Button
               className="w-full gap-1.5 bg-slate-900 text-white hover:bg-slate-800"
-              disabled={isLoading || selectedLines.length === 0 || overUnitLimit}
-              onClick={() => handleCheckout(true)}
+              disabled={checkoutBlocked || selectedLines.length === 0 || overUnitLimit}
+              onClick={handleCheckout}
             >
               <ShieldCheck className="size-4" />
               {selectedLines.length > 0
@@ -559,10 +555,10 @@ export default function ShopCart() {
               <Button
                 variant="outline"
                 className="w-full border-slate-200 text-slate-700"
-                disabled={isLoading || lines.length === 0}
-                onClick={() => handleCheckout(false)}
+                disabled={checkoutBlocked||purchasable.length===0}
+                onClick={handleSelectAll}
               >
-                {t("cartPage.checkoutAll")}
+                {tr("เลือกทุกสินค้าที่ซื้อได้","Select all available items","ဝယ်ယူနိုင်သမျှ ရွေးပါ")}
               </Button>
             )}
             <p className="flex items-center justify-center gap-1 text-center text-2xs text-slate-400">

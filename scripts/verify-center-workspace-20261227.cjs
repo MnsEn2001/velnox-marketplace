@@ -90,7 +90,7 @@ async function file(route,url){
   await support.getByRole("button",{name:/บัญชี.*ส่งคำร้องแล้ว|Account.*Submitted/}).click();
   await support.getByText(ticket.description,{exact:true}).waitFor();
   await support.locator("#operator-support-response").fill("Fixture close response");
-  await support.getByRole("button",{name:/ตอบและปิดคำร้อง|Reply and close/}).click();
+  await support.getByRole("button",{name:/ตอบและปิดคำร้อง|Reply and close/}).click();await page.getByRole("alertdialog").getByRole("button",{name:/ยืนยันส่งและปิด|Confirm reply and close/}).click();
   await support.getByText("Fixture close response",{exact:true}).waitFor();
   await checkOverflow("ticket detail");
   await select(/คำขอเกี่ยวกับคำสั่งซื้อ|Order support/,"order-support");

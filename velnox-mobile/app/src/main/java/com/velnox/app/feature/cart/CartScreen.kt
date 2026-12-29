@@ -528,7 +528,7 @@ private fun CartLine(
                     value = item.quantity,
                     onDecrease = onDecrease,
                     onIncrease = onIncrease,
-                    increaseEnabled = item.quantity < (item.maxStock ?: CartState.MAX_QTY),
+                    increaseEnabled = item.quantity < (item.maxStock ?: CartState.MAX_QTY).coerceAtMost(CartState.MAX_QTY),
                 )
                 Spacer(Modifier.weight(1f))
                 Row(

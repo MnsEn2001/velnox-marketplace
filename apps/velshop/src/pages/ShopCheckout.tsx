@@ -1,3 +1,4 @@
+import { isCartLinePurchasable } from "@/lib/cart-availability";
 import { useId } from "react";
 import { ShopFooter } from "@/components/shop/ShopFooter";
 import { ShopHeader } from "@/components/shop/ShopHeader";
@@ -370,7 +371,7 @@ export default function ShopCheckout(){
 }
 
 function PrimaryCheckoutPreview({owner}:{owner:string}){
- const {t,lang}=useLanguage(),{lines,syncing,error:cartError}=useCart();
+ const {t,lang}=useLanguage(),{lines,syncing,mutating,error:cartError}=useCart();
  const tr=(th:string,en:string,my:string)=>lang==="th"?th:lang==="my"?my:en;
  const location=useLocation();
  const nav=(location.state??{}) as {selectedCartItems?:string[];buyNow?:boolean;buyNowProductId?:string;buyNowVariantId?:string|null;buyNowQty?:number;buyNowItem?:BuyNowItem};
@@ -409,7 +410,7 @@ function PrimaryCheckoutPreview({owner}:{owner:string}){
  const buy=nav.buyNow===true&&typeof nav.buyNowProductId==="string";
  const quantity=nav.buyNowQty??nav.buyNowItem?.qty??1;
  const validCart=buy?Number.isSafeInteger(quantity)&&quantity>=1&&quantity<=99:
-  !syncing&&!cartError&&selected.length>0&&(!nav.selectedCartItems?.length||selected.length===nav.selectedCartItems.length);
+  !syncing&&!mutating&&!cartError&&selected.length>0&&selected.every(isCartLinePurchasable)&&selected.reduce((sum,line)=>sum+line.qty,0)<=100&&(!nav.selectedCartItems?.length||selected.length===nav.selectedCartItems.length);
  const payload=address&&addresses?.some(a=>a.id===address)&&validCart?(buy?{addressId:address,buyNow:{productId:nav.buyNowProductId,variantId:nav.buyNowVariantId??null,quantity}}:
   {addressId:address,cartItemIds:selected.map(line=>line.id)}):null;
  const key=JSON.stringify([testDelivery,payload,buy?null:selected.map(line=>[line.id,line.qty,line.price])]);

@@ -129,6 +129,7 @@ class CartState(
         variantId: String? = null,
         quantity: Int = 1,
     ): CustomerResult<Unit> {
+        if (quantity !in 1..MAX_QTY) return CustomerResult.Failed(com.velnox.app.core.customer.CustomerError.Rejected)
         val (fence,lifetime)=begin(repository)?:return stale()
         val result = repository.callScoped(fence) { api, token ->
             api.addToCart(token, productId, variantId, quantity)
@@ -148,7 +149,7 @@ class CartState(
     /** Increment a line's quantity; calls `PUT /api/customer/cart/item/:id` when server-backed. */
     suspend fun increaseRemote(repository: CustomerRepository, lineId: String): CustomerResult<Unit> {
         val item = items.firstOrNull { it.id == lineId } ?: return CustomerResult.Ok(Unit)
-        val limit = item.maxStock ?: MAX_QTY
+        val limit = (item.maxStock ?: MAX_QTY).coerceAtMost(MAX_QTY)
         if (limit <= item.quantity) return CustomerResult.Failed(com.velnox.app.core.customer.CustomerError.Rejected)
         val targetQty = (item.quantity + 1).coerceAtMost(limit)
         if (targetQty == item.quantity) return CustomerResult.Ok(Unit)
@@ -245,8 +246,8 @@ class CartState(
     }
 
     fun increase(lineId: String) = update(lineId) {
-        val limit = it.maxStock ?: MAX_QTY
-        it.copy(quantity = (it.quantity + 1).coerceAtMost(limit))
+        val limit = (it.maxStock ?: MAX_QTY).coerceAtMost(MAX_QTY)
+        if (it.quantity >= limit) it else it.copy(quantity = it.quantity + 1)
     }
 
     fun decrease(lineId: String) = update(lineId) {
@@ -290,7 +291,8 @@ class CartState(
     ) {
         val key = localKey(productId, variantId, variantName, imageUrl)
         val existingIndex = items.indexOfFirst { it.id == key }
-        val stockLimit = maxStock ?: MAX_QTY
+        val stockLimit = (maxStock ?: MAX_QTY).coerceAtMost(MAX_QTY)
+        if (stockLimit <= 0 || quantity <= 0) return
         if (existingIndex >= 0) {
             val current = items[existingIndex]
             items[existingIndex] = current.copy(
@@ -324,7 +326,7 @@ class CartState(
     }
 
     companion object {
-        const val MAX_QTY = 100
+        const val MAX_QTY = 99
 
         fun localKey(
             productId: String,

@@ -388,6 +388,16 @@ class CatalogRemoteDataSource(
                         optionsObj.stringOrNull(key)?.let { optionsMap[key] = it }
                     }
                 }
+                // The explicit SKU -> option group/value IDs take precedence over
+                // the legacy name/value map. Never infer a SKU from its title.
+                val exactOptions = data.optJSONObject("variantOptions")?.optJSONObject(vId)
+                exactOptions?.let {
+                    val keys = it.keys()
+                    while (keys.hasNext()) {
+                        val key = keys.next()
+                        it.stringOrNull(key)?.let { value -> optionsMap[key] = value }
+                    }
+                }
                 variantsList += ProductVariant(
                     id = vId,
                     name = vName,
