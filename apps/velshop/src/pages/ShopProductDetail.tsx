@@ -13,7 +13,7 @@ import { Badge } from "@velnox/shared/components/ui/badge";
 import { Button } from "@velnox/shared/components/ui/button";
 import { Skeleton } from "@velnox/shared/components/ui/skeleton";
 import { Sheet, SheetContent, SheetDescription, SheetTitle } from "@velnox/shared/components/ui/sheet";
-import { api } from "@velnox/shared/lib/api-routes";
+import { api, ApiError } from "@velnox/shared/lib/api-routes";
 import {startPrimaryChat} from "@velnox/shared/lib/primary-chat";
 import { useAuth } from "@velnox/shared/hooks/use-auth";
 import { useCart } from "@/lib/cart";
@@ -93,11 +93,12 @@ type PendingAction = "cart" | "buy" | null;
 function ProductTitle({ name, t }: { name: string; t: (k: string) => string }) {
   const [expanded, setExpanded] = useState(false);
   const needsExpand = name.length > 60;
+  if (!needsExpand) return <h1 className="min-w-0 flex-1 break-words text-2xl font-bold tracking-tight text-slate-900 sm:text-3xl">{name}</h1>;
   return (
     <button
       type="button"
       onClick={() => setExpanded((v) => !v)}
-      className="flex w-full min-w-0 items-start gap-2 text-left"
+      className="flex min-w-0 flex-1 items-start gap-2 text-left"
       aria-expanded={expanded}
     >
       <h1 className={`min-w-0 flex-1 text-2xl font-bold tracking-tight text-slate-900 sm:text-3xl ${!expanded && needsExpand ? "line-clamp-2" : ""}`}>
@@ -242,6 +243,7 @@ export default function ShopProductDetail() {
   const [chatStarting,setChatStarting]=useState(false);
   useEffect(()=>{setChatStarting(false);return()=>{chatStartRef.current?.abort();chatStartRef.current=null}},[productId,user?.id]);
   const [loading, setLoading] = useState(true);
+  const [loadFailed, setLoadFailed] = useState(false);
   const [activeIndex, setActiveIndex] = useState(0);
   const [failedImageUrls, setFailedImageUrls] = useState<Set<string>>(() => new Set());
   // Sheet-preview image failures tracked separately so a broken preview URL
@@ -267,13 +269,15 @@ export default function ShopProductDetail() {
   const [optionGroups, setOptionGroups] = useState<any[]>([]);
   const [variantOptions, setVariantOptions] = useState<Record<string, any>>({});
   const [selectedOptions, setSelectedOptions] = useState<Record<string, string>>({});
-  const [selectedVariant, setSelectedVariant] = useState<any>(null);
+  const [autoSelectedVariant, setSelectedVariant] = useState<any>(null);
 
   /* ── Variant sheet state ────────────────────────────────────────── */
   const [variantSheetOpen, setVariantSheetOpen] = useState(false);
   const [sheetQty, setSheetQty] = useState(1);
   const [pendingAction, setPendingAction] = useState<PendingAction>(null);
   const [compactSheet, setCompactSheet] = useState(false);
+  const [purchaseBusy, setPurchaseBusy] = useState(false);
+  const purchaseLock = useRef(false);
   const addBtnRef = useRef<HTMLButtonElement>(null);
 
   /* ── Gallery Lightbox state ─────────────────────────────────────── */
@@ -318,7 +322,7 @@ export default function ShopProductDetail() {
 
   const load = useCallback(async () => {
     if (!productId) return;
-    setLoading(true);
+    setLoading(true);setLoadFailed(false);
     setRecommended([]);setSimilar([]);setReviewsLoading(true);setReviewsError(false);
     try {
       const p = await getProduct({ productId });
@@ -371,7 +375,7 @@ export default function ShopProductDetail() {
       await Promise.all(fetches);
     } catch (err) {
       console.error("Load product error:", err);
-      setProduct(null);
+      setLoadFailed(!(err instanceof ApiError && err.status === 404));setProduct(null);
     } finally {
       setLoading(false);
     }
@@ -422,7 +426,8 @@ export default function ShopProductDetail() {
     if (optionGroups.length === 0) return undefined;
     const pVariants = (product as any)?.variants;
     if (!Array.isArray(pVariants) || pVariants.length === 0) return null;
-    const entries = Object.entries(selectedOptions);
+    if (optionGroups.some((g: any) => g.required && !selectedOptions[g.id])) return null;
+    const entries = Object.entries(selectedOptions).filter(([, value]) => Boolean(value));
     if (entries.length === 0) return null;
     return pVariants.find((v: any) => {
       const vOpts = variantOptions[v.id];
@@ -431,11 +436,9 @@ export default function ShopProductDetail() {
     }) ?? null;
   }, [optionGroups, selectedOptions, product, variantOptions]);
 
-  useEffect(() => {
-    const resolved = resolveVariant();
-    // undefined = no option groups, keep existing selectedVariant (auto-set in load)
-    if (resolved !== undefined) setSelectedVariant(resolved);
-  }, [resolveVariant]);
+  // Derive the selected variant synchronously to avoid displaying or submitting
+  // a previous variant for a newly selected option.
+  const selectedVariant = optionGroups.length ? resolveVariant() : autoSelectedVariant;
 
   /* ── Derived values ─────────────────────────────────────────────── */
 
@@ -762,11 +765,11 @@ export default function ShopProductDetail() {
 
   const baseAvailable = product?.inventory?.available ?? product?.inventory?.quantity ?? 0;
   const displayPrice = selectedVariant?.price ?? product?.price ?? 0;
-  const wholePart = Math.floor(displayPrice).toLocaleString();
-  const decimalPart = (displayPrice % 1).toFixed(2).slice(1);
+  const priceLabel = formatBaht(displayPrice);
   const displayCompareAt = selectedVariant?.compareAtPrice ?? null;
   const displayDiscountPct = selectedVariant?.discountPercent ?? null;
   const displayStock = selectedVariant?.stock ?? baseAvailable;
+  const maxSheetQty = Math.max(0, Math.min(99, displayStock));
   const outOfStock = displayStock <= 0;
   const lowStock = !outOfStock && displayStock <= 5;
   const avgRating = reviewSummary.total > 0 ? reviewSummary.avgRating : null;
@@ -775,7 +778,8 @@ export default function ShopProductDetail() {
     if (!hasOptionGroups) return true;
     return optionGroups.every((g: any) => !g.required || selectedOptions[g.id]);
   }, [hasOptionGroups, optionGroups, selectedOptions]);
-  const needsVariant = hasOptionGroups && !allRequiredSelected;
+  const needsVariant = hasOptionGroups && (!allRequiredSelected || !selectedVariant);
+  const canConfirm = !needsVariant && !outOfStock && Number.isSafeInteger(sheetQty) && sheetQty > 0 && sheetQty <= maxSheetQty && Number.isFinite(displayPrice) && displayPrice > 0 && !purchaseBusy;
   /* ── SEO ────────────────────────────────────────────────────────── */
 
   useEffect(() => {
@@ -844,24 +848,24 @@ export default function ShopProductDetail() {
 
   // Auto-clip qty when variant stock changes while sheet is open
   useEffect(() => {
-    if (variantSheetOpen && sheetQty > displayStock && displayStock > 0) {
-      setSheetQty(displayStock);
+    if (variantSheetOpen && sheetQty > maxSheetQty && maxSheetQty > 0) {
+      setSheetQty(maxSheetQty);
     }
-  }, [variantSheetOpen, displayStock, sheetQty]);
+  }, [variantSheetOpen, maxSheetQty, sheetQty]);
 
   const handleAddToCart = useCallback(() => {
     if (!product) return;
     if (!isAuthenticated) { navigate("/auth?returnTo=" + encodeURIComponent(`/products/${product.id}`)); return; }
-    if (outOfStock) return;
+    if (outOfStock && !needsVariant) return;
     openVariantSheet("cart");
-  }, [product, isAuthenticated, navigate, outOfStock, openVariantSheet]);
+  }, [product, isAuthenticated, navigate, outOfStock, needsVariant, openVariantSheet]);
 
   const handleBuyNow = useCallback(() => {
     if (!product) return;
     if (!isAuthenticated) { navigate("/auth?returnTo=" + encodeURIComponent(`/products/${product.id}`)); return; }
-    if (outOfStock) return;
+    if (outOfStock && !needsVariant) return;
     openVariantSheet("buy");
-  }, [product, isAuthenticated, navigate, outOfStock, openVariantSheet]);
+  }, [product, isAuthenticated, navigate, outOfStock, needsVariant, openVariantSheet]);
 
   /**
    * The Buy Now payload. `buyNowItem` is a DISPLAY snapshot for the checkout
@@ -895,95 +899,47 @@ export default function ShopProductDetail() {
     };
   }, [product, selectedVariant, sheetQty, displayPrice, displayStock, cartImageUrl, selectedSummary]);
 
+  // A single purchase handler for both entry modes. Lock synchronously so a
+  // fast second tap cannot create another cart mutation before React renders.
   const handleSheetAction = useCallback(async (action: PendingAction) => {
-    setPendingAction(action);
-    // Trigger the same validation + execution as direct buttons
-    if (!product) return;
-    if (!isAuthenticated) { navigate("/auth?returnTo=" + encodeURIComponent(`/products/${product.id}`)); return; }
-    if (outOfStock) {
-      toast.error(t("productDetail.outOfStockDesc"));
+    if (!product || !action || purchaseLock.current || !canConfirm) return;
+    if (!isAuthenticated) {
+      navigate("/auth?returnTo=" + encodeURIComponent(`/products/${product.id}`));
       return;
     }
-    // Validate required options
-    const missing = optionGroups
-      .filter((g: any) => g.required && !selectedOptions[g.id])
-      .map((g: any) => g.name);
-    if (missing.length > 0 || optionGroups.length>0&&!selectedVariant) {
-      toast.error(t("productDetail.pleaseSelectOption", { options: (missing.length?missing:optionGroups.map((g:any)=>g.name)).join(", ") }));
-      return;
-    }
-    if(outOfStock||sheetQty>displayStock){toast.error(t("productDetail.outOfStockDesc"));return;}
-    // Execute action
-    if (action === "cart") {
-      const result=await add({
-        id: product.id, name: product.name, unit: product.unit,
-        price: displayPrice, stock: displayStock,
-        variantId: selectedVariant?.id ?? null,
-        imageUrl: cartImageUrl,
-      }, sheetQty);
-      if(!result.ok){toast.error(t(cartAddMessage(result)));return;}
-      fly(addBtnRef.current);
-      // Close the option sheet FIRST, then confirm in the middle of the screen:
-      // the customer sees the sheet collapse and the acknowledgement in one
-      // gesture instead of a toast behind a still-open sheet.
-      setVariantSheetOpen(false);
-      setPendingAction(null);
-      toast.success(t("productDetail.addedFlash"), {
-        description: t("productDetail.addedFlashDesc", { qty: sheetQty }),
-      });
-    } else if (action === "buy") {
-      // Direct purchase: NO cart mutation. The checkout page sends the chosen
-      // quantity to the server, which charges exactly that quantity.
-      const state = buyNowState();
-      if (state) {
-        setTimeout(() => {
+    purchaseLock.current = true;
+    setPurchaseBusy(true);
+    try {
+      if (action === "cart") {
+        const result = await add({
+          id: product.id, name: product.name, unit: product.unit,
+          price: displayPrice, stock: displayStock,
+          variantId: selectedVariant?.id ?? null, imageUrl: cartImageUrl,
+        }, sheetQty);
+        if (!result.ok) { toast.error(t(cartAddMessage(result))); return; }
+        fly(addBtnRef.current);
+        setVariantSheetOpen(false);
+        setPendingAction(null);
+        toast.success(t("productDetail.addedFlash"), {
+          description: t("productDetail.addedFlashDesc", { qty: sheetQty }),
+        });
+      } else {
+        // Buy Now passes a display-only snapshot; the server remains the
+        // authority for price, stock and delivery. Never mutate the cart.
+        const state = buyNowState();
+        if (state) {
+          setVariantSheetOpen(false);
+          setPendingAction(null);
           navigate("/checkout", { state });
-        }, 300);
+        }
       }
-      setVariantSheetOpen(false);
-      setPendingAction(null);
+    } catch {
+      toast.error(t("cart.addFailed"));
+    } finally {
+      purchaseLock.current = false;
+      setPurchaseBusy(false);
     }
-  }, [product, isAuthenticated, navigate, outOfStock, optionGroups, selectedOptions,selectedVariant,displayStock, add, buyNowState, sheetQty, fly, t]);
-
-  const handleSheetConfirm = useCallback(async () => {
-    if (!product || !pendingAction) return;
-    // Validate required options
-    const missing = optionGroups
-      .filter((g: any) => g.required && !selectedOptions[g.id])
-      .map((g: any) => g.name);
-    if (missing.length > 0 || optionGroups.length>0&&!selectedVariant) {
-      toast.error(t("productDetail.pleaseSelectOption", { options: (missing.length?missing:optionGroups.map((g:any)=>g.name)).join(", ") }));
-      return;
-    }
-    if(outOfStock||sheetQty>displayStock){toast.error(t("productDetail.outOfStockDesc"));return;}
-    if (pendingAction === "cart") {
-      const result=await add({
-        id: product.id, name: product.name, unit: product.unit,
-        price: displayPrice, stock: displayStock,
-        variantId: selectedVariant?.id ?? null,
-        imageUrl: cartImageUrl,
-      }, sheetQty);
-      if(!result.ok){toast.error(t(cartAddMessage(result)));return;}
-      fly(addBtnRef.current);
-      // The sheet must CLOSE on success — leaving it open made the add look
-      // like it had not gone through. Close first, then confirm at the centre.
-      setVariantSheetOpen(false);
-      setPendingAction(null);
-      toast.success(t("productDetail.addedFlash"), {
-        description: t("productDetail.addedFlashDesc", { qty: sheetQty }),
-      });
-    } else if (pendingAction === "buy") {
-      // Direct purchase: NO cart mutation (see handleSheetAction).
-      const state = buyNowState();
-      if (state) {
-        setTimeout(() => {
-          navigate("/checkout", { state });
-        }, 300);
-      }
-      setVariantSheetOpen(false);
-      setPendingAction(null);
-    }
-  }, [product, pendingAction, optionGroups, selectedOptions, selectedVariant,displayStock,outOfStock, add, buyNowState, sheetQty, fly, navigate, t]);
+  }, [product, isAuthenticated, navigate, canConfirm, displayPrice, displayStock, selectedVariant, cartImageUrl, add, buyNowState, sheetQty, fly, t]);
 
   const handleOptionSelect = useCallback((groupId: string, valueText: string) => {
     setSelectedOptions((prev) => ({
@@ -1032,8 +988,9 @@ export default function ShopProductDetail() {
         <ShopHeader />
         <main className="mx-auto flex w-full max-w-6xl flex-col items-center px-4 py-24 text-center sm:px-6">
           <span className="flex size-14 items-center justify-center rounded-2xl bg-slate-100"><ImageOff className="size-7 text-slate-400" /></span>
-          <h1 className="mt-5 text-xl font-bold text-slate-900">{t("productDetail.notFound")}</h1>
-          <p className="mt-2 text-sm text-slate-500">{t("productDetail.notFoundDesc")}</p>
+          <h1 className="mt-5 text-xl font-bold text-slate-900">{loadFailed ? tr("โหลดสินค้าไม่สำเร็จ","Could not load product","ကုန်ပစ္စည်း မဖွင့်နိုင်ပါ") : t("productDetail.notFound")}</h1>
+          <p className="mt-2 text-sm text-slate-500">{loadFailed ? tr("กรุณาตรวจสอบการเชื่อมต่อแล้วลองอีกครั้ง","Check your connection and try again.","ချိတ်ဆက်မှုစစ်ပြီး ထပ်စမ်းပါ။") : t("productDetail.notFoundDesc")}</p>
+          {loadFailed && <Button className="mt-4 min-h-11 gap-2" onClick={() => void load()}><RefreshCw className="size-4"/>{tr("ลองอีกครั้ง","Retry","ထပ်စမ်းပါ")}</Button>}
           <Button className="mt-6 gap-1.5 bg-slate-900 text-white hover:bg-slate-800" asChild><Link to="/"><ArrowLeft className="size-4" />{t("productDetail.backToShop")}</Link></Button>
         </main>
       </div>
@@ -1055,8 +1012,8 @@ export default function ShopProductDetail() {
       <ShopHeader />
       <main className="mx-auto w-full max-w-6xl flex-1 px-4 py-6 sm:px-6 sm:py-10">
         {/* Back button */}
-        <button type="button" onClick={() => navigate(-1)} className="flex items-center gap-1.5 py-1 text-sm text-slate-500 transition-colors hover:text-slate-900">
-          <ArrowLeft className="size-4" />{t("productDetail.back")}
+        <button type="button" onClick={() => navigate("/products")} className="flex min-h-11 items-center gap-1.5 py-1 text-sm text-slate-500 transition-colors hover:text-slate-900">
+          <ArrowLeft className="size-4" />{tr("กลับตลาด","Back to marketplace","ဈေးကွက်သို့ ပြန်သွားပါ")}
         </button>
 
         {/* ═══════════ TOP: Gallery + Info + Purchase ═══════════ */}
@@ -1085,6 +1042,7 @@ export default function ShopProductDetail() {
               noImage: (t as any)("productDetail.noImage") ?? "ไม่มีรูปภาพสินค้า",
             }}
             thumbSize={72}
+            className={validGallery.length === 0 ? "aspect-[5/3] lg:aspect-square" : undefined}
           />
           <ProductBannerSlot placement="product_below_image" label="ใต้รูปสินค้า" />
 
@@ -1094,7 +1052,7 @@ export default function ShopProductDetail() {
               <Badge className="rounded-squircle-xs bg-slate-100 text-slate-600 ring-1 ring-inset ring-slate-600/10">{categoryNames.get(categoryKey) ?? categoryMeta?.label ?? product.categorySlug ?? product.category}</Badge>
               {product.supplier && <Badge className="rounded-squircle-xs bg-accent text-emerald-700 ring-1 ring-inset ring-emerald-600/15">{product.supplier}</Badge>}
             </div>
-            <div className="mt-3 flex flex-wrap items-center gap-2">
+            <div className="mt-3 flex items-start gap-3">
               <ProductTitle name={product.name} t={t} />
               <button type="button" aria-label={t("product.ariaWishlist")} aria-pressed={isAuthenticated&&!wishlist.rows?undefined:wishlisted} disabled={wishToggling||wishlist.loading||!!wishlist.busyId||(isAuthenticated&&wishlist.rows!==null&&!wishlist.writable)} onClick={handleWishlist} className="ml-auto flex size-11 shrink-0 items-center justify-center rounded-squircle border border-slate-200 bg-white hover:bg-slate-50">
                 <Heart className={"size-5 "+(wishlisted?"fill-rose-500 text-rose-500":"text-slate-500")} />
@@ -1107,8 +1065,7 @@ export default function ShopProductDetail() {
                 <div className="min-w-0 flex-1">
                   <div className="flex min-w-0 flex-wrap items-baseline gap-x-2 gap-y-1">
                     <div className="flex items-baseline gap-x-1">
-                      <span className="text-xl font-bold tabular-nums tracking-tight text-red-600" style={{ overflowWrap: "anywhere" }}>{wholePart}</span>
-                      <span className="text-2xs font-medium text-red-600">{decimalPart}</span>
+                      <span className="text-2xl font-bold tabular-nums tracking-tight text-red-600" style={{ overflowWrap: "anywhere" }}>{priceLabel}</span>
                     </div>
                     <span className="text-xs font-normal text-slate-500">/{product.unit}</span>
                     {needsVariant&&<span className="text-xs font-medium text-muted-foreground">{tr("ราคาจริงตามตัวเลือกที่เลือก","Price depends on selected option","ဈေးနှုန်းသည် ရွေးထားသော အမျိုးအစားအပေါ် မူတည်ပါသည်")}</span>}
@@ -1401,22 +1358,21 @@ export default function ShopProductDetail() {
       </main>
 
       {/* ═══════════ VARIANT BOTTOM SHEET ═══════════ */}
-      <Sheet open={variantSheetOpen} onOpenChange={(o) => { setVariantSheetOpen(o); if (!o) setPendingAction(null); }}>
-        <SheetContent side="bottom" className="mx-auto max-h-[85dvh] rounded-t-2xl border-t border-slate-200 p-0 md:max-w-2xl">
-          <SheetTitle className="sr-only">{t("productDetail.options")}</SheetTitle>
-          <SheetDescription className="sr-only">{product.name}</SheetDescription>
+      <Sheet open={variantSheetOpen} onOpenChange={(o) => { if (!o && purchaseLock.current) return; setVariantSheetOpen(o); if (!o) setPendingAction(null); }}>
+        <SheetContent side="bottom" aria-busy={purchaseBusy} className="mx-auto max-h-[90dvh] gap-0 overflow-hidden rounded-t-2xl border-t border-slate-200 p-0 md:bottom-auto md:top-1/2 md:max-w-xl md:-translate-y-1/2 md:rounded-2xl [&>button:last-child]:flex [&>button:last-child]:size-11 [&>button:last-child]:items-center [&>button:last-child]:justify-center [&>button:last-child]:top-2 [&>button:last-child]:right-2">
+          <div className="shrink-0 px-4 pt-4 pr-16 sm:px-6 sm:pr-16"><SheetTitle className="text-base">{t("productDetail.options")}</SheetTitle><SheetDescription className="mt-1 line-clamp-2">{product.name}</SheetDescription></div>
 
           {/* Drag handle */}
-          <div className="flex justify-center pt-3 pb-1">
+          <div className="flex justify-center pt-2 pb-1 md:hidden">
             <div className="h-1 w-10 rounded-full bg-slate-300" />
           </div>
 
           {/* ── Sticky product preview header ── */}
-          <div className="sticky top-0 z-30 shrink-0 border-b border-slate-200 bg-white px-4 pt-2 pb-3 shadow-sm sm:px-6">
+          <div className="relative shrink-0 border-b border-slate-200 bg-white px-4 pt-2 pb-3 shadow-sm sm:px-6">
             {/* Product header — larger preview (stacks on narrow screens so
                 the 180px image + price column can never exceed the viewport) */}
             <div className="flex flex-row items-start gap-3">
-              <div className="h-[96px] w-[96px] shrink-0 self-start overflow-hidden rounded-xl border border-slate-200 bg-slate-50 sm:h-[140px] sm:w-[140px]">
+              <div className="h-[96px] w-[96px] shrink-0 self-start overflow-hidden rounded-xl border border-slate-200 bg-slate-50 sm:h-[100px] sm:w-[100px]">
                 {variantSheetPreviewImage ? (
                   <img
                     key={variantSheetPreviewImage.url}
@@ -1438,8 +1394,7 @@ export default function ShopProductDetail() {
                 )}
                 <div className="flex min-w-0 flex-wrap items-baseline gap-x-2 gap-y-1">
                     <div className="flex items-baseline gap-x-1">
-                      <span className="text-lg font-bold tabular-nums tracking-tight text-red-600" style={{ overflowWrap: "anywhere" }}>{wholePart}</span>
-                      <span className="text-2xs font-medium text-red-600">{decimalPart}</span>
+                      <span className="text-xl font-bold tabular-nums tracking-tight text-red-600" style={{ overflowWrap: "anywhere" }}>{priceLabel}</span>
                     </div>
                     <span className="text-xs font-normal text-slate-400">/{product.unit}</span>
                   </div>
@@ -1455,7 +1410,7 @@ export default function ShopProductDetail() {
                   </div>
                 )}
                 <p className={`mt-2 text-xs ${outOfStock ? "font-medium text-red-500" : displayStock <= 5 ? "font-medium text-amber-600" : "text-slate-400"}`}>
-                  {outOfStock ? t("product.outOfStock") : displayStock <= 5 ? t("product.lowStock", { count: displayStock, unit: product.unit }) : t("product.inStockShort")}
+                  {needsVariant ? tr("เลือกตัวเลือกเพื่อตรวจสอบราคาและสต็อก","Select an option to check price and stock","ဈေးနှုန်းနှင့် လက်ကျန်စစ်ရန် ရွေးပါ") : outOfStock ? t("product.outOfStock") : displayStock <= 5 ? t("product.lowStock", { count: displayStock, unit: product.unit }) : t("product.inStockShort")}
                 </p>
               </div>
             </div>
@@ -1463,7 +1418,7 @@ export default function ShopProductDetail() {
           </div>
 
           {/* ── Scrollable options area ── */}
-          <div className="min-h-0 flex-1 overflow-y-auto px-4 pb-4 sm:px-6">
+          <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 pb-4 sm:px-6">
 
             {/* Option groups with thumbnails */}
             {hasOptionGroups && (
@@ -1479,7 +1434,7 @@ export default function ShopProductDetail() {
                         <button
                           type="button"
                           onClick={() => setCompactSheet((c) => !c)}
-                          className="flex size-7 items-center justify-center rounded-lg text-slate-400 transition-colors hover:bg-slate-100 hover:text-slate-600"
+                          className="flex size-11 items-center justify-center rounded-lg text-slate-400 transition-colors hover:bg-slate-100 hover:text-slate-600"
                           aria-label={compactSheet ? t("productDetail.expandOptions") : t("productDetail.collapseOptions")}
                         >
                           {compactSheet ? <Maximize2 className="size-3.5" /> : <Minimize2 className="size-3.5" />}
@@ -1526,7 +1481,7 @@ export default function ShopProductDetail() {
                             <button
                               key={val.id}
                               type="button"
-                              disabled={!valueInStock}
+                              disabled={!valueInStock || purchaseBusy}
                               onClick={() => handleOptionSelect(group.id, val.id)}
                               className={`${compactSheet ? "w-[88px] min-h-[96px] p-1.5" : "w-[112px] min-h-[128px] p-2"} flex flex-col items-center justify-center gap-1.5 rounded-xl border transition-colors ${
                                 isSelected
@@ -1535,6 +1490,7 @@ export default function ShopProductDetail() {
                                     ? "border-slate-200 bg-white hover:border-slate-300 active:bg-slate-50"
                                     : "border-slate-100 bg-slate-50 opacity-40"
                               }`}
+                              aria-pressed={isSelected}
                               aria-label={`${val.label || val.value}${!valueInStock ? " - หมด" : ""}`}
                             >
                               {val.imageUrl || optionValueImageMap[val.id] ? (
@@ -1557,16 +1513,17 @@ export default function ShopProductDetail() {
                           <button
                             key={val.id}
                             type="button"
-                            disabled={!valueInStock}
+                            disabled={!valueInStock || purchaseBusy}
                             onClick={() => handleOptionSelect(group.id, val.id)}
-                            className={`flex items-center gap-1.5 rounded-lg border px-3 py-1.5 ${compactSheet ? "text-2xs" : "text-xs"} font-medium transition-colors ${
+                            className={`flex min-h-11 max-w-full items-center gap-1.5 rounded-lg border px-3 py-1.5 ${compactSheet ? "text-2xs" : "text-xs"} font-medium transition-colors ${
                               isSelected
                                 ? "border-brand bg-accent text-brand ring-1 ring-brand/30"
                                 : valueInStock
                                   ? "border-slate-200 bg-white text-slate-700 hover:border-slate-300 active:bg-slate-50"
                                   : "border-slate-100 bg-slate-50 text-slate-400 opacity-50"
                             }`}
-                            aria-label={`${val.label || val.value}${!valueInStock ? " - หมด" : ""}`}
+                            aria-pressed={isSelected}
+                              aria-label={`${val.label || val.value}${!valueInStock ? " - หมด" : ""}`}
                           >
                             <span className="truncate">{val.label || val.value}</span>
                             {valStockLabel}
@@ -1583,13 +1540,13 @@ export default function ShopProductDetail() {
             {!outOfStock && (
               <div className="mt-4 border-t border-slate-100 pt-4">
                 <div className="flex items-center justify-between">
-                  <p className="text-xs font-semibold text-slate-700">{t("cartDrawer.quantity")}</p>
+                  <div className="min-w-0"><p className="text-xs font-semibold text-slate-700">{t("cartDrawer.quantity")}</p>{displayStock > 99 && <p className="mt-1 text-xs text-slate-500">{tr("สูงสุด 99 ชิ้นต่อรายการ","Max 99 per line","တစ်ကြောင်းလျှင် အများဆုံး 99")}</p>}</div>
                   <div className="flex items-center gap-2">
                     <button
                       type="button"
                       onClick={() => setSheetQty((q) => Math.max(1, q - 1))}
-                      disabled={sheetQty <= 1}
-                      className="flex size-8 items-center justify-center rounded-lg border border-slate-200 text-slate-600 transition-colors hover:bg-slate-50 disabled:opacity-40"
+                      disabled={sheetQty <= 1 || needsVariant || purchaseBusy}
+                      className="flex size-11 items-center justify-center rounded-lg border border-slate-200 text-slate-600 transition-colors hover:bg-slate-50 disabled:opacity-40"
                       aria-label={t("cartDrawer.ariaDecrease")}
                     >
                       <Minus className="size-3.5" />
@@ -1597,9 +1554,9 @@ export default function ShopProductDetail() {
                     <span className="w-8 text-center text-sm font-semibold tabular-nums text-slate-900">{sheetQty}</span>
                     <button
                       type="button"
-                      onClick={() => setSheetQty((q) => Math.min(displayStock, q + 1))}
-                      disabled={sheetQty >= displayStock}
-                      className="flex size-8 items-center justify-center rounded-lg border border-slate-200 text-slate-600 transition-colors hover:bg-slate-50 disabled:opacity-40"
+                      onClick={() => setSheetQty((q) => Math.min(maxSheetQty, q + 1))}
+                      disabled={sheetQty >= maxSheetQty || needsVariant || purchaseBusy}
+                      className="flex size-11 items-center justify-center rounded-lg border border-slate-200 text-slate-600 transition-colors hover:bg-slate-50 disabled:opacity-40"
                       aria-label={t("cartDrawer.ariaIncrease")}
                     >
                       <Plus className="size-3.5" />
@@ -1611,22 +1568,26 @@ export default function ShopProductDetail() {
           </div>
 
           {/* Sticky confirm area — one action per entry mode; all three in “options” mode */}
-          <div className="border-t border-slate-200 px-4 py-3 sm:px-6 sm:py-4">
-            {outOfStock ? (
+          <div className="shrink-0 border-t border-slate-200 bg-white px-4 pt-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] sm:px-6 sm:py-4">
+            {purchaseBusy && <p role="status" className="mb-2 flex items-center gap-2 text-sm text-slate-600"><Loader2 className="size-4 animate-spin" aria-hidden/>{tr("กำลังตรวจสอบรายการ โปรดรอสักครู่","Confirming your item. Please wait.","รายการကို အတည်ပြုနေသည်။ ခေတ္တစောင့်ပါ။")}</p>}
+            <div className="mb-3 flex items-baseline justify-between gap-3" aria-live="polite"><span className="text-sm font-medium text-slate-600">{tr("ยอดสินค้า (ไม่รวมค่าจัดส่ง)","Items subtotal (excluding delivery)","ပစ္စည်းစုစုပေါင်း (ပို့ဆောင်ခ မပါ)")}</span><strong className="shrink-0 text-lg font-bold tabular-nums text-slate-900">{needsVariant ? "—" : formatBaht(displayPrice * sheetQty)}</strong></div>
+            {outOfStock && !needsVariant ? (
               <Button className="w-full bg-slate-100 text-slate-400" disabled>{t("product.outOfStock")}</Button>
             ) : pendingAction === null ? (
               /* ── Options mode: show all 3 action buttons ── */
               <div className="flex flex-col gap-2">
                 <div className="flex gap-2">
                   <Button
-                    className={`flex-1 gap-1.5 ${ACTION_BUTTON_CLASSES.buy}`}
+                    className={`min-w-0 min-h-11 flex-1 gap-1.5 ${ACTION_BUTTON_CLASSES.buy}`}
+                    disabled={!canConfirm}
                     onClick={() => handleSheetAction("buy")}
                   >
                     <Zap className="size-4" />
                     {t("productDetail.buyNow")}
                   </Button>
                   <Button
-                    className={`flex-1 gap-1.5 ${ACTION_BUTTON_CLASSES.cart}`}
+                    className={`min-w-0 min-h-11 flex-1 gap-1.5 ${ACTION_BUTTON_CLASSES.cart}`}
+                    disabled={!canConfirm}
                     onClick={() => handleSheetAction("cart")}
                   >
                     <ShoppingCart className="size-4" />
@@ -1638,15 +1599,16 @@ export default function ShopProductDetail() {
               /* ── Direct mode: show single action button ── */
 
               <Button
-                className={`w-full gap-1.5 ${ACTION_BUTTON_CLASSES[pendingAction]}`}
-                onClick={() => handleSheetConfirm()}
+                className={`w-full min-h-11 gap-1.5 ${ACTION_BUTTON_CLASSES[pendingAction]}`}
+                disabled={!canConfirm}
+                onClick={() => handleSheetAction(pendingAction)}
               >
                 {pendingAction === "buy" ? (
-                  <><Zap className="size-4" />{t("productDetail.buyNow")} · {formatBaht(displayPrice * sheetQty)}</>
+                  <><Zap className="size-4" />{t("productDetail.buyNow")}</>
                 ) : (
                   <>
                     <ShoppingCart className="size-4" />
-                    {t("productDetail.addToCartWithTotal", { total: formatBaht(displayPrice * sheetQty) })}
+                    {t("productDetail.addToCart")}
                   </>
                 )}
               </Button>

@@ -42,7 +42,7 @@ const browser=await chromium.launch({executablePath:process.env.CHROMIUM_EXECUTA
  mode="malformed";res=page.waitForResponse(r=>r.url().endsWith("/cart/add"));await add().click();assert.equal((await res).status(),200);
  await page.getByText(/ยังยืนยันการเพิ่มลงตะกร้าไม่ได้|could not confirm the add/).waitFor();assert(await modal.isVisible());assert.equal(items.length,0);
  mode="ok";let req=page.waitForRequest(r=>r.url().endsWith("/cart/add"));await add().click();await req;
- assert(await modal.isVisible());assert.equal(items.length,0);assert.equal(await page.getByText(/เพิ่มลงตะกร้าสำเร็จ|Added to cart successfully/).count(),0);
+ assert(await modal.isVisible());assert(await add().isDisabled(),"pending add must block duplicate taps");assert.equal(posts,3);assert.equal(items.length,0);assert.equal(await page.getByText(/เพิ่มลงตะกร้าสำเร็จ|Added to cart successfully/).count(),0);
  while(!releaseResponse)await new Promise(r=>setTimeout(r,10));releaseResponse();await modal.waitFor({state:"hidden"});
  await page.getByText(/เพิ่มลงตะกร้าสำเร็จ|Added to cart successfully/).waitFor();assert.equal(items.length,1);assert.equal(posts,3);
  assert.equal(errors.length,0,JSON.stringify(errors));assert(await page.locator("html").evaluate(el=>el.scrollWidth<=el.clientWidth+1));await ctx.close();
