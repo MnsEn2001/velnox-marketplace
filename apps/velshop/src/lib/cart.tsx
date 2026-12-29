@@ -45,6 +45,7 @@ export interface CartLine {
   price: number;
   qty: number;
   stock: number;
+  eligible?: boolean;
   /** products.shop_id — how orders are grouped and created (one order per shop) */
   shopId?: string | null;
   shopName?: string;
@@ -71,6 +72,7 @@ interface CartContextValue {
   remove: (productId: string, variantId?: string | null) => void;
   clear: () => void;
   syncing: boolean;
+  mutating: boolean;
   error: string | null;
   reload: () => void;
 }
@@ -106,14 +108,15 @@ function toLine(item: {
     variantId: item.variantId ?? null,
     variantName: item.variantName ?? null,
     variantSku: item.variantSku ?? null,
-    variantOptionLabels: item.variantOptionLabels ?? null,
+    variantOptionLabels: item.variantOptionLabels ?? item.variantName ?? null,
     name: item.productName ?? "สินค้า",
     unit: item.unit ?? "piece",
     price: item.priceSnapshot,
     qty: item.quantity,
     // Use availableStock from backend. Only fall back to quantity if backend didn't provide stock info at all.
     // When availableStock is explicitly 0 or null, treat as out-of-stock (don't use qty as stock).
-    stock: buyerQaCommerce && item.eligible===false ? 0 : item.availableStock != null ? item.availableStock : buyerQaCommerce ? 0 : 9999,
+    stock: item.eligible === false ? 0 : item.availableStock != null ? item.availableStock : (buyerQaCommerce || getAuthState().user?.accountType === "marketplace") ? 0 : 9999,
+    eligible: item.eligible,
     shopId: item.shopId ?? null,
     shopName: item.shopName,
     imageUrl: item.productImageUrl,
@@ -197,7 +200,7 @@ async function apiCartGet(owner:string): Promise<{ items: unknown[] }> {
   const res = await cartFetch(cartBase(),owner);
   if (!res.ok) throw new Error("ไม่สามารถโหลดตะกร้าจริงได้");
   const raw = await res.json();
-  const d=unwrapJson(raw);if(!Array.isArray(d?.items))throw new Error("ข้อมูลตะกร้าไม่ถูกต้อง");
+  const d=unwrapJson(raw);if(raw?.success===false||!Array.isArray(d?.items))throw new Error("ข้อมูลตะกร้าไม่ถูกต้อง");
   return d;
 }
 class CartAddRejected extends Error {readonly reason:CartAddFailure;constructor(reason:CartAddFailure){super(reason);this.reason=reason;}}
@@ -233,7 +236,10 @@ async function apiCartItemUpdate(owner:string,cartItemId: string, quantity: numb
   if (!res.ok) {
     throw new Error((raw as any)?.error?.message ?? `cart update failed (${res.status})`);
   }
-  return unwrapJson(raw);
+  const result=unwrapJson(raw);
+  const items=cartItemsFromResponse(result);
+  if(raw?.success===false||!items?.some((item:any)=>item?.id===cartItemId&&item?.quantity===quantity))throw new Error("Cart quantity not confirmed");
+  return result;
 }
 async function apiCartItemRemove(owner:string,cartItemId: string): Promise<any> {
   const res = await cartFetch(`${cartBase()}/item/${cartItemId}`, owner, {
@@ -246,7 +252,10 @@ async function apiCartItemRemove(owner:string,cartItemId: string): Promise<any> 
   if (!res.ok) {
     throw new Error((raw as any)?.error?.message ?? `cart remove failed (${res.status})`);
   }
-  return unwrapJson(raw);
+  const result=unwrapJson(raw);
+  const items=cartItemsFromResponse(result);
+  if(raw?.success===false||!items||items.some((item:any)=>item?.id===cartItemId))throw new Error("Cart removal not confirmed");
+  return result;
 }
 
 export function CartProvider({ children }: { children: ReactNode }) {
@@ -258,11 +267,13 @@ export function CartProvider({ children }: { children: ReactNode }) {
   const mutationTail=useRef<Promise<unknown>>(Promise.resolve());
   const sequence=useRef(0);
   const pendingAdds=useRef(new Set<string>());
+  const [pendingMutationCount,setPendingMutationCount]=useState(0);
   const enqueue=useCallback((actor:string|null,operation:(owner:string)=>Promise<any>)=>{
+    setPendingMutationCount(n=>n+1);
     const task=mutationTail.current.catch(()=>{}).then(()=>{
       if(!actor||currentAccount.current!==actor)throw new Error("บัญชีเปลี่ยนแล้ว");
       return operation(actor);
-    });mutationTail.current=task.catch(()=>{});return task;
+    }).finally(()=>setPendingMutationCount(n=>Math.max(0,n-1)));mutationTail.current=task.catch(()=>{});return task;
   },[]);
   const { track } = useTracking();
 
@@ -274,12 +285,16 @@ export function CartProvider({ children }: { children: ReactNode }) {
   );
   const [syncing, setSyncing] = useState(false);
   const [cartError, setCartError] = useState<string | null>(null);
+  // A rejected write may have committed on the server; retain a separate warning
+  // through the automatic read-back. Clear it only on a deliberate retry/new edit.
+  const [mutationError,setMutationError]=useState<string|null>(null);
   const [version, setVersion] = useState(0);
 
   /** One guest→server merge per sign-in; `version` bumps must not repeat it. */
   const mergedRef = useRef(false);
 
-  const reload = useCallback(() => setVersion((v) => v + 1), []);
+  const refresh = useCallback(() => setVersion((v) => v + 1), []);
+  const reload = useCallback(() => {setMutationError(null);refresh();}, [refresh]);
 
   // Mirror guest edits to storage. Skipped while signed in — the server owns the
   // cart then, and writing here would resurrect stale guest lines next sign-in.
@@ -295,7 +310,7 @@ export function CartProvider({ children }: { children: ReactNode }) {
     if (lastAccount.current!==accountId) {
       lastAccount.current=accountId; mergedRef.current=false; sequence.current++;
       setLoadedOwner(accountId);setLines(accountId?[]:readGuestCart(guestStorage).map(toGuestLine));
-      setCartError(null);
+      setCartError(null);setMutationError(null);
     }
     if (!accountId) {setSyncing(false);return;}
     let alive = true;
@@ -444,11 +459,12 @@ export function CartProvider({ children }: { children: ReactNode }) {
       }
       const key = lineKey({ productId, variantId: vid });
       const line = loadedOwner===accountId ? lines.find((l) => lineKey({ productId: l.productId, variantId: l.variantId }) === key) : undefined;
-      if (!line) return;
+      if (!line || authLoading || !Number.isSafeInteger(qty) || (qty>0 && qty > Math.min(99,line.stock))) return;
+      setMutationError(null);
       if (qty <= 0) {
         track("CART_REMOVE", { entityId: line.productId, value: line.name });
         const applyRemove = beginLineRequest(key);
-        enqueue(accountId,owner=>apiCartItemRemove(owner,line.id)).then(applyRemove).catch(() => reload());
+        enqueue(accountId,owner=>apiCartItemRemove(owner,line.id)).then(applyRemove).catch(() => {if(currentAccount.current===accountId){setMutationError("Cart write could not be confirmed");refresh();}});
         return;
       }
       setLines((prev) => prev.map((l) =>
@@ -459,9 +475,9 @@ export function CartProvider({ children }: { children: ReactNode }) {
       // Reserve the slot BEFORE the request so responses are applied in the
       // order the customer clicked, not the order the network answered.
       const applyQty = beginLineRequest(key);
-      enqueue(accountId,owner=>apiCartItemUpdate(owner,line.id, qty)).then(applyQty).catch(() => reload());
+      enqueue(accountId,owner=>apiCartItemUpdate(owner,line.id, qty)).then(applyQty).catch(() => {if(currentAccount.current===accountId){setMutationError("Cart write could not be confirmed");refresh();}});
     },
-    [isAuthenticated, lines, beginLineRequest, reload, track,enqueue,loadedOwner,accountId],
+    [isAuthenticated, lines, beginLineRequest, refresh, track,enqueue,loadedOwner,accountId,authLoading],
   );
 
   const remove = useCallback(
@@ -478,13 +494,14 @@ export function CartProvider({ children }: { children: ReactNode }) {
       }
       const key = lineKey({ productId, variantId: vid });
       const line = loadedOwner===accountId ? lines.find((l) => lineKey({ productId: l.productId, variantId: l.variantId }) === key) : undefined;
-      if (!line) return;
+      if (!line || authLoading) return;
+      setMutationError(null);
       track("CART_REMOVE", { entityId: line.productId, value: line.name });
       setLines((prev) => prev.filter((l) => lineKey({ productId: l.productId, variantId: l.variantId }) !== key));
       const applyRemove = beginLineRequest(lineKey({ productId, variantId: vid }));
-      enqueue(accountId,owner=>apiCartItemRemove(owner,line.id)).then(applyRemove).catch(() => reload());
+      enqueue(accountId,owner=>apiCartItemRemove(owner,line.id)).then(applyRemove).catch(() => {if(currentAccount.current===accountId){setMutationError("Cart write could not be confirmed");refresh();}});
     },
-    [isAuthenticated, lines, beginLineRequest, reload, track,enqueue,loadedOwner,accountId],
+    [isAuthenticated, lines, beginLineRequest, refresh, track,enqueue,loadedOwner,accountId,authLoading],
   );
 
   const clear = useCallback(() => setLines([]), []);
@@ -496,9 +513,10 @@ export function CartProvider({ children }: { children: ReactNode }) {
     total: visibleLines.reduce((sum, l) => sum + l.qty * l.price, 0),
   }), [visibleLines]);
 
+  const mutating=pendingMutationCount>0;
   const value = useMemo(
-    () => ({ lines:visibleLines, count, total, add, setQty, remove, clear, syncing, error: cartError, reload }),
-    [visibleLines, count, total, add, setQty, remove, clear, syncing, cartError, reload],
+    () => ({ lines:visibleLines, count, total, add, setQty, remove, clear, syncing, mutating, error: cartError||mutationError, reload }),
+    [visibleLines, count, total, add, setQty, remove, clear, syncing, mutating, cartError, mutationError, reload],
   );
 
   return <CartContext.Provider value={value}>{children}</CartContext.Provider>;

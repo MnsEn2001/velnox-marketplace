@@ -462,6 +462,9 @@
     <string name="product_view_cart">စျေးခြင်း ကြည့်ရန်</string>
     <string name="product_variant_selected">ရွေးချယ်ထားသော: %1$s</string>
     <string name="product_full_screen_zoom">ပုံအကြီးကြည့်ရန် နှိပ်ပါ</string>
+    <string name="product_items_subtotal">ကုန်ပစ္စည်းစုစုပေါင်း (ပို့ဆောင်ခမပါ): %1$s</string>
+    <string name="product_selection_unconfirmed">စျေးနှုန်းနှင့် လက်ကျန် အတည်ပြုရန် ရရှိနိုင်သော ရွေးချယ်မှုကို ရွေးပါ</string>
+    <string name="product_purchase_pending">ဈေးဝယ်ခြင်းတောင်းကို စစ်ဆေးနေသည်</string>
     <string name="product_select_options">ရွေးချယ်စရာများ ရွေးပါ</string>
     <string name="product_confirm_options">အတည်ပြုပါ</string>
     <string name="product_chat_seller">ဆိုင်နှင့် စကားပြောရန်</string>
@@ -520,7 +523,7 @@
     <string name="orders_timeline_delivered">ပို့ဆောင်ပြီးပါပြီ</string>
     <string name="cart_delete_confirm_title">ခြင်းတောင်းမှ ဖယ်ရှားမည်</string>
     <string name="cart_delete_confirm_body">ဤပစ္စည်းကို ခြင်းတောင်းမှ ဖယ်ရှားလိုပါသလား?</string>
-    <string name="product_shipping_estimate">၂-၄ ရက်အတွင်း ပို့ဆောင်ပေးပါမည် • ပစ္စည်းရောက်ငွေချေ ရရှိနိုင်ပါသည်</string>
+    <string name="product_shipping_estimate">ငွေရှင်းချိန်တွင် ပို့ဆောင်ရေးကို ရွေးနိုင်ပါသည်။ ပို့ဆောင်ခသည် အတည်ပြုလိပ်စာပေါ် မူတည်ပါသည်။</string>
     <string name="product_stock_available">လက်ကျန် %1$d ခု</string>
     <string name="product_out_of_stock_badge">ပစ္စည်းပြတ်နေပါသည်</string>
     <string name="checkout_voucher_title">လျှော့စျေးကူပွန်များ</string>

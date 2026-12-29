@@ -52,3 +52,27 @@ test("published media IDs are mapped only when explicitly enabled and never expo
  assert.deepEqual(product({...row,image_media_ids:[id,"https://other.example/private"]},undefined,true).images,[]);
  assert.deepEqual(product({...row,image_media_ids:[id,id]},undefined,true).images,[]);
 });
+
+
+test("unverified legacy counts and ratings never become public review evidence",async()=>{
+ const row={id:"product",title:"Published",price_satang:12345,stock:3,original_price:null,
+  created_at:"2026-01-01",updated_at:"2026-01-01",rating:5,review_count:99999};
+ const p=product(row);
+ assert.equal(p.rating,null);
+ assert.equal(p.reviewCount,null);
+ assert.equal(p.reviewsAvailable,false);
+ let reads=0;
+ const h=makeLegacy(async(_dsn,kind,query)=>{
+  reads++;assert.equal(kind,"list");assert.equal(query.sort,"newest");
+  assert.equal(query.requestedSort,"popular");
+  return {items:[p],total:1,sortApplied:query.sort,requestedSort:query.requestedSort,reviewsAvailable:false};
+ });
+ const result=await call(h,req("/api/products/catalog?sortBy=popular"));
+ assert.equal(result.status,200);
+ assert.equal((await result.json()).data.sortApplied,"newest");
+ assert.equal((await call(h,req("/api/products/catalog?minRating=4"))).status,422);
+ assert.equal((await call(h,req("/api/products/catalog?q=a&q=b"))).status,400);
+ assert.equal(reads,1);
+ assert.equal(parseLegacy(new URLSearchParams("sortBy=rating")).sort,"newest");
+ assert.equal(parseLegacy(new URLSearchParams("sortBy=price_asc")).sort,"price_asc");
+});

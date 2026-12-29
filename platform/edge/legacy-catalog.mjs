@@ -1,7 +1,9 @@
 const ORIGIN="https://velshop.pages.dev";
 const ID=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const paths=new Set(["/api/products/catalog","/api/categories","/api/categories/tree","/api/categories/stats","/api/shops"]);
-const sorts={newest:"created_at DESC,id",popular:"review_count DESC,created_at DESC,id",rating:"rating DESC,created_at DESC,id",price_asc:"price_satang ASC,id",price_desc:"price_satang DESC,id"};
+// Legacy aggregate columns are not evidence of persisted, verified purchases.
+const sorts={newest:"created_at DESC,id",price_asc:"price_satang ASC,id",price_desc:"price_satang DESC,id"};
+const disabledReviewSorts=new Set(["popular","rating"]);
 export function matchLegacy(path){return paths.has(path)||(/^\/api\/(?:products|shops)\/[^/]+$/.test(path)&&ID.test(path.split("/").at(-1)));}
 const json=(data,status=200,headers={})=>new Response(JSON.stringify(data),{status,headers:{"Content-Type":"application/json; charset=utf-8","Cache-Control":"no-store","Vary":"Origin","X-Content-Type-Options":"nosniff",...headers}});
 const err=(code,status,headers)=>json({success:false,error:{code}},status,headers);
@@ -10,14 +12,16 @@ function int(value,fallback,max){if(value===null)return fallback;if(!/^\d+$/.tes
 function money(value,fallback,max){if(value===null)return fallback;if(!/^\d{1,10}(\.\d{1,2})?$/.test(value))throw Error("invalid");const n=Math.round(Number(value)*100);if(n>max)throw Error("invalid");return n;}
 export function parseLegacy(params){
  const q=(params.get("q")||"").trim(),category=params.get("category")||"",shop=params.get("shopId")||"";
- const sort=params.get("sortBy")||"newest";
+ const requestedSort=params.get("sortBy")||"newest",sort=disabledReviewSorts.has(requestedSort)?"newest":requestedSort;
+ if([...new Set(params.keys())].some(key=>params.getAll(key).length!==1))throw Error("invalid");
  if(q.length>80||/[\x00-\x1f]/.test(q)||category.length>64||(category&&!/^[a-z0-9-]+$/.test(category))||(shop&&!ID.test(shop))||!Object.hasOwn(sorts,sort))throw Error("invalid");
  for(const key of ["inStock","onSale"])if(params.has(key)&&!["true","false","1","0"].includes(params.get(key)))throw Error("invalid");
  const limit=int(params.get("limit"),24,100),offset=int(params.get("offset"),0,10000);
  const min=money(params.get("minPrice"),0,9007199254740991),max=money(params.get("maxPrice"),9007199254740991,9007199254740991);
  const rating=money(params.get("minRating"),0,500)/100;
  if(!limit||min>max)throw Error("invalid");
- return {q,category:category==="all"?"":category,shop,sort,limit,offset,min,max,rating,inStock:["true","1"].includes(params.get("inStock")),onSale:["true","1"].includes(params.get("onSale"))};
+ if(rating>0)throw new Error("reviews-unavailable");
+ return {q,category:category==="all"?"":category,shop,sort,requestedSort,limit,offset,min,max,inStock:["true","1"].includes(params.get("inStock")),onSale:["true","1"].includes(params.get("onSale"))};
 }
 export function product(row,variants,mediaEnabled=false){
  const n=Number(row.price_satang); if(!Number.isSafeInteger(n)||n<0)throw Error("bad price");
@@ -28,7 +32,7 @@ export function product(row,variants,mediaEnabled=false){
  category:row.category_slug,categorySlug:row.category_slug,description:row.description,price:n/100,
  compareAtPrice:row.original_price===null?null:Number(row.original_price)/100,currency:"THB",unit:"ชิ้น",status:"published",
  rejectionReason:null,supplier:null,createdAt:new Date(row.created_at).getTime(),updatedAt:new Date(row.updated_at).getTime(),
- images,primaryImage:images[0]??null,rating:Number(row.review_count)>0?Number(row.rating):null,reviewCount:Number(row.review_count),
+ images,primaryImage:images[0]??null,rating:null,reviewCount:null,reviewsAvailable:false,
  inventory:{productId:row.id,shopId:row.shop_id,quantity:stock,available:stock}};
  if(variants)out.variants=variants.map(v=>({id:v.id,productId:v.product_id,name:v.name,price:Number(v.price_satang)/100,stock:Number(v.stock),sku:null,status:"active",sortOrder:0}));
  return out;
@@ -60,10 +64,10 @@ export async function readLegacy(connection,kind,params,mediaEnabled=false){
  }
  if(kind==="detail"){const rows=await sql`SELECT * FROM public.velnox_original_storefront_products WHERE id=${params.id}`;if(!rows.length)return null;const vs=await sql`SELECT * FROM public.velnox_original_storefront_variants WHERE product_id=${params.id} ORDER BY id LIMIT 100`;return product(rows[0],vs,mediaEnabled);}
  const a=params;
- const filter=sql`FROM public.velnox_original_storefront_products p WHERE (${a.q}='' OR strpos(lower(title),lower(${a.q}))>0) AND (${a.category}='' OR category_slug IN(SELECT slug FROM public.velnox_marketplace_public_categories WHERE slug=${a.category} OR parent_slug=${a.category} OR root_slug=${a.category})) AND (${a.shop}='' OR shop_id=${a.shop}) AND price_satang BETWEEN ${a.min} AND ${a.max} AND (NOT ${a.inStock}::boolean OR stock>0) AND (NOT ${a.onSale}::boolean OR original_price>price_satang) AND rating>=${a.rating}`;
+ const filter=sql`FROM public.velnox_original_storefront_products p WHERE (${a.q}='' OR strpos(lower(title),lower(${a.q}))>0) AND (${a.category}='' OR category_slug IN(SELECT slug FROM public.velnox_marketplace_public_categories WHERE slug=${a.category} OR parent_slug=${a.category} OR root_slug=${a.category})) AND (${a.shop}='' OR shop_id=${a.shop}) AND price_satang BETWEEN ${a.min} AND ${a.max} AND (NOT ${a.inStock}::boolean OR stock>0) AND (NOT ${a.onSale}::boolean OR original_price>price_satang)`;
  const total=(await sql`SELECT count(*)::int AS total ${filter}`)[0].total;
  const rows=await sql`SELECT p.* ${filter} ORDER BY ${sql.unsafe(sorts[a.sort])} LIMIT ${a.limit} OFFSET ${a.offset}`;
- return {items:rows.map(row=>product(row,undefined,mediaEnabled)),total};
+ return {items:rows.map(row=>product(row,undefined,mediaEnabled)),total,sortApplied:a.sort,requestedSort:a.requestedSort,reviewsAvailable:false};
  }finally{await sql.end({timeout:0});}
 }
 export function makeLegacy(read=readLegacy){return async(request,env,url)=>{
@@ -71,7 +75,7 @@ export function makeLegacy(read=readLegacy){return async(request,env,url)=>{
  const cors=origin?{"Access-Control-Allow-Origin":ORIGIN,"Access-Control-Allow-Credentials":"true"}:{};
  if(request.method==="OPTIONS"&&origin&&request.headers.get("Access-Control-Request-Method")==="GET")return new Response(null,{status:204,headers:{...cors,"Access-Control-Allow-Methods":"GET","Access-Control-Allow-Headers":"Authorization, Content-Type","Vary":"Origin"}});
  if(request.method!=="GET")return err("METHOD_NOT_ALLOWED",405,cors);
- let kind,params;try{if(url.pathname==="/api/products/catalog"){kind="list";params=parseLegacy(url.searchParams);}else if(url.pathname.startsWith("/api/categories"))kind="categories";else if(url.pathname==="/api/shops")kind="shops";else if(url.pathname.startsWith("/api/shops/")){kind="shop-detail";params={id:url.pathname.split("/").at(-1)};}else{kind="detail";params={id:url.pathname.split("/").at(-1)};}}catch{return err("INVALID_QUERY",400,cors);}
+ let kind,params;try{if(url.pathname==="/api/products/catalog"){kind="list";params=parseLegacy(url.searchParams);}else if(url.pathname.startsWith("/api/categories"))kind="categories";else if(url.pathname==="/api/shops")kind="shops";else if(url.pathname.startsWith("/api/shops/")){kind="shop-detail";params={id:url.pathname.split("/").at(-1)};}else{kind="detail";params={id:url.pathname.split("/").at(-1)};}}catch(e){return e?.message==="reviews-unavailable"?err("REVIEWS_UNAVAILABLE",422,cors):err("INVALID_QUERY",400,cors);}
  const dsn=env.CATALOG_DB?.connectionString;if(!dsn)return err("CATALOG_NOT_CONFIGURED",503,cors);
  try{const data=await read(dsn,kind,params,env.PRIMARY_PUBLIC_PRODUCT_MEDIA_ENABLED==="1");return data===null?err("NOT_FOUND",404,cors):ok(data,cors);}catch{return err("CATALOG_UNAVAILABLE",503,cors);}
 };}

@@ -462,6 +462,9 @@
     <string name="product_view_cart">ดูตะกร้า</string>
     <string name="product_variant_selected">ตัวเลือกที่เลือก: %1$s</string>
     <string name="product_full_screen_zoom">แตะเพื่อดูภาพขนาดเต็ม</string>
+    <string name="product_items_subtotal">ยอดค่าสินค้า (ไม่รวมค่าจัดส่ง): %1$s</string>
+    <string name="product_selection_unconfirmed">เลือกตัวเลือกที่พร้อมขายเพื่อยืนยันราคาและสต็อก</string>
+    <string name="product_purchase_pending">กำลังตรวจสอบตะกร้า</string>
     <string name="product_select_options">เลือกตัวเลือกสินค้า</string>
     <string name="product_confirm_options">ยืนยัน</string>
     <string name="product_chat_seller">คุยกับร้านค้า</string>
@@ -520,7 +523,7 @@
     <string name="orders_timeline_delivered">จัดส่งสำเร็จ</string>
     <string name="cart_delete_confirm_title">ลบสินค้าออกจากตะกร้า</string>
     <string name="cart_delete_confirm_body">คุณต้องการนำสินค้านี้ออกจากตะกร้าใช่หรือไม่?</string>
-    <string name="product_shipping_estimate">จัดส่งภายใน 2-4 วันทำการ • มีบริการเก็บเงินปลายทาง</string>
+    <string name="product_shipping_estimate">คุณเลือกขนส่งได้ในขั้นตอนสั่งซื้อ ค่าจัดส่งจะแสดงหลังตรวจสอบที่อยู่</string>
     <string name="product_stock_available">คงเหลือ %1$d ชิ้น</string>
     <string name="product_out_of_stock_badge">สินค้าหมด</string>
     <string name="checkout_voucher_title">โค้ดส่วนลดและคูปอง</string>

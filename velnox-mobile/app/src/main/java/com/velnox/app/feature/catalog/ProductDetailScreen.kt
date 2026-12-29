@@ -82,6 +82,7 @@ import com.velnox.app.core.catalog.PriceFormat
 import com.velnox.app.core.catalog.ProductDetail
 import com.velnox.app.core.catalog.ProductReviewsData
 import com.velnox.app.core.catalog.ProductVariant
+import com.velnox.app.core.catalog.ProductPurchaseRules
 import com.velnox.app.feature.home.ProductCard
 import com.velnox.app.feature.home.ProductThumbnail
 import com.velnox.app.feature.wishlist.WishlistItem
@@ -132,6 +133,7 @@ fun ProductDetailScreen(
     onOpenProduct: ((String) -> Unit)? = null,
     onContactSeller: ((String, String?) -> Unit)? = null,
     modifier: Modifier = Modifier,
+    purchaseBusy: Boolean = false,
 ) {
     val context = LocalContext.current
     val catalog = (context.applicationContext as VelnoxApplication).catalog
@@ -164,10 +166,10 @@ fun ProductDetailScreen(
         state = when (val result = catalog.product(productId, force = reloadKey > 0)) {
             is CatalogResult.Ok -> {
                 val detail = result.value
-                // Automatically select first in-stock variant if variants exist
-                if (detail.variants.isNotEmpty() && selectedVariantId == null) {
-                    selectedVariantId = detail.variants.firstOrNull { (it.stock ?: 1) > 0 }?.id
-                        ?: detail.variants.firstOrNull()?.id
+                // A multi-variant product must be selected deliberately. Preserve
+                // only an ID that the newly fetched catalogue still contains.
+                if (selectedVariantId == null || detail.variants.none { it.id == selectedVariantId }) {
+                    selectedVariantId = detail.variants.singleOrNull()?.id
                 }
                 ProductState.Content(detail)
             }
@@ -325,8 +327,7 @@ fun ProductDetailScreen(
 
             is ProductState.Content -> {
                 val product = current.product
-                val selectedVariant = product.variants.firstOrNull { it.id == selectedVariantId }
-                    ?: product.variants.firstOrNull()
+                val selectedVariant = product.variants.singleOrNull { it.id == selectedVariantId }
                 var detailZoomImageUrl by remember { mutableStateOf<String?>(null) }
 
                 val effectivePrice = selectedVariant?.price ?: product.displayPrice
@@ -336,18 +337,13 @@ fun ProductDetailScreen(
                 } else {
                     product.discountPercent
                 }
-                val effectiveStock = selectedVariant?.stock ?: product.availableStock
-                val isOutOfStock = effectiveStock != null && effectiveStock <= 0
-                val canPurchase = !isOutOfStock
-
-                // Clamp quantity whenever selected variant's stock changes
-                LaunchedEffect(effectiveStock) {
-                    val maxLimit = effectiveStock ?: 99
-                    if (maxLimit > 0 && quantity > maxLimit) {
-                        quantity = maxLimit
-                    } else if (quantity < 1) {
-                        quantity = 1
-                    }
+                val effectiveStock = ProductPurchaseRules.availableStock(product, selectedVariant)
+                val canPurchase = ProductPurchaseRules.canOpen(product) && !purchaseBusy
+                val allOutOfStock = product.availableStock == 0 || (product.variants.isNotEmpty() &&
+                    product.variants.all { it.stock == 0 })
+                val maxLimit = ProductPurchaseRules.maxQuantity(product, selectedVariant)
+                LaunchedEffect(maxLimit) {
+                    quantity = quantity.coerceIn(1, maxLimit.coerceAtLeast(1))
                 }
 
                 Box(
@@ -518,9 +514,13 @@ fun ProductDetailScreen(
 
                                     Spacer(Modifier.weight(1f))
 
-                                    StockBadge(inStock = !isOutOfStock)
+                                    if (effectiveStock != null) StockBadge(inStock = effectiveStock > 0)
                                 }
 
+                                if (product.variants.isNotEmpty() && selectedVariant == null) {
+                                    Text(stringResource(R.string.product_selection_unconfirmed),
+                                        style = TextXs, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                }
                                 // Unit & remaining stock info
                                 Row(
                                     modifier = Modifier.padding(top = 4.dp),
@@ -571,11 +571,14 @@ fun ProductDetailScreen(
                         }
 
                         // 4. Product Options Selection Entry Point (Visual variant card, replaces horizontal chips)
-                        if (product.optionGroups.isNotEmpty() || product.variants.size > 1) {
+                        if (product.optionGroups.isNotEmpty() || product.variants.isNotEmpty()) {
                             item(key = "options_entry", contentType = "options") {
                                 val selectedOptionThumbnail = remember(selectedVariant, product.optionGroups, product.images) {
-                                    val optionImg = selectedVariant?.options?.values?.firstNotNullOfOrNull { optVal ->
-                                        product.optionGroups.flatMap { it.values }.firstOrNull { it.value == optVal && !it.imageUrl.isNullOrBlank() }?.imageUrl
+                                    val optionImg = selectedVariant?.let { variant ->
+                                        product.optionGroups.firstNotNullOfOrNull { group ->
+                                            val optionId = ProductPurchaseRules.optionId(group, variant)
+                                            group.values.firstOrNull { it.id == optionId }?.imageUrl
+                                        }
                                     }
                                     optionImg ?: product.images.firstOrNull()?.url
                                 }
@@ -645,8 +648,7 @@ fun ProductDetailScreen(
                                                 )
                                             }
                                             Spacer(Modifier.height(2.dp))
-                                            val summaryText = selectedVariant?.title
-                                                ?: product.optionGroups.joinToString(", ") { it.name }
+                                            val summaryText = selectedVariant?.title.orEmpty()
                                             if (summaryText.isNotBlank()) {
                                                 Text(
                                                     text = stringResource(R.string.product_options_selected, summaryText),
@@ -1254,12 +1256,13 @@ fun ProductDetailScreen(
                         initialVariantId = selectedVariantId,
                         initialQuantity = quantity,
                         intent = optionsPopupIntent,
+                        purchaseBusy = purchaseBusy,
                         onDismissRequest = { showOptionsSheet = false },
                         onAddToCart = { variant, newQuantity, variantImageUrl ->
                             selectedVariantId = variant?.id
                             quantity = newQuantity
                             showOptionsSheet = false
-                            if (canPurchase) {
+                            if (!purchaseBusy && ProductPurchaseRules.subtotal(product, variant, newQuantity) != null) {
                                 onAddToCart?.invoke(product, variant, newQuantity, variantImageUrl)
                                 if (!com.velnox.app.BuildConfig.PRIMARY_MARKETPLACE_MODE) {
                                     addedFeedbackMessage = product.name
@@ -1271,7 +1274,7 @@ fun ProductDetailScreen(
                             selectedVariantId = variant?.id
                             quantity = newQuantity
                             showOptionsSheet = false
-                            if (canPurchase) {
+                            if (!purchaseBusy && ProductPurchaseRules.subtotal(product, variant, newQuantity) != null) {
                                 onBuyNow?.invoke(product, variant, newQuantity, variantImageUrl)
                             }
                         },
@@ -1284,35 +1287,22 @@ fun ProductDetailScreen(
                 }
 
                 // 9. Bottom Action Area (Context-Aware Add to Cart & Buy Now)
-                val resolvedDirectVariantImage = selectedVariant?.options?.values?.firstNotNullOfOrNull { optVal ->
-                    product.optionGroups.flatMap { it.values }.firstOrNull { it.value == optVal && !it.imageUrl.isNullOrBlank() }?.imageUrl
-                } ?: product.images.firstOrNull()?.url
-
                 BottomPurchaseArea(
                     canPurchase = canPurchase,
-                    isOutOfStock = isOutOfStock,
+                    isOutOfStock = allOutOfStock,
+                    purchaseBusy = purchaseBusy,
+                    // Every purchase goes through the quantity/subtotal review;
+                    // direct Buy Now itself still does not mutate the cart.
                     onAddToCart = {
                         if (canPurchase) {
-                            if (product.variants.size > 1 || product.optionGroups.isNotEmpty()) {
-                                optionsPopupIntent = ProductSelectionIntent.ADD_TO_CART
-                                showOptionsSheet = true
-                            } else {
-                                onAddToCart?.invoke(product, selectedVariant, quantity, resolvedDirectVariantImage)
-                                if (!com.velnox.app.BuildConfig.PRIMARY_MARKETPLACE_MODE) {
-                                    addedFeedbackMessage = product.name
-                                    scope.launch { delay(2800); addedFeedbackMessage = null }
-                                }
-                            }
+                            optionsPopupIntent = ProductSelectionIntent.ADD_TO_CART
+                            showOptionsSheet = true
                         }
                     },
                     onBuyNow = {
                         if (canPurchase) {
-                            if (product.variants.size > 1 || product.optionGroups.isNotEmpty()) {
-                                optionsPopupIntent = ProductSelectionIntent.BUY_NOW
-                                showOptionsSheet = true
-                            } else {
-                                onBuyNow?.invoke(product, selectedVariant, quantity, resolvedDirectVariantImage)
-                            }
+                            optionsPopupIntent = ProductSelectionIntent.BUY_NOW
+                            showOptionsSheet = true
                         }
                     },
                     onChatSeller = if (onContactSeller != null && (!product.shopId.isNullOrBlank() || !product.shopSlug.isNullOrBlank())) {
@@ -1736,6 +1726,7 @@ private fun FullScreenImageDialog(
 private fun BottomPurchaseArea(
     canPurchase: Boolean,
     isOutOfStock: Boolean,
+    purchaseBusy: Boolean,
     onAddToCart: () -> Unit,
     onBuyNow: () -> Unit,
     onChatSeller: (() -> Unit)? = null,
@@ -1749,6 +1740,11 @@ private fun BottomPurchaseArea(
             .navigationBarsPadding()
             .padding(horizontal = PageGutter, vertical = 10.dp),
     ) {
+        if (purchaseBusy) {
+            Text(stringResource(R.string.product_purchase_pending),
+                modifier = Modifier.padding(bottom = 6.dp),
+                style = TextXs, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(10.dp),

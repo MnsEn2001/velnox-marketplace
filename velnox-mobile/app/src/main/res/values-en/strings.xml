@@ -462,6 +462,9 @@
     <string name="product_view_cart">View Cart</string>
     <string name="product_variant_selected">Selected: %1$s</string>
     <string name="product_full_screen_zoom">Tap to view full screen</string>
+    <string name="product_items_subtotal">Items subtotal (excludes delivery): %1$s</string>
+    <string name="product_selection_unconfirmed">Select an available option to confirm price and stock</string>
+    <string name="product_purchase_pending">Confirming cart update</string>
     <string name="product_select_options">Select Options</string>
     <string name="product_confirm_options">Confirm</string>
     <string name="product_chat_seller">Chat with seller</string>
@@ -520,7 +523,7 @@
     <string name="orders_timeline_delivered">Delivered</string>
     <string name="cart_delete_confirm_title">Remove from cart</string>
     <string name="cart_delete_confirm_body">Are you sure you want to remove this item from your cart?</string>
-    <string name="product_shipping_estimate">Estimated Delivery 2-4 days • COD Available</string>
+    <string name="product_shipping_estimate">Choose your carrier at checkout. Delivery fees depend on the verified address.</string>
     <string name="product_stock_available">%1$d items available</string>
     <string name="product_out_of_stock_badge">Out of Stock</string>
     <string name="checkout_voucher_title">Platform Vouchers</string>

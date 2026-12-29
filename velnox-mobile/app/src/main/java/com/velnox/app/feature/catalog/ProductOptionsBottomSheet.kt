@@ -32,6 +32,7 @@ import androidx.compose.material3.SheetState
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
@@ -57,6 +58,7 @@ import com.velnox.app.R
 import com.velnox.app.core.catalog.PriceFormat
 import com.velnox.app.core.catalog.ProductDetail
 import com.velnox.app.core.catalog.ProductVariant
+import com.velnox.app.core.catalog.ProductPurchaseRules
 import com.velnox.app.feature.home.ProductThumbnail
 import com.velnox.app.ui.components.PageGutter
 import com.velnox.app.ui.components.QuantityStepper
@@ -108,6 +110,7 @@ fun ProductOptionsBottomSheet(
     onAddToCart: ((selectedVariant: ProductVariant?, quantity: Int, selectedImageUrl: String?) -> Unit)? = null,
     onBuyNow: ((selectedVariant: ProductVariant?, quantity: Int, selectedImageUrl: String?) -> Unit)? = null,
     onConfirmSelection: ((selectedVariant: ProductVariant?, quantity: Int) -> Unit)? = null,
+    purchaseBusy: Boolean = false,
 ) {
     val locale = LocalConfiguration.current.locales[0]
     val screenHeight = LocalConfiguration.current.screenHeightDp.dp
@@ -115,72 +118,44 @@ fun ProductOptionsBottomSheet(
     // Option thumbnail size preference (persisted while interacting with options)
     var thumbnailSizeDp by rememberSaveable { mutableFloatStateOf(48f) }
 
-    // Multi-group option selections: map of groupId -> optionValue
-    val initialVariant = product.variants.firstOrNull { it.id == initialVariantId }
-    val selectedOptions = remember {
+    // Reuse an exact selection; do not auto-select a different variant or guess
+    // a group from its display label. Flat canonical variants are selected by ID.
+    val initialVariant = product.variants.singleOrNull { it.id == initialVariantId }
+    val selectedOptions = remember(product.id, initialVariantId) {
         mutableStateMapOf<String, String>().apply {
-            product.optionGroups.forEach { group ->
-                val matchingVal = if (initialVariant != null) {
-                    group.values.firstOrNull { v ->
-                        initialVariant.title.contains(v.value, ignoreCase = true) ||
-                            initialVariant.title.contains(v.label, ignoreCase = true)
-                    } ?: group.values.firstOrNull()
-                } else {
-                    group.values.firstOrNull()
-                }
-                if (matchingVal != null) {
-                    put(group.id, matchingVal.value)
+            initialVariant?.let { variant ->
+                product.optionGroups.forEach { group ->
+                    ProductPurchaseRules.optionId(group, variant)?.let { put(group.id, it) }
                 }
             }
         }
     }
-
-    // Direct variant selection when optionGroups are empty but variants exist
-    var selectedDirectVariantId by remember {
-        val defaultId = initialVariantId ?: product.variants.firstOrNull { (it.stock ?: 1) > 0 }?.id
-            ?: product.variants.firstOrNull()?.id
-        mutableStateOf(defaultId)
+    var selectedDirectVariantId by remember(product.id, initialVariantId) {
+        mutableStateOf(initialVariantId)
     }
-
-    // Resolve the active variant based on current selections
-    val matchedVariant: ProductVariant? = if (product.optionGroups.isNotEmpty()) {
-        val selectedValuesList = selectedOptions.values.filter { it.isNotBlank() }
-        product.variants.firstOrNull { variant ->
-            selectedValuesList.all { optVal ->
-                variant.title.contains(optVal, ignoreCase = true)
-            }
-        } ?: product.variants.firstOrNull()
-    } else {
-        product.variants.firstOrNull { it.id == selectedDirectVariantId }
-            ?: product.variants.firstOrNull()
+    val matchedVariant = ProductPurchaseRules.resolve(product, selectedOptions, selectedDirectVariantId)
+    val selectedOptionImage = product.optionGroups.firstNotNullOfOrNull { group ->
+        group.values.firstOrNull { it.id == selectedOptions[group.id] }?.imageUrl
     }
-
-    // Preview image: prioritize option image if an option value with imageUrl is selected
-    val selectedOptionImage = product.optionGroups
-        .flatMap { it.values }
-        .firstOrNull { optVal -> selectedOptions.values.contains(optVal.value) && !optVal.imageUrl.isNullOrBlank() }
-        ?.imageUrl
     val previewImage = selectedOptionImage ?: product.images.firstOrNull()?.url
-
-    val activePrice = matchedVariant?.price ?: product.displayPrice
-    val activeCompareAt = matchedVariant?.compareAtPrice ?: product.compareAtPrice
-    val activeDiscount: Int? = if (activeCompareAt != null && activePrice != null && activeCompareAt > activePrice) {
+    val activePrice = ProductPurchaseRules.unitPrice(product, matchedVariant)
+    val activeCompareAt = if (product.variants.isNotEmpty()) matchedVariant?.compareAtPrice else product.compareAtPrice
+    val activeDiscount = if (activeCompareAt != null && activePrice != null && activeCompareAt > activePrice) {
         (((activeCompareAt - activePrice) / activeCompareAt) * 100).roundToInt()
-    } else {
-        product.discountPercent
-    }
-    val activeStock = matchedVariant?.stock ?: product.availableStock
+    } else null
+    val activeStock = ProductPurchaseRules.availableStock(product, matchedVariant)
     val isOutOfStock = activeStock != null && activeStock <= 0
-
-    var currentQuantity by remember {
-        val maxStock = activeStock ?: 99
-        mutableIntStateOf(initialQuantity.coerceIn(1, maxStock.coerceAtLeast(1)))
+    val maxLimit = ProductPurchaseRules.maxQuantity(product, matchedVariant)
+    var currentQuantity by remember(product.id) {
+        mutableIntStateOf(initialQuantity.coerceIn(1, maxLimit.coerceAtLeast(1)))
     }
-
-    // Check if any group contains image options
-    val hasImageOptions = remember(product.optionGroups) {
-        product.optionGroups.any { group -> group.values.any { !it.imageUrl.isNullOrBlank() } }
+    LaunchedEffect(maxLimit) {
+        currentQuantity = currentQuantity.coerceIn(1, maxLimit.coerceAtLeast(1))
     }
+    var submitted by remember(product.id) { mutableStateOf(false) }
+    val subtotal = ProductPurchaseRules.subtotal(product, matchedVariant, currentQuantity)
+    val canConfirm = subtotal != null && !submitted && !purchaseBusy
+    val compactActions = LocalConfiguration.current.screenWidthDp < 360 || LocalConfiguration.current.fontScale >= 1.4f
 
     ModalBottomSheet(
         onDismissRequest = {
@@ -216,7 +191,7 @@ fun ProductOptionsBottomSheet(
                 // Top-right Close Button
                 Box(
                     modifier = Modifier
-                        .size(36.dp)
+                        .size(48.dp)
                         .clip(CircleShape)
                         .background(MaterialTheme.colorScheme.surfaceVariant)
                         .velnoxClickable(
@@ -324,18 +299,14 @@ fun ProductOptionsBottomSheet(
                         } else if (activeStock != null) {
                             stringResource(R.string.product_stock_left, activeStock)
                         } else {
-                            stringResource(R.string.product_in_stock)
+                            stringResource(R.string.product_selection_unconfirmed)
                         },
                         style = Text2xs.copy(fontWeight = FontWeight.Medium),
                         color = if (isOutOfStock) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
                     )
 
                     // Selected options summary
-                    val selectionSummary = if (product.optionGroups.isNotEmpty()) {
-                        selectedOptions.values.filter { it.isNotBlank() }.joinToString(", ")
-                    } else {
-                        matchedVariant?.title.orEmpty()
-                    }
+                    val selectionSummary = matchedVariant?.title.orEmpty()
                     if (selectionSummary.isNotBlank()) {
                         Text(
                             text = stringResource(R.string.product_options_selected, selectionSummary),
@@ -448,8 +419,11 @@ fun ProductOptionsBottomSheet(
                             modifier = Modifier.fillMaxWidth(),
                         ) {
                             group.values.forEach { optValue ->
-                                val isSelected = selectedOptions[group.id] == optValue.value
-                                val optOutOfStock = optValue.stock != null && optValue.stock <= 0
+                                val isSelected = selectedOptions[group.id] == optValue.id
+                                val optOutOfStock = !product.variants.any { variant ->
+                                    ProductPurchaseRules.optionId(group, variant) == optValue.id &&
+                                        ProductPurchaseRules.maxQuantity(product, variant) > 0
+                                }
 
                                 Box(
                                     modifier = Modifier
@@ -470,11 +444,12 @@ fun ProductOptionsBottomSheet(
                                             shape = Squircle,
                                         )
                                         .velnoxClickable(
-                                            enabled = !optOutOfStock,
+                                            enabled = !optOutOfStock && !purchaseBusy && !submitted,
                                             role = Role.RadioButton,
                                         ) {
-                                            selectedOptions[group.id] = optValue.value
+                                            selectedOptions[group.id] = optValue.id
                                         }
+                                        .heightIn(min = 48.dp)
                                         .padding(horizontal = 14.dp, vertical = 8.dp),
                                     contentAlignment = Alignment.Center,
                                 ) {
@@ -508,7 +483,7 @@ fun ProductOptionsBottomSheet(
                             }
                         }
                     }
-                } else if (product.variants.size > 1) {
+                } else if (product.variants.isNotEmpty()) {
                     // Direct variants chips when optionGroups is empty
                     Text(
                         text = stringResource(R.string.product_variants_title),
@@ -524,7 +499,7 @@ fun ProductOptionsBottomSheet(
                     ) {
                         product.variants.forEach { variant ->
                             val isSelected = variant.id == matchedVariant?.id
-                            val vOutOfStock = variant.stock != null && variant.stock <= 0
+                            val vOutOfStock = ProductPurchaseRules.maxQuantity(product, variant) <= 0
 
                             Box(
                                 modifier = Modifier
@@ -545,11 +520,12 @@ fun ProductOptionsBottomSheet(
                                         shape = Squircle,
                                     )
                                     .velnoxClickable(
-                                        enabled = !vOutOfStock,
+                                        enabled = !vOutOfStock && !purchaseBusy && !submitted,
                                         role = Role.RadioButton,
                                     ) {
                                         selectedDirectVariantId = variant.id
                                     }
+                                    .heightIn(min = 48.dp)
                                     .padding(horizontal = 14.dp, vertical = 10.dp),
                                 contentAlignment = Alignment.Center,
                             ) {
@@ -597,14 +573,13 @@ fun ProductOptionsBottomSheet(
                     QuantityStepper(
                         value = currentQuantity,
                         onDecrease = {
-                            if (currentQuantity > 1) currentQuantity--
+                            if (currentQuantity > 1 && !submitted && !purchaseBusy) currentQuantity--
                         },
                         onIncrease = {
-                            val maxLimit = activeStock ?: 99
-                            if (currentQuantity < maxLimit) currentQuantity++
+                            if (currentQuantity < maxLimit && !submitted && !purchaseBusy) currentQuantity++
                         },
-                        decreaseEnabled = currentQuantity > 1 && !isOutOfStock,
-                        increaseEnabled = !isOutOfStock && currentQuantity < (activeStock ?: 99),
+                        decreaseEnabled = currentQuantity > 1 && maxLimit > 0 && !submitted && !purchaseBusy,
+                        increaseEnabled = currentQuantity < maxLimit && !submitted && !purchaseBusy,
                     )
                 }
 
@@ -612,25 +587,36 @@ fun ProductOptionsBottomSheet(
             }
 
             // Fixed/Sticky Bottom Action Area (Context-Aware)
-            Box(
+            Column(
                 modifier = Modifier
                     .fillMaxWidth()
                     .background(MaterialTheme.colorScheme.surface)
                     .border(1.dp, MaterialTheme.colorScheme.outlineVariant)
                     .padding(horizontal = PageGutter, vertical = 12.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
+                val subtotalLabel = PriceFormat.format(subtotal, product.currency, locale)
+                Text(
+                    text = if (subtotalLabel != null) stringResource(R.string.product_items_subtotal, subtotalLabel)
+                        else stringResource(R.string.product_selection_unconfirmed),
+                    style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold),
+                    color = MaterialTheme.colorScheme.onSurface,
+                )
                 when (intent) {
                     ProductSelectionIntent.ADD_TO_CART -> {
                         // User opened with Add to Cart intent -> ONLY Add to Cart button
                         Button(
                             onClick = {
-                                onAddToCart?.invoke(matchedVariant, currentQuantity, previewImage)
-                                onDismissRequest()
+                                if (canConfirm && !submitted && !purchaseBusy) {
+                                    submitted = true
+                                    onAddToCart?.invoke(matchedVariant, currentQuantity, previewImage)
+                                    onDismissRequest()
+                                }
                             },
-                            enabled = !isOutOfStock,
+                            enabled = canConfirm,
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .height(50.dp),
+                                .heightIn(min = 50.dp),
                             shape = SquircleLg,
                             colors = ButtonDefaults.buttonColors(
                                 containerColor = VelnoxBrand,
@@ -662,13 +648,16 @@ fun ProductOptionsBottomSheet(
                         val buyNowBg = if (androidx.compose.foundation.isSystemInDarkTheme()) Color(0xFF1E293B) else Color(0xFF0F172A)
                         Button(
                             onClick = {
-                                onBuyNow?.invoke(matchedVariant, currentQuantity, previewImage)
-                                onDismissRequest()
+                                if (canConfirm && !submitted && !purchaseBusy) {
+                                    submitted = true
+                                    onBuyNow?.invoke(matchedVariant, currentQuantity, previewImage)
+                                    onDismissRequest()
+                                }
                             },
-                            enabled = !isOutOfStock,
+                            enabled = canConfirm,
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .height(50.dp),
+                                .heightIn(min = 50.dp),
                             shape = SquircleLg,
                             colors = ButtonDefaults.buttonColors(
                                 containerColor = buyNowBg,
@@ -688,21 +677,24 @@ fun ProductOptionsBottomSheet(
 
                     ProductSelectionIntent.SELECT_OPTIONS -> {
                         // Direct options selection intent -> show BOTH Add to Cart and Buy Now
-                        Row(
+                        FlowRow(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.spacedBy(10.dp),
-                            verticalAlignment = Alignment.CenterVertically,
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                            maxItemsInEachRow = if (compactActions) 1 else 2,
                         ) {
                             // Add to Cart
                             Button(
                                 onClick = {
-                                    onAddToCart?.invoke(matchedVariant, currentQuantity, previewImage)
-                                    onDismissRequest()
+                                    if (canConfirm && !submitted && !purchaseBusy) {
+                                        submitted = true
+                                        onAddToCart?.invoke(matchedVariant, currentQuantity, previewImage)
+                                        onDismissRequest()
+                                    }
                                 },
-                                enabled = !isOutOfStock,
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .height(50.dp),
+                                enabled = canConfirm,
+                                modifier = (if (compactActions) Modifier.fillMaxWidth() else Modifier.weight(1f))
+                                    .heightIn(min = 50.dp),
                                 shape = SquircleLg,
                                 colors = ButtonDefaults.buttonColors(
                                     containerColor = VelnoxBrand,
@@ -728,13 +720,15 @@ fun ProductOptionsBottomSheet(
                             val buyNowBg = if (androidx.compose.foundation.isSystemInDarkTheme()) Color(0xFF1E293B) else Color(0xFF0F172A)
                             Button(
                                 onClick = {
-                                    onBuyNow?.invoke(matchedVariant, currentQuantity, previewImage)
-                                    onDismissRequest()
+                                    if (canConfirm && !submitted && !purchaseBusy) {
+                                        submitted = true
+                                        onBuyNow?.invoke(matchedVariant, currentQuantity, previewImage)
+                                        onDismissRequest()
+                                    }
                                 },
-                                enabled = !isOutOfStock,
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .height(50.dp),
+                                enabled = canConfirm,
+                                modifier = (if (compactActions) Modifier.fillMaxWidth() else Modifier.weight(1f))
+                                    .heightIn(min = 50.dp),
                                 shape = SquircleLg,
                                 colors = ButtonDefaults.buttonColors(
                                     containerColor = buyNowBg,

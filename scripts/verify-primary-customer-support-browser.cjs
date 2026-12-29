@@ -51,7 +51,7 @@ async function consent(page){const button=page.getByRole("button",{name:/Reject 
   assert.equal(await panel.getByText(text,{exact:true}).count(),0);
   await panel.getByRole("button",{name:/บัญชี.*ส่งคำร้องแล้ว|Account.*Submitted/}).click();await panel.getByText(text,{exact:true}).waitFor();
   const reply=panel.locator("#operator-support-response");await reply.fill("Fixture staff answer");await panel.getByRole("button",{name:/รับทราบและตอบ|Acknowledge and reply/}).click();await panel.getByText("Fixture staff answer",{exact:true}).waitFor();
-  await reply.fill("Fixture closed answer");await panel.getByRole("button",{name:/ตอบและปิดคำร้อง|Reply and close/}).click();await reply.waitFor({state:"detached"});await panel.getByText("Fixture closed answer",{exact:true}).waitFor();assert.equal(await reply.count(),0);
+  await reply.fill("Fixture closed answer");await panel.getByRole("button",{name:/ตอบและปิดคำร้อง|Reply and close/}).click();await staff.getByRole("alertdialog").getByRole("button",{name:/ยืนยันส่งและปิด|Confirm reply and close/}).click();await reply.waitFor({state:"detached"});await panel.getByText("Fixture closed answer",{exact:true}).waitFor();assert.equal(await reply.count(),0);
   wrong=true;await panel.getByRole("button",{name:/รีเฟรชคำร้อง|Refresh tickets/}).click();await panel.getByRole("alert").waitFor();assert.equal(await panel.getByText(text,{exact:true}).count(),0);
   assert(await staff.locator("html").evaluate(el=>el.scrollWidth<=el.clientWidth+1),"center overflow "+width);
   enabled=false;const before=count;await staff.reload();await staff.getByText(actor.email).first().waitFor();assert.equal(await panel.count(),0);assert.equal(count,before);

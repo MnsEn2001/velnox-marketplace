@@ -204,6 +204,8 @@ private fun VelnoxNavHost(
     var overlayStack by rememberSaveable { mutableStateOf<List<String>>(emptyList()) }
     val overlayKey: String? = overlayStack.lastOrNull()
     var previewBuyNow by remember { mutableStateOf<CheckoutLine?>(null) }
+    // Keep a product cart write fenced across closing and reopening the product sheet.
+    var productPurchaseBusy by remember { mutableStateOf(false) }
     var previewBuyNowDisplay by remember { mutableStateOf<com.velnox.app.feature.cart.CartItem?>(null) }
     var loginReasonKey by rememberSaveable { mutableStateOf<String?>(null) }
     var pendingDestinationKey by rememberSaveable { mutableStateOf<String?>(null) }
@@ -932,6 +934,7 @@ private fun VelnoxNavHost(
                             } else if (overlay.startsWith("product:")) {
                                 ProductDetailScreen(
                                     productId = overlay.removePrefix("product:"),
+                                    purchaseBusy = productPurchaseBusy,
                                     onBack = ::popOverlay,
                                     onOpenShop = ::openShop,
                                     onOpenProduct = ::openProduct,
@@ -949,22 +952,30 @@ private fun VelnoxNavHost(
                                             }
                                         }
                                     },
-                                    onAddToCart = { product, variant, qty, imageUrl ->
+                                    onAddToCart = add@ { product, variant, qty, imageUrl ->
+                                        if (productPurchaseBusy) return@add
                                         if (BuildConfig.PRIMARY_MARKETPLACE_MODE) {
                                             if (!sessionState.isAuthenticated) {
                                                 askForSignIn(LoginReason.Cart, tabDestination(AppTab.Cart))
                                             } else if (sessionState.user?.accountType != "marketplace") privateUnavailable()
-                                            else scope.launch {
-                                                val result = cart.addRemote(customer, product.id, variant?.id, qty)
-                                                val message = when (result) {
-                                                    is CustomerResult.Ok -> activityContext.getString(R.string.product_added_to_cart, product.name)
-                                                    is CustomerResult.Failed -> activityContext.getString(R.string.customer_error_rejected)
+                                            else {
+                                                productPurchaseBusy = true
+                                                scope.launch {
+                                                    try {
+                                                        val result = cart.addRemote(customer, product.id, variant?.id, qty)
+                                                        val message = when (result) {
+                                                            is CustomerResult.Ok -> activityContext.getString(R.string.product_added_to_cart, product.name)
+                                                            is CustomerResult.Failed -> activityContext.getString(R.string.customer_error_rejected)
+                                                        }
+                                                        Toast.makeText(activityContext, message, Toast.LENGTH_SHORT).show()
+                                                    } finally { productPurchaseBusy = false }
                                                 }
-                                                Toast.makeText(activityContext, message, Toast.LENGTH_SHORT).show()
                                             }
                                         } else if (sessionState.isAuthenticated) {
+                                            productPurchaseBusy = true
                                             scope.launch {
-                                                cart.addRemote(repository = customer, productId = product.id, variantId = variant?.id, quantity = qty)
+                                                try { cart.addRemote(repository = customer, productId = product.id, variantId = variant?.id, quantity = qty) }
+                                                finally { productPurchaseBusy = false }
                                             }
                                         } else {
                                             cart.add(
@@ -981,7 +992,8 @@ private fun VelnoxNavHost(
                                             )
                                         }
                                     },
-                                    onBuyNow = { product, variant, qty, imageUrl ->
+                                    onBuyNow = buy@ { product, variant, qty, imageUrl ->
+                                        if (productPurchaseBusy) return@buy
                                         if (BuildConfig.PRIMARY_MARKETPLACE_MODE) {
                                             if(!sessionState.isAuthenticated) askForSignIn(LoginReason.Checkout,tabDestination(AppTab.Cart))
                                             else if(sessionState.user?.accountType!="marketplace") privateUnavailable()
@@ -992,16 +1004,17 @@ private fun VelnoxNavHost(
                                             }
                                         }
                                         else if (sessionState.isAuthenticated) {
+                                            productPurchaseBusy = true
                                             scope.launch {
-                                                val added = cart.addRemote(
-                                                    repository = customer,
-                                                    productId = product.id,
-                                                    variantId = variant?.id,
-                                                    quantity = qty,
-                                                )
-                                                if (added is CustomerResult.Ok) {
-                                                    requestOverlay("checkout")
-                                                }
+                                                try {
+                                                    val added = cart.addRemote(
+                                                        repository = customer,
+                                                        productId = product.id,
+                                                        variantId = variant?.id,
+                                                        quantity = qty,
+                                                    )
+                                                    if (added is CustomerResult.Ok) requestOverlay("checkout")
+                                                } finally { productPurchaseBusy = false }
                                             }
                                         } else {
                                             cart.add(

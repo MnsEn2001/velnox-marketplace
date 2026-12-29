@@ -24,6 +24,29 @@ export function product(x:unknown):Product|null{
  return {id:d.id,shopId:d.shopId,categoryId:d.categoryId,name:d.name,description:d.description,categorySlug:d.categorySlug,status:d.status,currency:"THB",price:d.price,originalPrice:d.originalPrice as number|null,...(typeof d.revision==="string"&&/^[a-f0-9]{64}$/.test(d.revision)?{revision:d.revision}:{}),...(typeof d.hasVariants==="boolean"?{hasVariants:d.hasVariants}:{}),...(variants!==undefined?{variants}:{}),inventory:{quantity:i.quantity,reservedQuantity:i.reservedQuantity,available:i.available}};
 }
 export function productList(x:unknown):Product[]|null{const a=dataOf(x);if(!Array.isArray(a)||a.length>200)return null;const rows:Product[]=[];for(const v of a){const p=product(v);if(!p||rows.some(r=>r.id===p.id))return null;rows.push(p);}return rows;}
+/** Local review preflight mirrors the checks in 0038, not the final approval.
+ * Category pages are capped at 300; an absent category in a complete list is
+ * blocked, while a full page is inconclusive and the server must decide. */
+export function reviewPreflight(item:Product,categories:Category[]){
+ const knownCategory=categories.some(c=>c.id===item.categoryId);
+ const checks=[
+  {key:"status",ok:item.status==="draft"},
+  {key:"name",ok:!!item.name.trim()},
+  {key:"price",ok:integer(item.price,1,100000000)},
+  {key:"original",ok:item.originalPrice===null||integer(item.originalPrice,item.price,100000000)},
+  {key:"reserved",ok:item.inventory.reservedQuantity===0},
+  {key:"category",ok:knownCategory||categories.length===300},
+ ] as const;
+ return {checks,ready:checks.every(c=>c.ok),categoryUnconfirmed:!knownCategory&&categories.length===300};
+}
+export function matchesSellerProduct(item:Product,query:string,categories:Category[]){
+ const q=query.trim().toLocaleLowerCase();
+ if(!q)return true;
+ const category=categories.find(c=>c.id===item.categoryId);
+ const searchable=[item.id,item.name,item.categorySlug,category?.name??"",category?.nameTh??"",
+  ...(item.variants??[]).flatMap(variant=>[variant.name,variant.sku??""])].join(" ").toLocaleLowerCase();
+ return q.split(/\s+/).every(word=>searchable.includes(word));
+}
 export function draftPayload(d:{categoryId:string;name:string;description:string;priceBaht:string;originalPriceBaht:string;totalQuantity:string}){
  const int=(v:string)=>/^\d+$/.test(v)?Number(v):NaN;const priceBaht=int(d.priceBaht),originalPriceBaht=d.originalPriceBaht===""?null:int(d.originalPriceBaht),totalQuantity=int(d.totalQuantity);
  if(!id(d.categoryId)||!d.name.trim()||d.name.trim().length>160||/[\u0000-\u001f\u007f]/.test(d.name)||d.description.length>4000||!integer(priceBaht,1,100000000)||originalPriceBaht!==null&&!integer(originalPriceBaht,priceBaht,100000000)||!integer(totalQuantity,0,1000000))return null;
