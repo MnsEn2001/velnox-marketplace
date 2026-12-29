@@ -23,6 +23,7 @@ tests=(
   verify-seller-workspace-20261227.cjs
   verify-center-workspace-20261227.cjs
   verify-shop-journey-20261227.cjs
+  verify-store-discovery-browser.cjs
   verify-seller-journey-20261227.cjs
   verify-center-journey-20261227.cjs
   verify-primary-notifications-browser.cjs

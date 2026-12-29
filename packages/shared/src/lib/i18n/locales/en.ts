@@ -13,7 +13,7 @@ export const en: Dict = {
   thaimartUi: {
     topBanner: {
       title: "Start your business with {platform}",
-      subtitle: "Free signup · No fees · Access your shop",
+      subtitle: "Explore the seller application and store setup process",
       cta: "Become a seller",
       dismiss: "Dismiss",
     },
@@ -783,7 +783,7 @@ export const en: Dict = {
   categories: {
     eyebrow: "Product categories · Velnox marketplace",
     title: "All categories",
-    desc: "Pick a category to find what you need — data from real shops across the marketplace",
+    desc: "Choose a category to find products in Velnox",
     empty: "No categories yet",
     emptyDesc: "Categories appear once shops list products",
     count: "{count} products",
@@ -1041,6 +1041,7 @@ export const en: Dict = {
   },
 
   shopDetail: {
+    sortLabel: "Sort shop products",
     title: "Store",
     back: "Back",
     verified: "Verified store",

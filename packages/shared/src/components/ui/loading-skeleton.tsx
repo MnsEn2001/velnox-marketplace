@@ -69,7 +69,7 @@ export function LoadingSkeleton({
   ));
 
   return (
-    <div className={cn("space-y-3", variant === "table" && "space-y-0")}>
+    <div className={cn(variant === "product" ? "contents" : "space-y-3", variant === "table" && "space-y-0")}>
       {skeletons}
     </div>
   );

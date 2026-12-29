@@ -27,8 +27,9 @@ import {
   UserRound,
   type LucideIcon,
 } from "lucide-react";
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { Link } from "react-router";
+import { setSeo } from "@/lib/seo";
 
 interface HelpArticle {
   id: string;
@@ -100,6 +101,7 @@ const CATEGORIES: HelpCategory[] = [
 export default function ShopHelp() {
   const { t, lang } = useLanguage();
   const [query, setQuery] = useState("");
+  useEffect(()=>{setSeo({title:t("help.title")+" — VelShop",description:t("help.desc")});},[t]);
   const tr=(th:string,en:string,my:string)=>lang==="th"?th:lang==="my"?my:en;
   const tasks=[{icon:Truck,title:tr("ติดตามคำสั่งซื้อ","Track an order","အော်ဒါ ခြေရာခံရန်"),description:tr("ดูสถานะและขนส่งที่เลือก","View status and selected delivery","အခြေအနေနှင့် ရွေးထားသော ပို့ဆောင်မှုကို ကြည့်ရန်"),to:"/orders"},{icon:Package,title:tr("ยกเลิกหรือคืนสินค้า","Cancellation or return","ပယ်ဖျက်ရန် သို့မဟုတ် ပြန်ပို့ရန်"),description:tr("ส่งคำขอจากรายละเอียดออเดอร์","Submit a request from order details","အော်ဒါအသေးစိတ်မှ တောင်းဆိုမှု ပေးပို့ရန်"),to:"/orders"},{icon:ShieldCheck,title:tr("จัดการบัญชี","Manage account","အကောင့် စီမံရန်"),description:tr("ตั้งค่าและความเป็นส่วนตัว","Settings and privacy","ဆက်တင်နှင့် ကိုယ်ရေးကိုယ်တာ"),to:"/settings"}];
 
@@ -122,13 +124,13 @@ export default function ShopHelp() {
   }, [query, t]);
 
   return (
-    <div className="min-h-screen bg-background text-slate-900">
+    <div className="min-h-screen bg-background pb-24 text-slate-900 md:pb-0">
       <ShopHeader />
 
-      <main className="mx-auto w-full max-w-3xl px-4 py-8 sm:px-6 sm:py-10">
+      <main className="mx-auto w-full max-w-4xl px-4 py-5 sm:px-6 sm:py-6">
         {/* Hero */}
         <section className="overflow-hidden rounded-3xl border border-slate-200 bg-white shadow-soft">
-          <div className="bg-gradient-to-r from-brand-deep via-brand to-brand-light px-6 py-8 sm:px-8">
+          <div className="bg-gradient-to-r from-brand-deep via-brand to-brand-light px-4 py-5 sm:px-6">
             <p className="flex items-center gap-1.5 text-sm font-medium text-emerald-50">
               <Headphones className="size-4" />
               {t("help.eyebrow")}
@@ -137,7 +139,7 @@ export default function ShopHelp() {
               {t("help.title")}
             </h1>
             <p className="mt-1.5 text-sm leading-6 text-emerald-50/90">{t("help.desc")}</p><Link to="/settings" className="mt-2 inline-flex min-h-11 items-center text-sm font-medium text-white underline">{lang==="th"?"ตั้งค่าและความเป็นส่วนตัว":lang==="my"?"ဆက်တင်များနှင့် ကိုယ်ရေးကိုယ်တာ":"Settings and privacy"}</Link>
-            <div className="relative mt-5 max-w-md">
+            <div className="relative mt-2 max-w-xl">
               <Search className="absolute left-3 top-1/2 size-4 -translate-y-1/2 text-slate-400" />
               <Input
                 value={query}
@@ -176,7 +178,7 @@ export default function ShopHelp() {
                     </span>
                     <div className="min-w-0">
                       <h2 className="text-sm font-bold text-slate-900">{t(cat.titleKey)}</h2>
-                      <p className="mt-0.5 text-xs leading-5 text-slate-400">{t(cat.descKey)}</p>
+                      <p className="mt-0.5 text-sm leading-5 text-slate-600">{t(cat.descKey)}</p>
                     </div>
                   </div>
                   <Accordion type="single" collapsible className="border-t border-slate-100 px-1">
@@ -205,7 +207,7 @@ export default function ShopHelp() {
             </span>
             <div className="min-w-0 flex-1">
               <h2 className="text-sm font-bold text-slate-900">{t("help.contactTitle")}</h2>
-              <p className="mt-0.5 text-xs leading-5 text-slate-400">{lang==="th"?"ส่งคำร้องและติดตามคำตอบจากระบบฝ่ายช่วยเหลือ":"Submit and track a support ticket."}</p>
+              <p className="mt-0.5 text-sm leading-5 text-slate-600">{lang==="th"?"ส่งคำร้องและติดตามคำตอบจากระบบฝ่ายช่วยเหลือ":"Submit and track a support ticket."}</p>
             </div>
           </div>
           <div className="mt-4 flex flex-wrap gap-2.5">

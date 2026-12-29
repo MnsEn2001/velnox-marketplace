@@ -42,7 +42,6 @@ import {
   RotateCcw,
   Search,
   SlidersHorizontal,
-  Star,
   Store,
   Tag,
   X,
@@ -58,8 +57,6 @@ const PAGE_SIZE = 24;
 
 const SORT_OPTIONS: Array<{ value: string; label: string }> = [
   { value: "newest", label: "products.sortNewest" },
-  { value: "popular", label: "products.sortPopular" },
-  { value: "rating", label: "products.sortRating" },
   { value: "price_asc", label: "products.sortPriceAsc" },
   { value: "price_desc", label: "products.sortPriceDesc" },
   { value: "discount", label: "products.sortDiscount" },
@@ -77,8 +74,8 @@ const PRICE_BANDS: Array<{ id: string; min: string; max: string }> = [
   { id: "o3000", min: "3000", max: "" },
 ];
 
-/** Rating bands, in the order customers actually use them. */
-const RATING_BANDS = ["4", "3"];
+
+
 
 interface ShopRow {
   id: string;
@@ -114,9 +111,10 @@ export default function ShopProducts() {
   const minPrice = params.get("min") ?? "";
   const maxPrice = params.get("max") ?? "";
   const inStock = params.get("inStock") === "1";
-  const minRating = params.get("rating") ?? "";
+  // Verified-purchase review aggregates are not available yet. Old rating URLs are normalized.
+  useEffect(()=>{if(params.has("rating")||["popular","rating"].includes(params.get("sort")??""))setParams(prev=>{const next=new URLSearchParams(prev);next.delete("rating");if(["popular","rating"].includes(next.get("sort")??""))next.delete("sort");return next;},{replace:true});},[params,setParams]);
   const onSale = params.get("sale") === "1";
-  const sortBy = params.get("sort") ?? "newest";
+  const sortBy = SORT_OPTIONS.some(o=>o.value===params.get("sort")) ? params.get("sort")! : "newest";
   const rawPage = Number(params.get("page") ?? "1");
   const page = !publicOnly && Number.isSafeInteger(rawPage) && rawPage > 0 ? Math.min(rawPage,100000) : 1;
 
@@ -181,7 +179,6 @@ export default function ShopProducts() {
           minPrice: minPrice || undefined,
           maxPrice: maxPrice || undefined,
           inStock: inStock || undefined,
-          minRating: minRating || undefined,
           onSale: onSale || undefined,
           sortBy,
           limit: PAGE_SIZE,
@@ -193,7 +190,7 @@ export default function ShopProducts() {
       } finally {if(alive)setLoading(false);}
     })();
     return()=>{alive=false;};
-  },[catalog,q,category,shopId,minPrice,maxPrice,inStock,minRating,onSale,sortBy,page,t,revision]);
+  },[catalog,q,category,shopId,minPrice,maxPrice,inStock,onSale,sortBy,page,t,revision]);
 
   useEffect(() => {
     const categoryLabel =
@@ -270,7 +267,7 @@ export default function ShopProducts() {
   };
 
   const hasFilters =
-    q !== "" || category !== "all" || shopId !== "" || minPrice !== "" || maxPrice !== "" || inStock || minRating !== "" || onSale;
+    q !== "" || category !== "all" || shopId !== "" || minPrice !== "" || maxPrice !== "" || inStock || onSale;
 
   const activeFilterCount =
     (category !== "all" ? 1 : 0) +
@@ -278,7 +275,6 @@ export default function ShopProducts() {
     (minPrice !== "" ? 1 : 0) +
     (maxPrice !== "" ? 1 : 0) +
     (inStock ? 1 : 0) +
-    (minRating !== "" ? 1 : 0) +
     (onSale ? 1 : 0);
 
   const totalPages = publicOnly ? 1 : Math.max(1, Math.ceil((data?.total ?? 0) / PAGE_SIZE));
@@ -366,13 +362,6 @@ export default function ShopProducts() {
         },
       });
     }
-    if (minRating) {
-      chips.push({
-        key: "rating",
-        label: `★ ${minRating}+`,
-        clear: () => updateParam("rating", null),
-      });
-    }
     if (onSale) {
       chips.push({ key: "sale", label: t("products.onSaleOnly"), clear: () => updateParam("sale", null) });
     }
@@ -386,7 +375,6 @@ export default function ShopProducts() {
     shopId,
     minPrice,
     maxPrice,
-    minRating,
     onSale,
     inStock,
     categoryOptions,
@@ -400,7 +388,7 @@ export default function ShopProducts() {
     <div className="space-y-6">
       {/* Category */}
       <div>
-        <p className="text-xs font-semibold uppercase tracking-wide text-slate-400">{t("products.category")}</p>
+        <p className="text-xs font-semibold uppercase tracking-wide text-slate-600">{t("products.category")}</p>
         <div className="mt-3 flex flex-wrap gap-1.5 lg:max-h-[340px] lg:flex-col lg:items-stretch lg:gap-1 lg:overflow-y-auto lg:overflow-x-hidden lg:pr-1">
           {categoryOptions.map((c) => (
             <button
@@ -444,7 +432,7 @@ export default function ShopProducts() {
       </>}
       {/* Price */}
       <div>
-        <p className="text-xs font-semibold uppercase tracking-wide text-slate-400">{t("products.priceRange")}</p>
+        <p className="text-xs font-semibold uppercase tracking-wide text-slate-600">{t("products.priceRange")}</p>
         <div className="mt-3 flex flex-wrap gap-1.5">
           {PRICE_BANDS.map((band) => {
             const active = minPrice === band.min && maxPrice === band.max;
@@ -483,7 +471,7 @@ export default function ShopProducts() {
             min={0}
             value={minPrice}
             onChange={(e) => updateParam("min", e.target.value || null)}
-            placeholder={t("products.minPrice")}
+            aria-label={t("products.minPrice")} placeholder={t("products.minPrice")}
             className="h-10 rounded-md border-slate-200 text-sm"
           />
           <span className="text-slate-300">–</span>
@@ -492,45 +480,16 @@ export default function ShopProducts() {
             min={0}
             value={maxPrice}
             onChange={(e) => updateParam("max", e.target.value || null)}
-            placeholder={t("products.maxPrice")}
+            aria-label={t("products.maxPrice")} placeholder={t("products.maxPrice")}
             className="h-10 rounded-md border-slate-200 text-sm"
           />
         </div>
       </div>
 
       {!publicOnly && <>
-      {/* Rating */}
-      <div>
-        <p className="flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wide text-slate-400">
-          <Star className="size-3.5" />
-          {t("products.ratingFilter")}
-        </p>
-        <div className="mt-3 flex flex-wrap gap-1.5">
-          {RATING_BANDS.map((band) => {
-            const active = minRating === band;
-            return (
-              <button
-                key={band}
-                type="button"
-                aria-pressed={active}
-                onClick={() => updateParam("rating", active ? null : band)}
-                className={`inline-flex items-center gap-1 rounded-squircle-sm px-2.5 py-1.5 text-2xs font-medium transition-colors ${
-                  active
-                    ? "bg-brand text-white"
-                    : "bg-slate-50 text-slate-600 hover:bg-slate-100 hover:text-slate-900"
-                }`}
-              >
-                <Star className={`size-3 ${active ? "fill-current" : ""}`} />
-                {t("products.ratingUp", { n: band })}
-              </button>
-            );
-          })}
-        </div>
-      </div>
-
       {/* Availability + discount */}
       <div className="space-y-3">
-        <label className="flex cursor-pointer items-center gap-2.5 text-sm text-slate-600">
+        <label className="flex min-h-11 cursor-pointer items-center gap-2.5 text-sm text-slate-600">
           <Checkbox
             checked={inStock}
             onCheckedChange={(v) => updateParam("inStock", v ? "1" : null)}
@@ -538,7 +497,7 @@ export default function ShopProducts() {
           />
           {t("products.inStockOnly")}
         </label>
-        <label className="flex cursor-pointer items-center gap-2.5 text-sm text-slate-600">
+        <label className="flex min-h-11 cursor-pointer items-center gap-2.5 text-sm text-slate-600">
           <Checkbox
             checked={onSale}
             onCheckedChange={(v) => updateParam("sale", v ? "1" : null)}
@@ -571,7 +530,7 @@ export default function ShopProducts() {
 
       {/* Page header */}
       <section className="border-b border-slate-100 bg-white">
-        <div className="mx-auto w-full max-w-6xl px-4 py-6 sm:px-6 sm:py-8">
+        <div className="mx-auto w-full max-w-6xl px-4 py-3 sm:px-6 sm:py-4">
           <p className="flex items-center gap-1.5 text-sm font-medium text-slate-400">
             <Search className="size-4 text-brand" />
             {t("products.eyebrow")}
@@ -580,19 +539,19 @@ export default function ShopProducts() {
             {t("products.title")}
           </h1>
 
-          <div className="relative mt-5 w-full sm:max-w-xl">
+          <div className="relative mt-3 w-full sm:max-w-2xl">
             <Search className="absolute left-3.5 top-1/2 size-4 -translate-y-1/2 text-slate-400" />
             <Input
               value={queryInput}
               onChange={(e) => setQueryInput(e.target.value)}
               aria-label={t("header.ariaSearch")} placeholder={t("products.searchPlaceholder")}
-              className="h-11 rounded-lg border-slate-200 bg-white pl-10 pr-9"
+              className="h-11 rounded-lg border-slate-200 bg-white pl-10 pr-12"
             />
             {queryInput && (
               <button
                 type="button"
                 onClick={() => setQueryInput("")}
-                className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-700"
+                className="absolute right-0 top-1/2 flex size-11 -translate-y-1/2 items-center justify-center text-slate-500 hover:text-slate-700"
                 aria-label={t("products.clearSearch")}
               >
                 <X className="size-4" />
@@ -619,10 +578,10 @@ export default function ShopProducts() {
       />
 
       <main className="mx-auto w-full max-w-6xl flex-1 px-4 py-6 sm:px-6 sm:py-8">
-        <div className="grid gap-8 lg:grid-cols-[240px_1fr]">
+        <div className="grid min-w-0 gap-5 lg:grid-cols-[220px_minmax(0,1fr)]">
           {/* Sidebar (desktop) */}
           <aside className="hidden lg:block">
-            <div className="sticky top-32 rounded-2xl border border-slate-200 bg-white p-5">{FiltersPanel}</div>
+            <div className="sticky top-32 max-h-[calc(100dvh-9rem)] overflow-y-auto rounded-xl border border-slate-200 bg-white p-4">{FiltersPanel}</div>
           </aside>
 
           {/* Results */}
@@ -658,7 +617,7 @@ export default function ShopProducts() {
                       )}
                     </Button>
                   </SheetTrigger>
-                  <SheetContent side="left" className="flex w-[320px] flex-col bg-white p-0">
+                  <SheetContent side="left" className="flex w-[min(100vw,360px)] flex-col bg-white p-0">
                     <SheetHeader className="border-b border-slate-100 px-5 py-4">
                       <SheetTitle className="flex items-center gap-2 text-slate-900">
                         <Filter className="size-4 text-brand" />
@@ -690,7 +649,7 @@ export default function ShopProducts() {
                 </Sheet>
 
                 <Select value={sortBy} onValueChange={(val) => updateParam("sort", val)}>
-                  <SelectTrigger className="h-10 w-[180px] rounded-md border-slate-200 text-sm">
+                  <SelectTrigger aria-label={t("shopDetail.sortLabel")} className="min-h-11 w-[min(180px,100%)] rounded-md border-slate-200 text-sm">
                     <SelectValue />
                   </SelectTrigger>
                   <SelectContent>
@@ -730,7 +689,7 @@ export default function ShopProducts() {
             )}
 
             {/* Catalogue response is authoritative for cards and pagination. */}
-            <div className="mt-5" aria-busy={loading}>
+            <div className="mt-4" aria-busy={loading}>
               {loading?<ProductGridSkeleton count={8}/>:error?<EmptyState icon={Search} title={t("products.errorTitle")} description={error} action={{label:t("common.retry"),onClick:load,variant:"outline"}} size="lg"/>:
                 !data?.items.length?<EmptyState icon={Search} title={t("products.noResultsTitle")} description={t("products.noResultsDesc")} action={{label:hasFilters?t("products.clearFilters"):t("common.retry"),onClick:hasFilters?resetFilters:load,variant:"outline"}} size="lg"/>:
                 <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 xl:grid-cols-4">

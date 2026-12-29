@@ -347,14 +347,15 @@ export default function CenterPortal() {
         <div className="rounded-squircle border bg-slate-50 p-3 mb-4">
           <div className="flex gap-2 items-center"><span className="grid size-9 shrink-0 place-items-center rounded-squircle border bg-white"><UserRound className="size-4 text-brand-strong"/></span><div className="min-w-0"><p className="font-semibold text-sm break-words">{actor.name||roleLabel}</p><p className="text-xs text-slate-500 break-all">{actor.email}</p></div></div>
           <div className="mt-3 flex flex-wrap items-center gap-1.5"><span className="rounded-squircle-xs bg-white border px-2 py-1 text-xs font-medium">{roleLabel}</span><span className="flex items-center gap-1 rounded-squircle-xs bg-accent px-2 py-1 text-xs font-medium text-emerald-800"><ShieldCheck className="size-3.5"/>MFA</span></div>
-          <p className="mt-2 text-xs text-slate-500">{tr("สิทธิ์","Role")}: {actor.role}</p>
+          <p className="mt-2 text-xs text-slate-600">{tr("สิทธิ์","Role")}: {actor.role}</p>
+          <p className="mt-2 flex items-center justify-between gap-2 text-sm"><span>{tr("ส่วนงานที่ใช้งานได้","Available workspaces")}</span><strong className="tabular-nums text-brand-strong">{available.length}</strong></p>
         </div>
         {available.length>0&&<nav aria-label={tr("เมนูจัดการบริษัท","Company management navigation")} className="grid grid-cols-2 gap-1.5 sm:flex sm:flex-wrap lg:flex-col">
           {(["business","operations"] as const).map(group=>{
             const items=available.filter(section=>section.group===group);
             if(!items.length)return null;
             return <div key={group} className="contents lg:block lg:mb-4">
-              <p className="hidden lg:block px-2 mb-2 text-xs font-semibold text-slate-500">{group==="business"?tr("ภาพรวมธุรกิจ","Business"):tr("การปฏิบัติงาน","Operations")}</p>
+              <p className="hidden lg:block px-2 mb-2 text-xs font-semibold text-slate-600">{group==="business"?tr("ภาพรวมธุรกิจ","Business"):tr("การปฏิบัติงาน","Operations")}</p>
               {items.map(section=><button key={section.id} type="button" aria-current={currentKey===section.id?"page":undefined} onClick={()=>selectSection(section.id)} className={"flex min-h-11 min-w-0 items-center gap-1.5 rounded-squircle px-2 py-2 text-left text-xs sm:text-sm lg:gap-2 lg:px-3 font-medium transition-colors focus-visible:outline-brand focus-visible:outline-2 lg:w-full lg:mb-1 "+(currentKey===section.id?"bg-accent text-emerald-900 ring-1 ring-inset ring-emerald-200":"text-slate-600 hover:bg-slate-100")}><section.icon className="size-[18px] shrink-0" aria-hidden/><span className="min-w-0 flex-1">{section.title[thai?0:1]}</span><ChevronRight className="hidden size-4 shrink-0 lg:block" aria-hidden/></button>)}
             </div>;
           })}
@@ -362,7 +363,7 @@ export default function CenterPortal() {
         <details className="mt-4 rounded-squircle border p-3">
           <summary className="flex cursor-pointer min-h-11 list-none items-center gap-2 text-sm font-medium text-slate-700"><CircleHelp className="size-4 text-slate-500"/>{tr("ขอบเขตการเข้าถึง","Access scope")}<ChevronDown className="size-4 ml-auto"/></summary>
           <p className="mt-2 text-xs leading-5 text-slate-500">{status.primary?tr("ข้อมูลจากตลาดจริง เฉพาะสิทธิ์ที่เปิดใช้งาน","Primary marketplace data, enabled permissions only."):tr("ข้อมูลทดสอบก่อนเปิดตัวเท่านั้น","Synthetic prelaunch data only.")}</p>
-          <ul className="mt-2 space-y-2 text-xs">{sections.map(section=><li key={section.id} className="flex gap-2 justify-between"><span>{section.title[thai?0:1]}</span><span className={available.some(a=>a.id===section.id)?"text-emerald-800":"text-slate-500"}>{available.some(a=>a.id===section.id)?tr("เปิดใช้","Enabled"):tr("ยังไม่เปิด","Unavailable")}</span></li>)}</ul>
+          <ul className="mt-2 space-y-2 text-xs">{sections.map(section=><li key={section.id} className="flex min-w-0 items-start gap-2 justify-between"><span className="min-w-0 break-words">{section.title[thai?0:1]}</span><span className={available.some(a=>a.id===section.id)?"text-emerald-800":"text-slate-500"}>{available.some(a=>a.id===section.id)?tr("เปิดใช้","Enabled"):tr("ยังไม่เปิด","Unavailable")}</span></li>)}</ul>
         </details>
       </aside>
       <main className="min-w-0 px-3 py-5 sm:px-6 lg:px-8 lg:py-7">

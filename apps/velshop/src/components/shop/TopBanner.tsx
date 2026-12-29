@@ -14,23 +14,23 @@ export function TopBanner({ onDismiss, catalogOnly = false }: { onDismiss?: () =
   return (
     <div className="mx-auto w-full max-w-6xl px-4 sm:px-6">
       <div className="mt-3 rounded-2xl bg-brand text-white">
-        <div className="flex items-center justify-between gap-3 px-4 py-3.5 sm:px-6 sm:py-4">
-          <div className="flex min-w-0 items-center gap-3">
+        <div className="flex flex-wrap items-center justify-between gap-3 px-4 py-3.5 sm:px-6 sm:py-4">
+          <div className="flex min-w-0 flex-1 items-center gap-3">
             <span className="flex size-10 shrink-0 items-center justify-center rounded-xl bg-white/15">
               <Store className="size-5 text-white" />
             </span>
             <div className="min-w-0">
-              <div className="flex items-center gap-2">
-                <p className="truncate text-sm font-semibold leading-tight sm:text-base">
+              <div className="flex flex-wrap items-center gap-2">
+                <p className="break-words text-sm font-semibold leading-tight sm:text-base">
                   {t("thaimartUi.topBanner.title", { platform: "Velnox" })}
                 </p>
                 <span className="inline-flex items-center rounded-full bg-white/20 px-2 py-0.5 text-2xs font-medium tracking-wide text-white">
                   Official
                 </span>
               </div>
-              <p className="mt-0.5 flex items-center gap-1.5 truncate text-2xs opacity-90 sm:text-xs">
+              <p className="mt-0.5 flex items-center gap-1.5 text-xs opacity-90 sm:text-xs">
                 <ShieldCheck className="size-3 shrink-0" />
-                <span className="truncate">{t("thaimartUi.topBanner.subtitle")}</span>
+                <span className="break-words">{t("thaimartUi.topBanner.subtitle")}</span>
               </p>
             </div>
           </div>
@@ -38,7 +38,7 @@ export function TopBanner({ onDismiss, catalogOnly = false }: { onDismiss?: () =
           <div className="flex shrink-0 items-center gap-2">
             {!catalogOnly && <a
               href={SITE_URLS.velseller}
-              className="inline-flex items-center gap-1.5 whitespace-nowrap rounded-full bg-white px-3.5 py-2 text-xs font-bold text-emerald-700 transition-colors hover:bg-emerald-50"
+              className="inline-flex min-h-11 items-center gap-1.5 whitespace-nowrap rounded-full bg-white px-3.5 py-2 text-xs font-bold text-emerald-700 transition-colors hover:bg-emerald-50"
             >
               <BadgeCheck className="size-4" />
               {t("thaimartUi.topBanner.cta")}
