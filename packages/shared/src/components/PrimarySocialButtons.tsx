@@ -1,3 +1,5 @@
+import {provisionalUser} from "@velnox/shared/lib/provisional-auth";
+import {decodeSellerSession} from "@velnox/shared/lib/provisional-seller";
 import {savePrimaryBuyerSocialReturn} from "@velnox/shared/lib/primary-auth-return";
 import {useEffect,useRef,useState} from "react";
 import {Button} from "@velnox/shared/components/ui/button";
@@ -37,11 +39,20 @@ const absent={enabled:false,linked:false};
 const name=(p:Provider)=>p==="google"?"Google":"LINE";
 function endpoint(p:Provider,op:string){return "/api/auth/"+(window.location.origin==="https://velshop.pages.dev"?"provisional":"provisional-seller")+"/social/"+p+"/"+op}
 
-export function PrimarySocialButtons({linkedAccount=false,onIntentChange,disabled=false}:{linkedAccount?:boolean;onIntentChange?:(active:boolean)=>void;disabled?:boolean}){
+export function PrimarySocialButtons({linkedAccount=false,onIntentChange,disabled=false,expectedOwner}:{linkedAccount?:boolean;onIntentChange?:(active:boolean)=>void;disabled?:boolean;expectedOwner?:string}){
  const {lang}=useLanguage();const txt=(th:string,en:string)=>lang==="th"?th:en;
  const [available,setAvailable]=useState<Record<Provider,Availability>>({google:absent,line:absent});
  const [intent,setIntent]=useState<Provider|null>(null),[password,setPassword]=useState(""),[error,setError]=useState(""),[busy,setBusy]=useState(false);
  const active=useRef(false),autoArmed=useRef(false);
+ const buyer=typeof window!=="undefined"&&window.location.origin==="https://velshop.pages.dev";
+ async function confirmLinkedOwner(signal:AbortSignal){
+  if(!linkedAccount||!expectedOwner)throw Error("owner");
+  const r=await fetch("/api/auth/"+(buyer?"provisional":"provisional-seller")+"/me",{credentials:"same-origin",cache:"no-store",redirect:"error",signal});
+  const raw=r.ok?await r.json().catch(()=>null):null;
+  const u=buyer?provisionalUser(raw):null;
+  const seller=buyer?null:decodeSellerSession(raw);
+  if(signal.aborted||(buyer?u?.accountType!=="marketplace"||u.accountId!==expectedOwner:seller?.accountType!=="marketplace"||seller.shop.id!==expectedOwner))throw Error("owner");
+ }
  const [statusPending,setStatusPending]=useState(true),[statusRetry,setStatusRetry]=useState(0),[statusError,setStatusError]=useState(false);
  const challenge=useTurnstile({enabled:!!intent,action:"social_start",appearance:"interaction-only"});
  // Each provider reports independently: paused/unconfigured LINE must never
@@ -50,14 +61,16 @@ export function PrimarySocialButtons({linkedAccount=false,onIntentChange,disable
   if(!["https://velshop.pages.dev","https://velseller.pages.dev"].includes(window.location.origin)){setStatusPending(false);return;}
   const ctl=new AbortController();
   const children=new Set<AbortController>();
-  setStatusPending(true);setStatusError(false);
+  setStatusPending(true);setStatusError(false);setAvailable({google:absent,line:absent});
   for(const p of providers){
     (async()=>{
       const requestController=new AbortController();children.add(requestController);
       const timer=window.setTimeout(()=>requestController.abort(),10000);
       try{
+        if(linkedAccount)await confirmLinkedOwner(requestController.signal);
         const r=await fetch(endpoint(p,"status"),{credentials:"same-origin",cache:"no-store",redirect:"error",signal:requestController.signal});
         const j=await r.json().catch(()=>null);
+        if(linkedAccount)await confirmLinkedOwner(requestController.signal);
         if(ctl.signal.aborted)return;
         const valid=r.ok&&j?.success===true&&j.data?.provider===p&&j.data?.enabled===true;
         setAvailable(old=>({...old,[p]:valid?{enabled:true,linked:j.data.linked===true,canRegister:j.data.canRegister===true,passwordless:j.data.passwordless===true}:absent}));
@@ -72,7 +85,7 @@ export function PrimarySocialButtons({linkedAccount=false,onIntentChange,disable
     })();
   }
   return()=>{ctl.abort();for(const c of children)c.abort()};
- },[linkedAccount,statusRetry]);
+ },[linkedAccount,statusRetry,expectedOwner,buyer]);
  // Back/forward cache may restore an earlier sign-in screen after Google
  // cancellation or navigation. Never reuse a previous challenge or attempt.
  useEffect(()=>{
@@ -86,11 +99,14 @@ export function PrimarySocialButtons({linkedAccount=false,onIntentChange,disable
   const token=challenge.token??challenge.peek();if(!token)return;
   const p=intent,unlink=linkedAccount&&available[p].linked;active.current=true;autoArmed.current=false;setBusy(true);setError("");let redirected=false;
   try{
-   const r=await fetch(endpoint(p,"start"),{method:"POST",credentials:"same-origin",cache:"no-store",redirect:"error",headers:{"Content-Type":"application/json"},body:JSON.stringify({mode:unlink?"unlink":linkedAccount?"link":"login",turnstileToken:token,...(linkedAccount?{password}:{})}),signal:AbortSignal.timeout(15000)});
+   const signal=AbortSignal.timeout(15000);
+   if(linkedAccount)await confirmLinkedOwner(signal);
+   const r=await fetch(endpoint(p,"start"),{method:"POST",credentials:"same-origin",cache:"no-store",redirect:"error",headers:{"Content-Type":"application/json"},body:JSON.stringify({mode:unlink?"unlink":linkedAccount?"link":"login",turnstileToken:token,...(linkedAccount?{password}:{})}),signal});
    const j=await r.json();
    if(!r.ok||j.success!==true)throw Error(r.status===401?"password":r.status===429?"rate-limited":"failed");
    if(unlink){
     if(j.data?.unlinked!==true||j.data?.otherSessionsRevoked!==true)throw Error();
+    await confirmLinkedOwner(signal);
     setAvailable(old=>({...old,[p]:{enabled:true,linked:false}}));setIntent(null);onIntentChange?.(false);return;
    }
    const u=new URL(j.data?.authorizationUrl),expected=p==="google"?"https://accounts.google.com/o/oauth2/v2/auth":"https://access.line.me/oauth2/v2.1/authorize";
@@ -98,7 +114,8 @@ export function PrimarySocialButtons({linkedAccount=false,onIntentChange,disable
    if(!linkedAccount&&p==="google")savePrimaryBuyerSocialReturn(new URLSearchParams(window.location.search).get("returnTo"));
    window.location.assign(u.toString());redirected=true;
   }catch(e){
-   setError(e instanceof Error&&e.message==="password"?txt("ตรวจสอบรหัสผ่านและบัญชีอีกครั้ง","Check your password and account."):e instanceof Error&&e.message==="rate-limited"?txt("ลองหลายครั้งเกินไป กรุณารอสักครู่แล้วลองใหม่","Too many attempts. Wait a while before retrying."):txt("เชื่อมต่อไม่สำเร็จ กรุณาลองใหม่","Connection failed. Try again."));
+   if(e instanceof Error&&e.message==="owner"){setAvailable({google:absent,line:absent});autoArmed.current=false;setIntent(null);onIntentChange?.(false);setStatusError(true);}
+   setError(e instanceof Error&&e.message==="owner"?txt("ไม่สามารถยืนยันบัญชีปัจจุบัน กรุณาเข้าสู่ระบบอีกครั้ง","Could not confirm the current account. Sign in again."):e instanceof Error&&e.message==="password"?txt("ตรวจสอบรหัสผ่านและบัญชีอีกครั้ง","Check your password and account."):e instanceof Error&&e.message==="rate-limited"?txt("ลองหลายครั้งเกินไป กรุณารอสักครู่แล้วลองใหม่","Too many attempts. Wait a while before retrying."):txt("เชื่อมต่อไม่สำเร็จ กรุณาลองใหม่","Connection failed. Try again."));
    challenge.consume();
   }finally{setPassword("");if(!redirected){setBusy(false);active.current=false}}
  }

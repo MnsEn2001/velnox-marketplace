@@ -43,7 +43,9 @@ function code(seed,step){
  assert.equal(finish,0);assert.equal(await pass.inputValue(),"valid123");assert.equal(await otp.inputValue(),"");
  await otp.fill(code(seed,Math.floor(Date.now()/30000)));await button.click();
  await page.getByRole("alert").filter({hasText:"ระบบยังไม่สามารถยืนยันบัญชีได้"}).waitFor();
- assert.equal(finish,1);assert.equal(await pass.inputValue(),"valid123");assert.equal(await otp.inputValue(),"");
+ assert.equal(finish,1);assert.equal(await pass.inputValue(),"valid123");assert.equal(await otp.inputValue(),"");assert(await button.isDisabled());
+ await page.getByRole("button",{name:"ตรวจคำเชิญก่อนส่งอีกครั้ง",exact:true}).click();
+ await page.getByText(/คำเชิญเดิมยังใช้งานได้/).waitFor();assert.equal(await page.locator("code").textContent(),setupKey);assert.equal(await pass.inputValue(),"valid123");assert.equal(finish,1);
  await otp.fill(code(seed,Math.floor(Date.now()/30000)));await button.click();
  await page.getByText(/สร้างบัญชีเจ้าของบริษัทเรียบร้อยแล้ว/).waitFor();
  assert.equal(finish,2);assert.deepEqual(Object.keys(body).sort(),["algorithm","inviteToken","password","seedHex","totp"]);assert.equal(body.algorithm,"SHA-1");assert.equal(body.inviteToken,token);assert.equal(body.seedHex,seed.toString("hex"));assert.equal(body.password,"valid123");

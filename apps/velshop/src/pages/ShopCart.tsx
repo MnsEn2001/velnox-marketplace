@@ -153,7 +153,7 @@ export default function ShopCart() {
   };
 
   const handleCheckout = () => {
-    if (!isAuthenticated) {navigate("/auth?returnTo=/checkout");return;}
+    if (!isAuthenticated) {navigate("/auth?returnTo=%2Fcart");return;}
     if (checkoutBlocked||overUnitLimit||selectedLines.length===0) return;
     navigate("/checkout", { state: { selectedCartItems: selectedLines.map(l=>l.id) } });
   };

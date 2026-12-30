@@ -51,7 +51,7 @@ export default function ProvisionalSellerAuth(){
  <a className="text-sm text-brand underline" href="https://velshop.pages.dev/auth">{primary?txt("สมัครร้านค้าผ่าน VelShop","Create a shop on VelShop"):txt("สมัครร้านค้าทดสอบผ่าน VelShop","Enroll a sandbox shop on VelShop")}</a>
  </form>}
  {!loading&&ready&&!session&&new URLSearchParams(window.location.search).get("social")==="signed-in"&&<p role="alert" className="text-sm text-red-700">{txt("ไม่สามารถยืนยันเซสชันหลังกลับจาก Google กรุณาลองใหม่","Could not confirm the session after returning from Google. Try again.")}</p>}
- {!loading&&ready&&primary&&<PrimarySocialButtons linkedAccount={!!session} onIntentChange={setSocialIntent} disabled={busy}/>}
+ {!loading&&ready&&primary&&<PrimarySocialButtons linkedAccount={!!session} expectedOwner={session?.shop.id} onIntentChange={setSocialIntent} disabled={busy}/>}
  {error&&<p role="alert" className="rounded-squircle-sm bg-red-50 p-2 text-xs text-red-700">{error}</p>}
  </CardContent></Card></div></div>;
 }

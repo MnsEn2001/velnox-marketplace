@@ -2,7 +2,8 @@
 // a provider is ever used; only known buyer UI routes and non-sensitive filters.
 const origin="https://velshop.pages.dev";
 const key="velnox_primary_google_return_v1";
-const routes=/^\/(?:|products(?:\/[A-Za-z0-9_-]{1,128})?|categories|shops\/[A-Za-z0-9_-]{1,128}|cart|checkout|orders(?:\/[A-Za-z0-9_-]{1,128}(?:\/tracking)?)?|wishlist|addresses|profile(?:\/account)?|chat|notifications|settings|help|terms|privacy|cookies)$/;
+const routes=/^\/(?:|products(?:\/[A-Za-z0-9_-]{1,128})?|categories|shops\/[A-Za-z0-9_-]{1,128}|cart|checkout(?:\/return)?|orders(?:\/[A-Za-z0-9_-]{1,128}(?:\/tracking)?)?|wishlist|addresses|profile(?:\/account)?|chat|notifications|settings|help|terms|privacy|cookies)$/;
+const receiptId=/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i;
 const queryKeys=new Set(["q","category","shop","min","max","inStock","sale","sort","page"]);
 export function safePrimaryBuyerReturn(raw:string|null|undefined):string|null{
  if(!raw||raw.length>2000||!raw.startsWith("/")||raw.startsWith("//")||/[\\\u0000-\u001f\u007f]/.test(raw))return null;
@@ -10,6 +11,15 @@ export function safePrimaryBuyerReturn(raw:string|null|undefined):string|null{
   const u=new URL(raw,origin);
   // Reject path normalizations, encoded delimiters and foreign hosts. Strip fragments.
   if(u.origin!==origin||!routes.test(u.pathname)||raw.split(/[?#]/,1)[0]!==u.pathname)return null;
+  // Checkout selection lives in the preceding page's navigation state. A
+  // fresh login must never reinterpret a lost selection as "all cart lines".
+  if(u.pathname==="/checkout")return "/cart";
+  if(u.pathname==="/checkout/return"){
+   const primary=u.searchParams.getAll("batchId"),test=u.searchParams.getAll("testBatchId");
+   if(primary.length===1&&test.length===0&&receiptId.test(primary[0]!))return "/checkout/return?batchId="+primary[0]!.toLowerCase();
+   if(test.length===1&&primary.length===0&&receiptId.test(test[0]!))return "/checkout/return?testBatchId="+test[0]!.toLowerCase();
+   return "/orders";
+  }
   const q=new URLSearchParams();
   if(u.pathname==="/products"||u.pathname==="/categories"){
    for(const [k,v] of u.searchParams)if(queryKeys.has(k)&&v.length<=250&&!q.has(k))q.set(k,v);

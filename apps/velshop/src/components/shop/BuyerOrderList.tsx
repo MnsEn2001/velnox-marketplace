@@ -2,12 +2,12 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link, useLocation, useNavigate, useSearchParams } from "react-router";
 import { AlertTriangle, ArrowRight, CheckCircle2, ChevronRight, CreditCard, Package, PackageSearch, RefreshCw, Search, Store, Truck, XCircle } from "lucide-react";
 import { Button } from "@velnox/shared/components/ui/button";
-import { Badge } from "@velnox/shared/components/ui/badge";
 import { useLanguage } from "@/lib/i18n";
 import { decodeOrders, orderId, thb, type PrimaryOrder } from "@velnox/shared/lib/primary-orders";
 import { provisionalUser } from "@velnox/shared/lib/provisional-auth";
 import { buyerOrdersState,buyerOrderFilters,type BuyerOrderFilter } from "@/lib/buyer-order-navigation";
 import { OrderItemThumbnail } from "./OrderItemThumbnail";
+import { BuyerOrderStatus } from "./BuyerOrderStatus";
 
 type Filter = BuyerOrderFilter;
 type OrdersPage = {items: PrimaryOrder[]; cursor: string|null};
@@ -100,7 +100,7 @@ export function BuyerOrderList({owner}: {owner:string}) {
     return orders.filter(o=>matches(o,filter)&&(!q||[o.orderNumber,o.shopName,...o.items.map(i=>i.productName)].some(x=>x.toLocaleLowerCase().includes(q))));
   },[orders,filter,query]);
   const filterLabel=(f:Filter)=>({all:t("common.all"),pending_payment:t("profile.orderTiles.pendingPayment"),processing:t("profile.orderTiles.toBeShipped"),shipped:t("profile.orderTiles.toReceive"),delivered:t("profile.orderTiles.completed"),closed:tr("ยกเลิก / คืนเงิน","Cancelled / refunded","ပယ်ဖျက် / ငွေပြန်အမ်း")} as const)[f];
-  const status=(s:string)=>({pending_payment:tr("รอชำระเงิน","Awaiting payment","ငွေပေးချေရန် စောင့်နေ"),paid:tr("ชำระแล้ว","Paid","ပေးချေပြီး"),processing:tr("กำลังประมวลผล","Processing","ဆောင်ရွက်နေ"),shipped:tr("จัดส่งแล้ว","Shipped","ပို့ပြီး"),delivered:tr("ได้รับแล้ว","Delivered","လက်ခံရရှိပြီး"),cancelled:tr("ยกเลิกแล้ว","Cancelled","ပယ်ဖျက်ပြီး"),refunded:tr("คืนเงินแล้ว","Refunded","ငွေပြန်အမ်းပြီး"),unpaid:tr("ยังไม่ชำระ","Unpaid","မပေးချေရသေး"),failed:tr("ไม่สำเร็จ","Failed","မအောင်မြင်")} as Record<string,string>)[s]??s;
+
   function navigationState(f:Filter,q:string){return {buyerOrdersOwner:owner,buyerOrdersFilter:f,buyerOrdersQuery:q};}
   function choose(f:Filter,nextQuery=query) {setQuery(nextQuery);setParams(prev=>{const next=new URLSearchParams(prev);if(f==="all")next.delete("status");else next.set("status",f);return next;},{replace:true,state:navigationState(f,nextQuery)});}
   function changeQuery(value:string){const next=value.slice(0,200);setQuery(next);navigate(location.pathname+location.search,{replace:true,state:navigationState(filter,next)});}
@@ -123,7 +123,7 @@ export function BuyerOrderList({owner}: {owner:string}) {
     <div className="mt-4 grid gap-4 lg:grid-cols-2">{visible.map(o=><article key={o.id} className="min-w-0 overflow-hidden rounded-squircle-lg border bg-card">
       <div className="flex flex-wrap items-start justify-between gap-2 border-b bg-slate-50/50 px-4 py-3">
         <div className="min-w-0"><p className="flex items-center gap-1.5 text-sm font-semibold"><Store className="size-4 shrink-0 text-brand" aria-hidden/><span className="break-words">{o.shopName}</span></p><p className="mt-1 break-all text-xs text-muted-foreground">{o.orderNumber} · {new Date(o.createdAt).toLocaleString(lang==="my"?"my-MM":lang==="th"?"th-TH":"en-US")}</p></div>
-        <div className="flex flex-wrap gap-1"><Badge variant="outline" className={o.status==="pending_payment"?"border-amber-200 bg-amber-50 text-amber-800":o.status==="delivered"?"border-emerald-200 bg-accent text-emerald-700":""}>{status(o.status)}</Badge><Badge variant="outline">{status(o.paymentStatus)}</Badge></div>
+        <BuyerOrderStatus status={o.status} paymentStatus={o.paymentStatus}/>
       </div>
       <div className="divide-y px-4">{o.items.map(i=><div key={i.id} className="flex min-w-0 items-center gap-3 py-3"><OrderItemThumbnail url={i.imageUrl}/><div className="min-w-0 flex-1"><p className="break-words text-sm font-medium">{i.productName}</p>{i.variantName&&<p className="break-words text-xs text-muted-foreground">{i.variantName}</p>}<p className="text-xs text-muted-foreground">{i.quantity} × {thb(i.unitPriceSatang)}</p></div><span className="shrink-0 text-sm font-medium">{thb(i.subtotalSatang)}</span></div>)}</div>
       <div className="border-t px-4 py-3"><p className="flex items-start gap-2 break-words text-xs text-muted-foreground"><Truck className="size-4 shrink-0 text-brand" aria-hidden/><span>{tr("ขนส่งที่ลูกค้าเลือก","Buyer-selected delivery","ဝယ်သူ ရွေးထားသော ပို့ဆောင်မှု")}: {o.carrierName} · {o.serviceName}</span></p><dl className="mt-3 space-y-1 text-sm"><div className="flex justify-between gap-2"><dt>{tr("ค่าจัดส่ง","Delivery","ပို့ဆောင်ခ")}</dt><dd>{thb(o.shippingSatang)}</dd></div><div className="flex justify-between gap-2"><dt>{tr("ส่วนลด","Discount","လျှော့စျေး")}</dt><dd>{thb(o.discountSatang)}</dd></div><div className="flex justify-between gap-2 font-semibold"><dt>{tr("ยอดชำระทดสอบ","Test payment total","စမ်းသပ်ငွေပေးချေမှု စုစုပေါင်း")}</dt><dd>{thb(o.totalSatang)}</dd></div></dl></div>

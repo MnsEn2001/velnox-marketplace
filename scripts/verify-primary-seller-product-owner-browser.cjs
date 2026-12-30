@@ -36,8 +36,13 @@ try{for(const width of [320,390,768,1440]){
  const review=page.getByRole("button",{name:/^ส่งตรวจสอบ$|^Submit review$/}).filter({visible:true}).first();await review.click();
  swapBeforeWrite=true;result=page.waitForResponse(r=>r.url().endsWith("/submit-review"));await dialog.getByRole("button",{name:/ยืนยันส่งตรวจสอบ|Confirm submission/}).click();assert.equal((await result).status(),404);
  assert.equal(rejected,1);assert.equal(writes,1);assert.equal(product.status,"draft");
- active=shop;result=page.waitForResponse(r=>r.url().endsWith("/submit-review"));await dialog.getByRole("button",{name:/ยืนยันส่งตรวจสอบ|Confirm submission/}).click();assert.equal((await result).status(),200);await dialog.waitFor({state:"hidden"});assert.equal(product.status,"pending_review");assert.equal(writes,2);
+ // A rejected write under a changed shop discards the stale dialog/catalog. The
+ // seller must deliberately reload the original scope before another operation.
+ await page.locator("main").getByRole("alert").filter({hasText:/บัญชีร้านค้าเปลี่ยนหรือยืนยันสิทธิ์ไม่ได้หลังส่งคำขอ|Shop session changed or could not be verified after/}).waitFor();
+ await dialog.waitFor({state:"hidden"});assert.equal(await page.getByText("Fixture product",{exact:true}).count(),0);
+ active=shop;await page.getByRole("button",{name:/รีเฟรชข้อมูล|Refresh data/}).click();await review.waitFor();await review.click();
+ result=page.waitForResponse(r=>r.url().endsWith("/submit-review"));await dialog.getByRole("button",{name:/ยืนยันส่งตรวจสอบ|Confirm submission/}).click();assert.equal((await result).status(),200);await dialog.waitFor({state:"hidden"});assert.equal(product.status,"pending_review");assert.equal(writes,2);
  assert.equal(errors.length,0,JSON.stringify(errors));assert(await page.locator("html").evaluate(e=>e.scrollWidth<=e.clientWidth+1));
- console.log("PASS seller product owner browser "+width+": normal stock, wrong-shop review blocked, expected shop review only pending");
+ console.log("PASS seller product owner browser "+width+": normal stock, wrong-shop review blocked and stale modal discarded, deliberate reload then expected pending review");
  await ctx.close();
 }}finally{await browser.close()}})().catch(e=>{console.error(e);process.exitCode=1});

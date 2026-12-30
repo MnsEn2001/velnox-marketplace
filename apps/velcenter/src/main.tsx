@@ -10,24 +10,51 @@ import {
 } from "@velnox/shared/lib/app-shell";
 import { siteBasename } from "@velnox/shared/lib/sites";
 import { IdentityMerge } from "@velnox/shared/lib/track";
-import { lazy, useState } from "react";
+import { lazy, useLayoutEffect, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { BrowserRouter, Route, Routes } from "react-router";
 import "../../../packages/shared/src/index.css";
 import { initMonitoring } from "@velnox/shared/lib/monitoring";
 
-initMonitoring();
+// Capture canonical owner-invitation entry links before optional monitoring,
+// router or lazy page code can inspect the fragment. The same applies when a
+// user opens another invitation in the already-open /auth tab.
+function takeOwnerInvite():string|null{
+  if(import.meta.env.VITE_PORTAL_QA_AUTH!=="1"||window.location.origin!=="https://velcenter.pages.dev"||
+     !/^\/auth\/?$/.test(window.location.pathname)||!/^#owner-invite(?:=|$)/.test(window.location.hash))return null;
+  const value=window.location.hash.slice("#owner-invite=".length);
+  window.history.replaceState(window.history.state,"",window.location.pathname+window.location.search);
+  return value;
+}
+let initialOwnerInvite:string|null=takeOwnerInvite();
+const inviteListeners=new Set<(value:string)=>void>();
+window.addEventListener("hashchange",()=>{
+  const invite=takeOwnerInvite();if(invite===null)return;
+  if(inviteListeners.size)for(const listener of inviteListeners)listener(invite);
+  else initialOwnerInvite=invite;
+});
+if(initialOwnerInvite===null)initMonitoring();
 
 const Center = lazy(() => import("@/pages/Center"));
 const SharedAuthPage = lazy(() => import("@velnox/shared/pages/Auth"));
 const CenterPortal = lazy(() => import("@/pages/CenterPortal"));
+const CenterOwnerEnrollment = lazy(() => import("@velnox/shared/pages/CenterOwnerEnrollment"));
 
 function AuthPage() {
-  // Preserve the existing one-use enrollment form (which strips the token
-  // from the hash itself), and the legacy/noncanonical deployment path.
+  // A malformed invitation still reaches the explicit invalid-invite state,
+  // never silently substitutes a staff login. Clear the bootstrap value only
+  // after the lazy screen commits; React may restart an interrupted render.
   const canonical = import.meta.env.VITE_PORTAL_QA_AUTH === "1" && window.location.origin === "https://velcenter.pages.dev";
-  const [ownerEnrollment] = useState(() => /^#owner-invite=[a-f0-9]{64}$/.test(window.location.hash));
-  return canonical && !ownerEnrollment ? <CenterPortal /> : <SharedAuthPage />;
+  const [ownerEnrollment,setOwnerEnrollment] = useState(() => initialOwnerInvite);
+  useLayoutEffect(()=>{
+    // A new fragment might arrive while the initial lazy screen suspends.
+    if(initialOwnerInvite!==null){setOwnerEnrollment(initialOwnerInvite);initialOwnerInvite=null;}
+    const listener=(value:string)=>setOwnerEnrollment(value);
+    inviteListeners.add(listener);
+    return()=>{inviteListeners.delete(listener);};
+  },[]);
+  if(canonical&&ownerEnrollment!==null)return <CenterOwnerEnrollment key={ownerEnrollment} token={ownerEnrollment}/>;
+  return canonical ? <CenterPortal /> : <SharedAuthPage />;
 }
 const NotFound = lazy(() => import("@velnox/shared/pages/NotFound"));
 

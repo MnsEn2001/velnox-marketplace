@@ -3,6 +3,7 @@ import { Input } from "@velnox/shared/components/ui/input";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle, DialogTrigger } from "@velnox/shared/components/ui/dialog";
 import { Logo } from "@velnox/shared/components/Logo";
 import { useLanguage, SUPPORTED_LANGUAGES, type Language } from "@velnox/shared/lib/i18n";
+import { pastedCenterTotp } from "@velnox/shared/lib/center-auth-ui";
 import CenterQaOverviewPanel, { canViewCenterQaOverview } from "@velnox/shared/pages/CenterQaOverview";
 import CenterQaProductReview from "@velnox/shared/pages/CenterQaProductReview";
 import CenterPrimaryCarrierTariffs from "@velnox/shared/pages/CenterPrimaryCarrierTariffs";
@@ -13,7 +14,7 @@ import {
   CircleHelp, ClipboardList, Eye, EyeOff, Globe, LifeBuoy, Loader2, Lock,
   LogOut, PackageCheck, Search, ShieldCheck, Truck, UserRound,
 } from "lucide-react";
-import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
+import { useCallback, useEffect, useRef, useState, type FormEvent, type ClipboardEvent } from "react";
 import { useSearchParams } from "react-router";
 import "./center-portal.css";
 
@@ -21,6 +22,11 @@ const ORIGIN = "https://velcenter.pages.dev";
 const ROLES = ["admin", "owner", "staff", "center_admin", "center_staff", "center_superadmin"] as const;
 type Role = typeof ROLES[number];
 type Actor = { id: string; name: string; email: string; role: Role };
+type PendingLogin = { email: string; issued?: Actor };
+function sameLoginActor(actor:Actor,pending:PendingLogin){
+  return actor.email.trim().toLowerCase()===pending.email&&(!pending.issued||
+    actor.id===pending.issued.id&&actor.role===pending.issued.role&&actor.email===pending.issued.email);
+}
 type Status = {
   ready: boolean;
   primary: boolean;
@@ -163,11 +169,13 @@ export default function CenterPortal() {
   const [error, setError] = useState("");
   const [overviewRevision, setOverviewRevision] = useState(0);
   const [sessionNotice,setSessionNotice] = useState<"expired"|"signedOut"|null>(null);
+  const [pendingLogin,setPendingLogin] = useState<PendingLogin|null>(null);
+  const loginPassword=useRef<HTMLInputElement>(null);
   const inFlight = useRef(false);
   const [params, setParams] = useSearchParams();
   const unavailable = tr("ระบบเข้าสู่ระบบ VelCenter ยังไม่พร้อม กรุณาลองใหม่หรือติดต่อผู้ดูแลระบบ", "VelCenter sign-in is temporarily unavailable. Try again or contact your administrator.");
   const clearActor = useCallback(() => {
-    setActor(null); setPassword(""); setTotp("");
+    setActor(null); setPassword(""); setTotp("");setShowPassword(false);setPendingLogin(null);
     setError("");
   }, []);
   const expired = useCallback(() => {
@@ -255,26 +263,72 @@ export default function CenterPortal() {
   function errorText(response: { status: number; code?: string }) {
     if (response.status === 429 || response.code === "RATE_LIMITED") return t("auth.rateLimited");
     if (response.status === 400 || response.status === 415) return tr("ข้อมูลเข้าสู่ระบบไม่ถูกต้อง", "Invalid sign-in details.");
-    if (response.status === 401) return tr("อีเมล รหัสผ่าน หรือรหัสยืนยันไม่ถูกต้อง", "Email, password or verification code is incorrect.");
-    if (response.status === 403) return tr("ไม่สามารถยืนยันการเข้าถึงได้", "Access verification failed.");
+    if (response.status === 401||response.status === 403) return tr("ไม่สามารถยืนยันบัญชีได้ ตรวจอีเมล รหัสผ่าน และรหัส Authenticator 6 หลักปัจจุบัน","Could not verify sign-in. Check the email, password and current six-digit authenticator code.");
     return unavailable;
   }
 
   const valid = email.trim().length > 0 && password.length >= 8 && password.length <= 128 && /^\d{6}$/.test(totp);
+  const unconfirmed=tr("ผลการเข้าสู่ระบบยังไม่ยืนยัน ตรวจสถานะเซสชันก่อนส่งรหัสใหม่","Sign-in result is not confirmed. Check the session before submitting a new code.");
+  function holdLogin(pending:PendingLogin){
+    setPendingLogin(pending);setError(unconfirmed);
+  }
+  function finishLogin(confirmed:Actor) {
+    setActor(confirmed);setSessionNotice(null);setPendingLogin(null);setError("");
+  }
+  function freshLogin() {
+    setPendingLogin(null);setPassword("");setTotp("");setShowPassword(false);
+    setError(tr("กรอกรหัสผ่านและรหัส Authenticator ใหม่เพื่อเข้าสู่ระบบ","Enter your password and a fresh authenticator code to sign in."));
+    requestAnimationFrame(()=>loginPassword.current?.focus({preventScroll:true}));
+  }
   async function login(e: FormEvent) {
     e.preventDefault();
-    if (!status.ready || !valid || inFlight.current || actor) return;
+    if (!status.ready || !valid || inFlight.current || actor || pendingLogin) return;
+    const expected:PendingLogin={email:email.trim().toLowerCase()};
     inFlight.current=true;setBusy(true);setError("");
     try {
-      const r=await centerRequest("login",{email:email.trim().toLowerCase(),password,totp});
-      if (!r.ok) { setError(errorText(r)); return; }
-      // The HTTP-only cookie has to resolve to a current MFA-qualified actor.
+      const r=await centerRequest("login",{email:expected.email,password,totp});
+      if (!r.ok) {
+        // A network/service failure or a malformed 2xx can occur after the
+        // server created the cookie and consumed the MFA code. Never repeat
+        // that login automatically or imply the previous write failed.
+        if(r.status>=500||r.status>=200&&r.status<300)holdLogin(expected);
+        else setError(errorText(r));
+        return;
+      }
+      const issued=parseActor(r.data);
+      if(issued)expected.issued=issued;
+      if(!issued||!sameLoginActor(issued,expected)){holdLogin(expected);return;}
+      // Bind the host-only cookie readback to the actor returned by this
+      // particular login, as well as to the email the operator submitted.
       const me=await centerRequest("me");
       const confirmed=me.ok?parseActor(me.data):null;
-      if (!confirmed) {setError(unavailable);return;}
-      setActor(confirmed);setSessionNotice(null);
-    } catch {setError(unavailable);}
-    finally {setPassword("");setTotp("");setBusy(false);inFlight.current=false;}
+      if (!confirmed||!sameLoginActor(confirmed,expected)) {holdLogin(expected);return;}
+      finishLogin(confirmed);
+    } catch {holdLogin(expected);}
+    finally {setPassword("");setTotp("");setShowPassword(false);setBusy(false);inFlight.current=false;}
+  }
+  async function checkPendingLogin(){
+    if(!pendingLogin||actor||inFlight.current)return;
+    const expected=pendingLogin;
+    inFlight.current=true;setBusy(true);setError("");
+    try{
+      const me=await centerRequest("me");
+      if(me.status===401||me.status===403){freshLogin();return;}
+      const confirmed=me.ok?parseActor(me.data):null;
+      if(confirmed&&sameLoginActor(confirmed,expected)){finishLogin(confirmed);return;}
+      if(confirmed){
+        // Another tab may have changed the signed-in staff account. Do not
+        // display that account's data under the submitted identity.
+        setPendingLogin(null);
+        setError(tr("เซสชันไม่ตรงกับบัญชีที่พยายามเข้าสู่ระบบ กรุณาเข้าสู่ระบบใหม่ด้วยบัญชีที่ถูกต้อง","The current session does not match the account submitted. Sign in again with the correct account."));
+      }else setError(unconfirmed);
+    }catch{setError(unconfirmed);}
+    finally{setBusy(false);inFlight.current=false;}
+  }
+  function pasteOtp(e:ClipboardEvent<HTMLInputElement>){
+    e.preventDefault();const value=pastedCenterTotp(e.clipboardData.getData("text"));
+    if(value===null){setTotp("");setError(tr("กรุณาวางรหัส 6 หลักจาก Authenticator เท่านั้น","Paste exactly six authenticator digits."));return;}
+    setTotp(value);setError("");
   }
   async function logout() {
     if (inFlight.current) return;
@@ -319,16 +373,29 @@ export default function CenterPortal() {
             <form className="grid gap-4" onSubmit={login}>
               {sessionNotice&&<p role="status" className="rounded-squircle border bg-slate-50 p-3 text-sm text-slate-700">{sessionNotice==="expired"?tr("เซสชันหมดอายุหรือสิทธิ์เปลี่ยนแปลง กรุณาเข้าสู่ระบบอีกครั้ง","Your session ended or access changed. Sign in again."):tr("ออกจากระบบแล้ว","Signed out.")}</p>}
               {!status.ready&&<div role="status" className="rounded-squircle border bg-slate-50 p-3 text-sm">{unavailable}<Button type="button" variant="outline" className="mt-3 min-h-11 w-full rounded-squircle" onClick={()=>setReload(n=>n+1)}>{tr("ลองใหม่","Try again")}</Button></div>}
-              <label className="grid gap-1.5 text-sm font-medium">{tr("อีเมล","Email")}<Input type="email" aria-label={tr("อีเมล","Email")} autoComplete="username" required disabled={!status.ready||busy} value={email} onChange={e=>setEmail(e.target.value)} className="min-h-11 rounded-squircle"/></label>
+              {pendingLogin&&<div className="grid gap-2 rounded-squircle border bg-amber-50 p-3 text-sm text-amber-900">
+                <p>{tr("หากเซสชันถูกสร้างแล้ว ไม่ต้องใช้รหัส 6 หลักซ้ำ","If a session was created, you do not need to reuse the six-digit code.")}</p>
+                <Button type="button" variant="outline" className="min-h-11 h-auto whitespace-normal" disabled={busy} onClick={()=>void checkPendingLogin()}>{busy?<Loader2 className="size-4 animate-spin" aria-hidden/>:null}{tr("ตรวจสถานะการเข้าสู่ระบบ","Check sign-in status")}</Button>
+                <Button type="button" variant="ghost" className="min-h-11 h-auto whitespace-normal" disabled={busy} onClick={freshLogin}>{tr("ใช้รหัสใหม่เพื่อเข้าสู่ระบบ","Use a fresh code to sign in")}</Button>
+              </div>}
+              <label className="grid gap-1.5 text-sm font-medium">{tr("อีเมล","Email")}<Input type="email" aria-label={tr("อีเมล","Email")} autoComplete="username" required disabled={!status.ready||busy||!!pendingLogin} value={email} onChange={e=>setEmail(e.target.value)} className="min-h-11 rounded-squircle"/></label>
               <label className="grid gap-1.5 text-sm font-medium">{tr("รหัสผ่าน","Password")}
-                <span className="relative"><Input type={showPassword?"text":"password"} aria-label={tr("รหัสผ่าน","Password")} autoComplete="current-password" required minLength={8} maxLength={128} disabled={!status.ready||busy} value={password} onChange={e=>setPassword(e.target.value)} className="min-h-11 rounded-squircle pr-12"/>
-                <button type="button" className="absolute inset-y-0 right-0 flex w-11 items-center justify-center text-slate-500" disabled={!status.ready||busy} aria-label={tr("แสดงหรือซ่อนรหัสผ่าน","Show or hide password")} aria-pressed={showPassword} onClick={()=>setShowPassword(v=>!v)}>{showPassword?<EyeOff className="size-4"/>:<Eye className="size-4"/>}</button></span>
+                <span className="relative"><Input ref={loginPassword} type={showPassword?"text":"password"} aria-label={tr("รหัสผ่าน","Password")} autoComplete="current-password" required minLength={8} maxLength={128} disabled={!status.ready||busy||!!pendingLogin} value={password} onChange={e=>setPassword(e.target.value)} className="min-h-11 rounded-squircle pr-12"/>
+                <button type="button" className="absolute inset-y-0 right-0 flex w-11 items-center justify-center text-slate-500" disabled={!status.ready||busy||!!pendingLogin} aria-label={tr("แสดงหรือซ่อนรหัสผ่าน","Show or hide password")} aria-pressed={showPassword} onClick={()=>setShowPassword(v=>!v)}>{showPassword?<EyeOff className="size-4"/>:<Eye className="size-4"/>}</button></span>
               </label>
-              <label className="grid gap-1.5 text-sm font-medium">{tr("รหัสแอปยืนยันตัวตน 6 หลัก","Six-digit authenticator code")}<Input type="text" inputMode="numeric" pattern="[0-9]{6}" maxLength={6} autoComplete="one-time-code" aria-label={tr("รหัสแอปยืนยันตัวตน 6 หลัก","Six-digit authenticator code")} required disabled={!status.ready||busy} value={totp} onChange={e=>setTotp(e.target.value.replace(/\D/g,""))} className="min-h-11 rounded-squircle tracking-[.25em]"/>
+              <label className="grid gap-1.5 text-sm font-medium">{tr("รหัสแอปยืนยันตัวตน 6 หลัก","Six-digit authenticator code")}<Input type="text" inputMode="numeric" pattern="[0-9]{6}" maxLength={6} autoComplete="one-time-code" aria-label={tr("รหัสแอปยืนยันตัวตน 6 หลัก","Six-digit authenticator code")} required disabled={!status.ready||busy||!!pendingLogin} value={totp} onChange={e=>setTotp(e.target.value.replace(/\D/g,""))} onPaste={pasteOtp} className="min-h-11 rounded-squircle tracking-[.25em]"/>
                 <span className="font-normal text-xs leading-5 text-slate-500">{tr("กรอกรหัสปัจจุบันจากบัญชี VelCenter ในแอป Authenticator ของคุณ","Enter the current code for your VelCenter account in your authenticator app.")}</span>
               </label>
+              <details className="rounded-squircle border bg-white px-3 py-1">
+                <summary className="min-h-11 flex cursor-pointer items-center justify-between gap-2 text-sm font-medium">{tr("มีปัญหากับรหัส Authenticator?","Authenticator code not working?")}<ChevronDown className="size-4 shrink-0" aria-hidden/></summary>
+                <ul className="list-disc space-y-1 pb-3 pl-4 text-xs leading-5 text-muted-foreground">
+                  <li>{tr("เลือกบัญชี VelCenter เดิมในแอป Authenticator และใช้คีย์/อัลกอริทึมที่ตั้งไว้ตอนสร้างบัญชี","Choose the existing VelCenter entry with the key and algorithm used at setup.")}</li>
+                  <li>{tr("เปิดวันที่และเวลาอัตโนมัติบนโทรศัพท์ แล้วรอรหัส 6 หลักชุดใหม่ก่อนลอง","Enable automatic date and time, then wait for a fresh six-digit code.")}</li>
+                  <li>{tr("หากทำโทรศัพท์หรือคีย์หาย ให้ติดต่อผู้ดูแลบัญชี ไม่ต้องส่งรหัสหรือคีย์ให้ผู้อื่น","If you lost your phone or key, contact your account administrator. Never share codes or keys.")}</li>
+                </ul>
+              </details>
               {error&&<p role="alert" className="rounded-squircle bg-red-50 p-3 text-sm text-red-700">{error}</p>}
-              <Button type="submit" disabled={!status.ready||busy||!valid} className="min-h-11 rounded-squircle bg-primary text-white">{busy?<Loader2 className="size-4 animate-spin"/>:<Lock className="size-4"/>}{tr("เข้าสู่ระบบ","Sign in")}</Button>
+              <Button type="submit" disabled={!status.ready||busy||!!pendingLogin||!valid} className="min-h-11 rounded-squircle bg-primary text-white">{busy?<Loader2 className="size-4 animate-spin"/>:<Lock className="size-4"/>}{tr("เข้าสู่ระบบ","Sign in")}</Button>
             </form>}
         </div>
       </div>
