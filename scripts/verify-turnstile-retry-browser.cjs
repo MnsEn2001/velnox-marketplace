@@ -30,7 +30,7 @@ reset(id){const w=window.__widgets[Number(id.split("-")[1])];if(w)w.response=nul
  const page=await ctx.newPage();await page.goto("https://velshop.pages.dev/auth");
  const consent=page.getByRole("button",{name:/ปฏิเสธที่ไม่จำเป็น|Reject non-essential/i});if(await consent.count())await consent.click();
  const widget=page.getByTestId("turnstile-widget");
- const retry=page.getByRole("button",{name:/ลองอีกครั้ง|ลองใหม่|Retry/}).first();
+ const retry=widget.locator("xpath=..").getByRole("button",{name:/ลองอีกครั้ง|ลองใหม่|Retry/});
  const login=page.getByRole("button",{name:"เข้าสู่ระบบ",exact:true});
  await retry.waitFor({timeout:20000}); assert(await login.isDisabled()); assert.equal(requests,1);
  await retry.click();await widget.getByText("Fixture challenge password_login").waitFor();

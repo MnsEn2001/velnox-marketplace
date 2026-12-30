@@ -14,7 +14,7 @@ const {chromium}=require(process.env.PLAYWRIGHT_MODULE);
  return route.fulfill({body:await fs.readFile(f),contentType:({".html":"text/html",".js":"application/javascript",".css":"text/css"})[path.extname(f)]||"application/octet-stream"});});
  const p=await ctx.newPage();await p.goto("https://velseller.pages.dev/auth?marketplace=1");
  const c=p.getByRole("button",{name:/ปฏิเสธที่ไม่จำเป็น|Reject non-essential/i});if(await c.count())await c.click();
- const retry=p.getByRole("button",{name:/ลองอีกครั้ง|ลองใหม่|Retry/}).first();await retry.waitFor({timeout:20000});
+ const retry=p.getByTestId("turnstile-widget").locator("xpath=..").getByRole("button",{name:/ลองอีกครั้ง|ลองใหม่|Retry/});await retry.waitFor({timeout:20000});
  await p.getByRole("textbox",{name:"อีเมล"}).fill("seller-fixture@example.invalid");
  await p.getByLabel("รหัสผ่าน",{exact:true}).fill("Fixture123456");
  const submit=p.getByRole("button",{name:"เข้าสู่ระบบ",exact:true});assert(await submit.isDisabled());
