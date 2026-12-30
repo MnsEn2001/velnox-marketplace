@@ -36,15 +36,22 @@ async function googleSubject(raw:string,config:SocialConfig,nonce:string,request
  if(keys?.length!==1)throw denied();
  const key=await crypto.subtle.importKey("jwk",keys[0]!,{name:"RSASSA-PKCS1-v1_5",hash:"SHA-256"},false,["verify"]);
  if(!await crypto.subtle.verify("RSASSA-PKCS1-v1_5",key,decode(s),enc.encode(h+"."+p)))throw denied();
- return claimsSubject(claims,config,nonce,now);
+ const subject=claimsSubject(claims,config,nonce,now);
+ // Google email is used only for a new registration, never for account lookup.
+ // Retain Velnox's independent email-verification/payment readiness gates.
+ const email=typeof claims.email==="string"?claims.email.trim().toLowerCase():"";
+ const verified=claims.email_verified===true&&email.length<=254&&/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)&&!/[\u0000-\u001f\u007f]/.test(email);
+ const display=typeof claims.name==="string"?claims.name.replace(/[\u0000-\u001f\u007f]/g,"").trim().slice(0,100):"";
+ return {subject,registration:verified?{email,name:display||email.split("@")[0]!.slice(0,100)}:undefined};
 }
 export async function socialAuthorizationUrl(config:SocialConfig,state:string,nonce:string,verifier:string){
  if(![state,nonce,verifier].every(x=>noncePattern.test(x)))throw denied();
- const q=new URLSearchParams({client_id:config.clientId,redirect_uri:config.redirectUri,response_type:"code",scope:"openid profile",state,nonce,code_challenge:await socialChallenge(verifier),code_challenge_method:"S256"});
+ const q=new URLSearchParams({client_id:config.clientId,redirect_uri:config.redirectUri,response_type:"code",scope:config.provider==="google"?"openid email profile":"openid profile",state,nonce,code_challenge:await socialChallenge(verifier),code_challenge_method:"S256"});
  if(config.provider==="google")q.set("prompt","select_account");
  return (config.provider==="google"?"https://accounts.google.com/o/oauth2/v2/auth?":"https://access.line.me/oauth2/v2.1/authorize?")+q.toString();
 }
-export async function exchangePrimarySocial(config:SocialConfig,code:string,proof:{nonce:string;verifier:string},request:typeof fetch=fetch,now=Date.now()){
+export type SocialIdentity={provider:SocialProvider;subject:string;registration?:{email:string;name:string}};
+export async function exchangePrimarySocial(config:SocialConfig,code:string,proof:{nonce:string;verifier:string},request:typeof fetch=fetch,now=Date.now()):Promise<SocialIdentity>{
  try{
   if(!code||code.length>2048||!noncePattern.test(proof.nonce)||!noncePattern.test(proof.verifier))throw denied();
   const url=config.provider==="google"?"https://oauth2.googleapis.com/token":"https://api.line.me/oauth2/v2.1/token";
@@ -53,7 +60,7 @@ export async function exchangePrimarySocial(config:SocialConfig,code:string,proo
   if(!res.ok)throw denied();
   const raw=((await res.json()) as {id_token?:unknown}).id_token;
   if(typeof raw!=="string"||!raw||raw.length>16000)throw denied();
-  if(config.provider==="google")return {provider:config.provider,subject:await googleSubject(raw,config,proof.nonce,request,now)};
+  if(config.provider==="google")return {provider:config.provider,...await googleSubject(raw,config,proof.nonce,request,now)};
   // LINE verifies the signature and token claims at its own endpoint. No profile
   // data from the app/browser is trusted, and no email scope is required for linking.
   const verified=await request("https://api.line.me/oauth2/v2.1/verify",{method:"POST",redirect:"error",signal:AbortSignal.timeout(8000),

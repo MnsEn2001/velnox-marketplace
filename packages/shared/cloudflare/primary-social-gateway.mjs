@@ -44,7 +44,7 @@ export async function primarySocialGateway({request,env}){
    const dest=new URL(r.headers.get("Location")??"",u.origin);
    const outcome=dest.searchParams.get("social");
    if(dest.origin!==u.origin||dest.pathname!=="/auth"||dest.hash||dest.username||dest.password||
-     !["signed-in","linked","conflict","not-linked","cancelled","failed"].includes(outcome)||dest.search!==("?social="+outcome+(site.surface==="seller-web"?"&account=1":""))||
+     !["signed-in","linked","conflict","not-linked","cancelled","failed","email-unavailable","needs-shop"].includes(outcome)||dest.search!==("?social="+outcome+(site.surface==="seller-web"?"&account=1":""))||
      stateSet.length!==1||!stateSet[0].endsWith("Max-Age=0")||sessionSet.length!==(outcome==="signed-in"?1:0))return fail(503,"UNAVAILABLE");
    out.set("Location",dest.toString());for(const v of sets)out.append("Set-Cookie",v);
    return new Response(null,{status:303,headers:out});

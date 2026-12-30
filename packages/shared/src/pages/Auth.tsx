@@ -180,6 +180,9 @@ function Auth() {
       .catch(()=>{}).finally(()=>{clearTimeout(timer);if(!controller.signal.aborted)setProvisionalSessionLoading(false);});
     return ()=>{clearTimeout(timer);controller.abort();};
   },[provisional]);
+  useEffect(()=>{
+    if(provisionalSession?.accountType==="marketplace"&&searchParams.get("social")==="signed-in")window.location.replace("/");
+  },[provisionalSession,searchParams]);
   async function logoutProvisional(){
     setSubmitting(true);setError(null);
     try {
@@ -224,6 +227,7 @@ function Auth() {
 
   const [mode, setMode] = useState<"login" | "register">(()=>currentSite()!=="velcenter"&&searchParams.get("mode")==="register"?"register":"login");
   const [googleIntent,setGoogleIntent]=useState(false);
+  const [primarySocialIntent,setPrimarySocialIntent]=useState(false);
   const [error, setError] = useState<string | null>(null);
   const [readiness, setReadiness] = useState(unavailableAuth);
   const [readinessLoading, setReadinessLoading] = useState(true);
@@ -279,7 +283,7 @@ function Auth() {
   const googleReady=qaPilot&&currentSite()==="velshop"&&firstPartyAuth&&readiness.qaGoogleLogin===true;
   const passwordChallengeRequired = provisional || !(qaPasswordSignup && readiness.qaPasswordTurnstileRequired === false);
   const challengeAction = googleReady&&googleIntent ? "google_start" : mode === "login" ? "password_login" : directSignup ? "password_register" : verificationSent ? "email_signup_complete" : "email_signup_start";
-  const turnstile = useTurnstile({ action: challengeAction, enabled: (modeAvailable&&passwordChallengeRequired)||(googleReady&&googleIntent) });
+  const turnstile = useTurnstile({ action: challengeAction, enabled: !primarySocialIntent&&!provisionalSession&&((modeAvailable&&passwordChallengeRequired)||(googleReady&&googleIntent)), appearance: provisional ? "interaction-only" : "always" });
   const turnstileRef = turnstile.containerRef;
   const turnstileReady = turnstile.ready;
 
@@ -499,7 +503,7 @@ function Auth() {
 
   const handleEmailPasswordLogin = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (googleIntent) return;
+    if (googleIntent || primarySocialIntent) return;
     if (provisional ? !provisionalEnabled : !firstPartyAuth || !readiness.passwordLogin) { setError(t("auth.serviceUnavailable")); return; }
     // Double-submit guard (a second Enter press while in flight).
     if (passwordSubmitRef.current || submitting || signingIn || memberLoading) return;
@@ -565,7 +569,7 @@ function Auth() {
 
   const handleEmailPasswordRegister = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (passwordSubmitRef.current || submitting || signingIn || memberLoading || googleIntent) return;
+    if (passwordSubmitRef.current || submitting || signingIn || memberLoading || googleIntent || primarySocialIntent) return;
     if (provisional ? !provisionalEnabled : !firstPartyAuth || (!readiness.verifiedSignup&&!qaPasswordSignup)) { setError(t("auth.serviceUnavailable")); return; }
     const token = passwordChallengeRequired ? resolveTurnstileToken() : "";
     if (passwordChallengeRequired && !token) { requireTurnstile(setError); return; }
@@ -617,7 +621,7 @@ function Auth() {
   const busy = signingIn || memberLoading || submitting;
   /** VelCenter is staff-only: no Google, no self-registration. */
   const passwordsMatch = password.length > 0 && password === confirmPassword;
-  const submitDisabled = busy || googleIntent || !modeAvailable || readinessLoading || !challengePassed;
+  const submitDisabled = busy || googleIntent || primarySocialIntent || !modeAvailable || readinessLoading || !challengePassed;
 
   // No login-form flash (spec §92–§97, §99–§100): while the session is still
   // loading — or right after authentication resolved but before the redirect
@@ -780,6 +784,7 @@ function Auth() {
                 <button
                   role="tab"
                   aria-selected={mode === "login"}
+                  disabled={primarySocialIntent||busy}
                   onClick={() => { setProvisionalNotice(false); setGoogleIntent(false); setMode("login"); setError(null); setRegistrationNotice(null); setVerificationSent(false); setVerificationCode(""); }}
                   className={`flex-1 min-h-11 rounded-squircle-sm py-1.5 text-sm font-medium transition-colors ${
                     mode === "login" ? "bg-white text-slate-900 shadow-sm" : "text-slate-500 hover:text-slate-700"
@@ -790,6 +795,7 @@ function Auth() {
                 <button
                   role="tab"
                   aria-selected={mode === "register"}
+                  disabled={primarySocialIntent||busy}
                   onClick={() => { setProvisionalNotice(false); setGoogleIntent(false); setMode("register"); setError(null); setRegistrationNotice(null); }}
                   className={`flex-1 min-h-11 rounded-squircle-sm py-1.5 text-sm font-medium transition-colors ${
                     mode === "register" ? "bg-white text-slate-900 shadow-sm" : "text-slate-500 hover:text-slate-700"
@@ -800,7 +806,8 @@ function Auth() {
               </div>
             )}
 
-            {provisional&&primaryMarketplace?<PrimarySocialButtons/>:<><div className="grid grid-cols-1 gap-2">
+            {provisional&&primaryMarketplace&&searchParams.get("social")==="signed-in"&&!provisionalSession&&<p role="alert" className="text-sm text-red-700">{lang==="th"?"ไม่สามารถยืนยันเซสชันหลังกลับจาก Google กรุณาลองใหม่":"Could not confirm the session after returning from Google. Try again."}</p>}
+            {provisional&&primaryMarketplace?<PrimarySocialButtons onIntentChange={setPrimarySocialIntent} disabled={busy}/>:<><div className="grid grid-cols-1 gap-2">
               <Button
                 type="button"
                 variant="outline"
@@ -878,7 +885,7 @@ function Auth() {
                   {passwordToggle(showPassword, () => setShowPassword(!showPassword), showPassword ? t("auth.hidePassword") : t("auth.showPassword"))}
                 </div>
 
-                {((modeAvailable&&passwordChallengeRequired)||(googleReady&&googleIntent)) && turnstileBlock}
+                {!primarySocialIntent&&((modeAvailable&&passwordChallengeRequired)||(googleReady&&googleIntent)) && turnstileBlock}
 
                 {memberError && errorBox(memberError)}
 
@@ -912,13 +919,13 @@ function Auth() {
                   className="min-h-11 w-full rounded-squircle border border-slate-200 bg-white px-3 text-sm placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-brand/40"
                   autoComplete="email"
                   required
-                  disabled={busy || !modeAvailable}
+                  disabled={busy || primarySocialIntent || !modeAvailable}
                 />
 
                 {mode === "register" && (verificationSent||directSignup) && (
                   <>
-                    <Input value={displayName} onChange={e=>setDisplayName(e.target.value)} placeholder={t("auth.displayName")} aria-label={t("auth.displayName")} required maxLength={100} autoComplete="name" disabled={busy || !modeAvailable}/>
-                    {!directSignup&&<><Input value={verificationCode} onChange={e=>setVerificationCode(e.target.value)} placeholder={t("auth.verificationCode")} aria-label={t("auth.verificationCode")} required minLength={64} maxLength={64} autoComplete="one-time-code" disabled={busy || !modeAvailable}/>
+                    <Input value={displayName} onChange={e=>setDisplayName(e.target.value)} placeholder={t("auth.displayName")} aria-label={t("auth.displayName")} required maxLength={100} autoComplete="name" disabled={busy || primarySocialIntent || !modeAvailable}/>
+                    {!directSignup&&<><Input value={verificationCode} onChange={e=>setVerificationCode(e.target.value)} placeholder={t("auth.verificationCode")} aria-label={t("auth.verificationCode")} required minLength={64} maxLength={64} autoComplete="one-time-code" disabled={busy || primarySocialIntent || !modeAvailable}/>
                     <button type="button" className="text-xs text-brand" onClick={()=>{setVerificationSent(false);setVerificationCode("");setRegistrationNotice(null);turnstile.consume();}} disabled={busy}>{t("auth.resendNow")}</button></>}
                   </>
                 )}
@@ -934,7 +941,7 @@ function Auth() {
                       className="min-h-11 w-full rounded-squircle border border-slate-200 bg-white pl-3 pr-12 text-base placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-brand/40"
                       autoComplete={mode === "login" ? "current-password" : "new-password"}
                       required
-                      disabled={busy || !modeAvailable}
+                      disabled={busy || primarySocialIntent || !modeAvailable}
                     />
                     {passwordToggle(showPassword, () => setShowPassword(!showPassword), showPassword ? t("auth.hidePassword") : t("auth.showPassword"))}
                   </div>
@@ -957,7 +964,7 @@ function Auth() {
                         className="min-h-11 w-full rounded-squircle border border-slate-200 bg-white pl-3 pr-12 text-base placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-brand/40"
                         autoComplete="new-password"
                         required
-                        disabled={busy || !modeAvailable}
+                        disabled={busy || primarySocialIntent || !modeAvailable}
                         aria-invalid={confirmPassword.length > 0 && !passwordsMatch}
                       />
                       {passwordToggle(showConfirmPassword, () => setShowConfirmPassword(!showConfirmPassword), showConfirmPassword ? t("auth.hidePassword") : t("auth.showPassword"))}
@@ -970,7 +977,7 @@ function Auth() {
                   </div>
                 )}
 
-                {((modeAvailable&&passwordChallengeRequired)||(googleReady&&googleIntent)) && turnstileBlock}
+                {!primarySocialIntent&&((modeAvailable&&passwordChallengeRequired)||(googleReady&&googleIntent)) && turnstileBlock}
 
                 {error && errorBox(error)}
 
@@ -1007,6 +1014,7 @@ function Auth() {
                   {mode === "login" ? t("auth.login.noAccount") : t("auth.register.already")}
                   <button
                     type="button"
+                    disabled={primarySocialIntent||busy}
                     onClick={() => { setProvisionalNotice(false); setMode(mode === "login" ? "register" : "login"); setError(null); setRegistrationNotice(null); setVerificationSent(false); setVerificationCode(""); }}
                     className="ml-1 font-medium text-brand hover:underline"
                   >

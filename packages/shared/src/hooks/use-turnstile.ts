@@ -68,6 +68,7 @@ interface TurnstileRenderOptions {
   /** Named form the challenge was solved for; the backend checks it. */
   action?: string;
   theme?: "light" | "dark" | "auto";
+  appearance?: "always" | "interaction-only";
   size?: "normal" | "compact" | "flexible";
   callback: (token: string) => void;
   "error-callback"?: (errorCode?: string) => boolean | void;
@@ -79,6 +80,8 @@ interface TurnstileRenderOptions {
 export interface UseTurnstileOptions {
   /** Only mount the challenge when the backend capability is ready. */
   enabled?: boolean;
+  /** Show the managed widget only when Cloudflare requires interaction. */
+  appearance?: "always" | "interaction-only";
   /**
    * Challenge action name. Must match the action the backend expects for this
    * form (`password_login`, `password_register`, `member_login`, `google_start`).
@@ -187,7 +190,7 @@ function releaseScript(): void {
 }
 
 export function useTurnstile(options: UseTurnstileOptions = {}): UseTurnstileResult {
-  const { action, enabled = true } = options;
+  const { action, enabled = true, appearance = "always" } = options;
   const key = enabled ? siteKey() : undefined;
 
   const [state, setState] = useState<TurnstileState>(key ? "loading" : "unavailable");
@@ -232,6 +235,7 @@ export function useTurnstile(options: UseTurnstileOptions = {}): UseTurnstileRes
         sitekey: key,
         ...(action ? { action } : {}),
         theme: "light",
+        appearance,
         // Standard/flexible requires at least 300px. Small auth cards use the official compact widget, not clipping or scaling the challenge.
         size: container.clientWidth < 300 ? "compact" : "flexible",
         callback: (nextToken: string) => {
@@ -279,7 +283,7 @@ export function useTurnstile(options: UseTurnstileOptions = {}): UseTurnstileRes
       setToken(null);
       setState("error");
     }
-  }, [action, key]);
+  }, [action, key, appearance]);
 
   // ── Mount / unmount ────────────────────────────────────────────────────
   useEffect(() => {

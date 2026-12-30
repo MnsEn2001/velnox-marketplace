@@ -6,7 +6,7 @@ const nonce="a".repeat(64),verifier="b".repeat(64),state="c".repeat(64),now=Date
 const google:SocialConfig={provider:"google",clientId:"1234-fixture.apps.googleusercontent.com",clientSecret:"fixture",redirectUri:"https://velshop.pages.dev/api/auth/provisional/social/google/callback"};
 const line:SocialConfig={provider:"line",clientId:"12345678",clientSecret:"fixture",redirectUri:"https://velshop.pages.dev/api/auth/provisional/social/line/callback"};
 const base={sub:"verified-subject",nonce,iat,exp:iat+600};
-test("authorization uses fixed provider, callback, PKCE, nonce and no unnecessary email scopes",async()=>{
+test("authorization uses fixed provider, callback, PKCE, nonce and Google-only verified email scope",async()=>{
  for(const config of [google,line]){
   const url=new URL(await socialAuthorizationUrl(config,state,nonce,verifier));
   expect(url.searchParams.get("redirect_uri")).toBe(config.redirectUri);
@@ -14,7 +14,7 @@ test("authorization uses fixed provider, callback, PKCE, nonce and no unnecessar
   expect(url.searchParams.get("nonce")).toBe(nonce);
   expect(url.searchParams.get("code_challenge_method")).toBe("S256");
   expect(url.searchParams.get("code_challenge")).not.toBe(verifier);
-  expect(url.searchParams.get("scope")).toBe("openid profile");
+  expect(url.searchParams.get("scope")).toBe(config.provider==="google"?"openid email profile":"openid profile");
   expect(url.searchParams.has("client_secret")).toBe(false);
  }
 });
@@ -34,7 +34,10 @@ test("Google accepts only signed, matching issuer/audience/nonce and fresh subje
   }) as typeof fetch;
   return exchangePrimarySocial(google,"code",{nonce,verifier},stub,now);
  }
- const token=await sign(claim);expect(await exchange(token)).toEqual({provider:"google",subject:base.sub});
+ const token=await sign(claim);expect(await exchange(token)).toMatchObject({provider:"google",subject:base.sub});
+ expect((await exchange(token)).registration).toBeUndefined();
+ expect((await exchange(await sign({...claim,email_verified:true,name:"New Fixture"}))).registration).toEqual({email:"arbitrary@example.invalid",name:"New Fixture"});
+ for(const change of [{email_verified:"true"},{email_verified:false},{email_verified:true,email:"bad address"}])expect((await exchange(await sign({...claim,...change}))).registration).toBeUndefined();
  for(const change of [{aud:"wrong"},{nonce:"wrong"},{iss:"wrong"},{exp:iat},{iat:iat-1000},{azp:"wrong"},{sub:""}])
   await expect(exchange(await sign({...claim,...change}))).rejects.toMatchObject({status:401});
  const [h,,s]=token.split(".");await expect(exchange(h+"."+enc({...claim,sub:"forged"})+"."+s)).rejects.toMatchObject({status:401});
@@ -74,7 +77,7 @@ test("Pages and Worker exchange through one-time browser-bound state, validate r
  const {primarySocialGateway}=await import("../../../packages/shared/cloudflare/primary-social-gateway.mjs");
  const {Hono}=await import("hono");
  const env={ENVIRONMENT:"production",AUTH_PRIMARY_MARKETPLACE_ENABLED:"1",AUTH_PROVISIONAL_SIGNUP_ENABLED:"1",AUTH_PRIMARY_SOCIAL_ENABLED:"1",AUTH_PROVISIONAL_DATABASE_URL:"postgres://unused.invalid/db",AUTH_RATE_LIMIT_KEY:"fixture-key".repeat(4),TURNSTILE_SECRET_KEY:"fixture-secret",PRIMARY_GOOGLE_CLIENT_ID:google.clientId,PRIMARY_GOOGLE_CLIENT_SECRET:google.clientSecret,PRIMARY_LINE_CHANNEL_ID:line.clientId,PRIMARY_LINE_CHANNEL_SECRET:line.clientSecret,AUTH_PROVISIONAL_KDF_MODE:"pgcrypto-bcrypt12",AUTH_PROVISIONAL_PASSWORD_PEPPER:"e".repeat(64)} as const;
- const saved=new Map<string,unknown[]>();let calls=0;
+ const saved=new Map<string,unknown[]>();let calls=0;let subject="linked-fixture",registration:{email:string;name:string}|undefined,signupResult="signed-in",registrations=0;
  const db={async query(sql:string,args:unknown[]=[]){
   if(sql.includes("has_function_privilege"))return {rows:[{ready:true}],rowCount:1};
   if(sql.includes("auth_rate_windows"))return {rows:[{subject_hash:args[1],hits:1},{subject_hash:args[2],hits:1}],rowCount:2};
@@ -84,10 +87,12 @@ test("Pages and Worker exchange through one-time browser-bound state, validate r
    if(!savedArgs||savedArgs.slice(0,4).some((x,i)=>x!==args[i]))return {rows:[],rowCount:0};
    saved.delete(String(args[0]));return {rows:[{verifier:savedArgs[5],nonce:savedArgs[6],link_digest:savedArgs[4]}],rowCount:1};
   }
-  if(sql.includes("social_issue(")){expect(args[1]).toBe("linked-fixture");return {rows:[{ok:true}],rowCount:1}}
+  if(sql.includes("social_issue(")){expect(args[1]).toBe(subject);return {rows:[{ok:subject==="linked-fixture"}],rowCount:1}}
+  if(sql.includes("velnox_provisional_kdf.bcrypt12(")){expect(typeof args[0]).toBe("string");expect(args[1]).toBeNull();return {rows:[{value:"$2a$12$"+"a".repeat(53)}],rowCount:1}}
+  if(sql.includes("social_google_signup(")){registrations++;expect(args.slice(0,3)).toEqual([subject,registration!.email,registration!.name]);expect(String(args[3])).toMatch(/^\$velnox-bcrypt12-hmac-v1\$/);return {rows:[{result:signupResult}],rowCount:1}}
   throw Error("Unexpected fixture SQL");
  },transaction:async()=>{throw Error("unexpected transaction")}} as any;
- const worker=new Hono().route("/api/primary-social",createPrimarySocialRoutes({db:()=>db,verify:async(_,__,___,origin,action)=>origin==="https://velshop.pages.dev"&&action==="social_start",exchange:(async cfg=>{calls++;return {provider:cfg.provider,subject:"linked-fixture"}}) as typeof exchangePrimarySocial}));
+ const worker=new Hono().route("/api/primary-social",createPrimarySocialRoutes({db:()=>db,verify:async(_,__,___,origin,action)=>origin==="https://velshop.pages.dev"&&action==="social_start",exchange:(async cfg=>{calls++;return {provider:cfg.provider,subject,registration}}) as typeof exchangePrimarySocial}));
  const binding={VELNOX_API:{fetch:(req:Request)=>worker.fetch(req,env)}};
  const call=(path:string,init?:RequestInit)=>primarySocialGateway({request:new Request("https://velshop.pages.dev/api/auth/provisional/social/"+path,init),env:binding});
  const status=await call("google/status");expect(status.status).toBe(200);
@@ -103,5 +108,17 @@ test("Pages and Worker exchange through one-time browser-bound state, validate r
  expect(completed.status).toBe(303);expect(completed.headers.get("Location")).toBe("https://velshop.pages.dev/auth?social=signed-in");
  expect((completed.headers as Headers&{getSetCookie():string[]}).getSetCookie()).toHaveLength(2);expect((completed.headers as Headers&{getSetCookie():string[]}).getSetCookie()[1]).toMatch(/^velnox_provisional=[a-f0-9]{64}; Path=\/api\/auth\/provisional; HttpOnly; Secure; SameSite=Strict; Max-Age=86400$/);expect(calls).toBe(1);
  const replay=await call(endpoint,{headers:{Cookie:cookie}});expect(replay.headers.get("Location")).toBe("https://velshop.pages.dev/auth?social=failed");expect(calls).toBe(1);
+ const newAttempt=async()=>{
+  const r=await call("google/start",{method:"POST",headers:{Origin:"https://velshop.pages.dev","Content-Type":"application/json","CF-Connecting-IP":"192.0.2.10"},body:JSON.stringify({mode:"login",turnstileToken:"new-fixture"})});
+  expect(r.status).toBe(200);
+  const u=new URL(((await r.json()) as any).data.authorizationUrl),binding=(r.headers as Headers&{getSetCookie():string[]}).getSetCookie()[0]!.split(";")[0]!;
+  return call("google/callback?code=fixture&state="+u.searchParams.get("state"),{headers:{Cookie:binding,"Sec-Fetch-Site":"cross-site"}});
+ };
+ subject="new-google";registration={email:"new@example.invalid",name:"New fixture"};
+ const created=await newAttempt();expect(created.status).toBe(303);expect(created.headers.get("Location")).toBe("https://velshop.pages.dev/auth?social=signed-in");expect((created.headers as Headers&{getSetCookie():string[]}).getSetCookie()).toHaveLength(2);expect(registrations).toBe(1);
+ signupResult="not-linked";
+ const existing=await newAttempt();expect(existing.headers.get("Location")).toBe("https://velshop.pages.dev/auth?social=not-linked");expect((existing.headers as Headers&{getSetCookie():string[]}).getSetCookie()).toHaveLength(1);expect(registrations).toBe(2);
+ registration=undefined;
+ const missing=await newAttempt();expect(missing.headers.get("Location")).toBe("https://velshop.pages.dev/auth?social=email-unavailable");expect(registrations).toBe(2);
  const csrf=await call("google/start",{method:"POST",headers:{Origin:"https://evil.invalid","Content-Type":"application/json"},body:"{}"});expect(csrf.status).toBe(403);
 });
