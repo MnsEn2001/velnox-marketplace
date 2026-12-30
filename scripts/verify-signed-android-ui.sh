@@ -1,21 +1,28 @@
 #!/usr/bin/env bash
 # Guest-only visual smoke on an ephemeral Android emulator, never a personal device.
 # Uses signed release APK or isolated debug QA APK; no credentials or transactions.
-set -euo pipefail
+set -Eeuo pipefail
 apk="${1:?APK required}"; out="${2:?evidence output required}"
 mkdir -p "$out"
 adb="${ANDROID_HOME:?}/platform-tools/adb"
 pkg="${3:-com.velnox.app}"
 [[ "$pkg" == com.velnox.app || "$pkg" == com.velnox.app.qa ]] || exit 1
+# The debug applicationIdSuffix changes the installed package, not the Kotlin
+# namespace or fully-qualified manifest Activity. Never launch .qa.MainActivity.
+component="$pkg/com.velnox.app.MainActivity"
+stage="check emulator"
+trap 'rc=$?; printf "FAIL: %s (line %s, exit %s)\n" "$stage" "$LINENO" "$rc" | tee "$out/status.txt" >&2' ERR
 if ! "$adb" devices | grep -q '^emulator-.*device$'; then
   echo "BLOCKED: no booted emulator" > "$out/status.txt"
   exit 1
 fi
 # Refuse additional devices to avoid changing a connected phone.
 test "$("$adb" devices | awk 'NR>1&&$2=="device"{print $1}' | wc -l)" -eq 1
+stage="install $pkg"
 "$adb" install -r "$apk"
 capture(){
  local name="$1"
+ stage="capture $name"
  "$adb" shell uiautomator dump /sdcard/velnox-visual.xml >/dev/null
  "$adb" pull /sdcard/velnox-visual.xml "$out/$name.xml" >/dev/null
  "$adb" exec-out screencap -p > "$out/$name.png"
@@ -28,6 +35,7 @@ PY
 }
 tap_label(){
  local f="$1"; shift
+ stage="tap labels $* from $(basename "$f")"
  local xy
  xy="$(python3 - "$f" "$@" <<'PY'
 import re,sys,xml.etree.ElementTree as E
@@ -52,11 +60,15 @@ specs=('320 640 1280 2.0' '390 780 1688 1.0' '768 1536 2048 1.0')
 if [[ "$pkg" == com.velnox.app.qa ]]; then specs+=('1024 2048 1280 1.0'); fi
 for spec in "${specs[@]}"; do
  read -r width pixels height font <<<"$spec"
+ stage="configure ${width}dp / font $font"
+ echo "Testing ${width}dp (font $font): $component"
  "$adb" shell wm size "${pixels}x${height}"
  "$adb" shell wm density 320
  "$adb" shell settings put system font_scale "$font"
  "$adb" shell am force-stop "$pkg"
- "$adb" shell am start -W -n "$pkg/.MainActivity" >/dev/null
+ stage="launch ${width}dp"
+ "$adb" shell am start -W -n "$component" | tee "$out/${width}-launch.txt"
+ grep -q '^Status: ok' "$out/${width}-launch.txt"
  sleep 12
  capture "${width}-home"
  if [[ "$width" == 1024 ]]; then
