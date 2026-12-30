@@ -12,7 +12,7 @@ android {
     defaultConfig {
         applicationId = "com.velnox.app"
         minSdk = 26
-        targetSdk = 35
+        targetSdk = 36
         versionCode = 34
         versionName = "1.0.33"
         // Primary marketplace identity/commerce for every install; server gates remain authoritative.

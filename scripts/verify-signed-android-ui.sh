@@ -1,11 +1,12 @@
 #!/usr/bin/env bash
 # Guest-only visual smoke on an ephemeral Android emulator, never a personal device.
-# Uses signed release APK, no credentials, payment or purchase submission.
+# Uses signed release APK or isolated debug QA APK; no credentials or transactions.
 set -euo pipefail
 apk="${1:?APK required}"; out="${2:?evidence output required}"
 mkdir -p "$out"
 adb="${ANDROID_HOME:?}/platform-tools/adb"
-pkg=com.velnox.app
+pkg="${3:-com.velnox.app}"
+[[ "$pkg" == com.velnox.app || "$pkg" == com.velnox.app.qa ]] || exit 1
 if ! "$adb" devices | grep -q '^emulator-.*device$'; then
   echo "BLOCKED: no booted emulator" > "$out/status.txt"
   exit 1
@@ -47,7 +48,9 @@ PY
 cleanup(){ "$adb" shell wm size reset >/dev/null 2>&1 || true; "$adb" shell wm density reset >/dev/null 2>&1 || true; "$adb" shell settings put system font_scale 1.0 >/dev/null 2>&1 || true; }
 trap cleanup EXIT
 # dp sizes at 320 dpi. 2x font at narrowest width.
-for spec in '320 640 1280 2.0' '390 780 1688 1.0' '768 1536 2048 1.0'; do
+specs=('320 640 1280 2.0' '390 780 1688 1.0' '768 1536 2048 1.0')
+if [[ "$pkg" == com.velnox.app.qa ]]; then specs+=('1024 2048 1280 1.0'); fi
+for spec in "${specs[@]}"; do
  read -r width pixels height font <<<"$spec"
  "$adb" shell wm size "${pixels}x${height}"
  "$adb" shell wm density 320
@@ -56,6 +59,14 @@ for spec in '320 640 1280 2.0' '390 780 1688 1.0' '768 1536 2048 1.0'; do
  "$adb" shell am start -W -n "$pkg/.MainActivity" >/dev/null
  sleep 12
  capture "${width}-home"
+ if [[ "$width" == 1024 ]]; then
+  python3 - "$out/${width}-home.xml" <<'PY_LANDSCAPE'
+import re,sys,xml.etree.ElementTree as E
+nodes=list(E.parse(sys.argv[1]).iter("node"))
+boxes=[list(map(int,re.findall(r"-?\d+",n.get("bounds","")))) for n in nodes]
+assert any(len(b)==4 and b[2]-b[0]>b[3]-b[1] and b[2]-b[0]>=1800 for b in boxes),"Wide landscape viewport was not exercised"
+PY_LANDSCAPE
+ fi
  if [[ "$width" == 320 ]]; then
   # The large-text compact bar exposes five full accessible names, not
   # clipped visual labels, with actual 48dp minimum click targets.
@@ -168,4 +179,4 @@ PY_RETURN
   cp "$out/${width}-$protected-return.xml" "$out/${width}-market.xml"
  done
 done
-echo "PASS: signed APK installed, guest Home/Market + three protected tabs and real dismissal verified at 320/390/768dp. Authenticated pages not tested." > "$out/status.txt"
+echo "PASS: $pkg installed, guest Home/Market + three protected tabs and real dismissal verified at ${specs[*]}. Authenticated pages not tested." > "$out/status.txt"

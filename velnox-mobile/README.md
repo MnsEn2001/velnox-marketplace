@@ -11,14 +11,31 @@ backend, no authentication, no database.
 | Component | Version |
 |---|---|
 | JDK | 17 (Temurin) |
-| Android SDK | API 35, build-tools 35.0.0 + 34.0.0 |
+| Android SDK | API 36, build-tools 35.0.0 |
 | Gradle | 8.11.1 |
-| AGP | 8.7.2 |
+| AGP | 8.10.1 |
 | Kotlin | 2.0.21 |
 | Compose BOM | 2024.10.01 |
-| minSdk / targetSdk | 26 / 35 |
+| minSdk / targetSdk | 26 / 36 |
 
 Application id `com.velnox.app`.
+
+## Android 16 / AAB verification (source-only candidate)
+
+Run the existing **Original Velnox Android verification** workflow manually
+on an approved candidate branch: `gh workflow run native-android-verify.yml
+--ref <candidate-branch>`. A scoped push to `feature/android16-aab-qa` also runs these checks. The candidate branch must contain only native/verification changes. The verification path builds and checks an **unsigned**
+production-package AAB/APK, checks 16 KiB packaging, and boots an API 36
+emulator to test the isolated `com.velnox.app.qa` debug package. It uploads
+evidence and reports, not installable artifacts. No release signing material
+is used. By default, the emulator's actual memory page size is recorded;
+select the optional 16 KiB runtime input to require an available API 36
+16 KiB system image. If unavailable, that check fails rather than silently
+using a 4 KiB image. Guest-only UI smoke does not certify Google sign-in,
+authenticated shopping, payments, a physical device, or Google Play approval.
+
+The version name/code remain unchanged for this verification candidate;
+the delivered signed build remains unaffected until a separate release.
 
 ## Build the APK (GitHub Actions only)
 

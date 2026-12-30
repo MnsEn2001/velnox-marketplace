@@ -1,17 +1,22 @@
 name: Original Velnox Android verification
 on:
   push:
-    branches: [main]
-    paths: ['velnox-mobile/**', 'workers/api/**', 'apps/velshop/**', 'packages/shared/**', '.github/workflows/native-android-verify.yml']
+    branches: [main, feature/android16-aab-qa]
+    paths: ['velnox-mobile/**', 'workers/api/**', 'apps/velshop/**', 'packages/shared/**', '.github/workflows/native-android-verify.yml', 'scripts/verify-native-android16-packaging.py', 'scripts/verify-signed-android-ui.sh']
   pull_request:
     paths: ['velnox-mobile/**', 'workers/api/**', 'apps/velshop/**', 'packages/shared/**', '.github/workflows/native-android-verify.yml']
   workflow_dispatch:
+    inputs:
+      verify_16k_runtime:
+        description: Require an actual Android 16 16 KiB page-size emulator
+        type: boolean
+        default: false
 permissions:
   contents: read
 jobs:
   native-android:
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    timeout-minutes: 45
     env:
       GRADLE_VERSION: '8.11.1'
     defaults:
@@ -45,6 +50,96 @@ jobs:
           echo "GRADLE_HOME=$RUNNER_TEMP/gradle-${GRADLE_VERSION}" >> "$GITHUB_ENV"
       - name: Test original Android app and compile unsigned release
         run: bash ./gradlew --no-daemon --max-workers=2 testDebugUnitTest assembleRelease
+      - name: Validate Android 16 unsigned AAB and QA APK
+        if: github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && github.ref == 'refs/heads/feature/android16-aab-qa')
+        shell: bash
+        run: |
+          set -euo pipefail
+          evidence="$GITHUB_WORKSPACE/android16-evidence"
+          mkdir -p "$evidence"
+          echo "BLOCKED: AAB validation has not completed" > "$evidence/packaging-status.txt"
+          bash ./gradlew --no-daemon --max-workers=2 bundleRelease assembleDebug
+          aab="$PWD/app/build/outputs/bundle/release/app-release.aab"
+          apk="$PWD/app/build/outputs/apk/release/app-release-unsigned.apk"
+          qa="$PWD/app/build/outputs/apk/debug/app-debug.apk"
+          test -f "$aab" && test -f "$apk" && test -f "$qa"
+          jar="$RUNNER_TEMP/bundletool-all-1.18.2.jar"
+          curl -fsSL https://github.com/google/bundletool/releases/download/1.18.2/bundletool-all-1.18.2.jar -o "$jar"
+          echo "378b5434cd1378bef6b2bc527b8c7f0ff2584b273830335bce54d6d0813c8584  $jar" | sha256sum -c -
+          java -jar "$jar" validate --bundle="$aab" | tee "$evidence/bundle-validation.txt"
+          java -jar "$jar" dump manifest --bundle="$aab" --module=base > "$evidence/bundle-manifest.xml"
+          java -jar "$jar" dump config --bundle="$aab" > "$evidence/bundle-config.txt"
+          tools="$ANDROID_HOME/build-tools/35.0.0"
+          "$tools/aapt" dump badging "$apk" > "$evidence/apk-badging.txt"
+          "$tools/aapt" dump badging "$qa" > "$evidence/qa-badging.txt"
+          grep -Fq "package: name='com.velnox.app.qa'" "$evidence/qa-badging.txt"
+          grep -Fq "targetSdkVersion:'36'" "$evidence/qa-badging.txt"
+          # APK Signature Scheme blocks are not ZIP entries; check separately.
+          if "$tools/apksigner" verify "$apk" >/dev/null 2>&1; then
+            echo "Unexpected signed release APK" >&2; exit 1
+          fi
+          "$tools/zipalign" -c -P 16 -v 4 "$apk" | tee "$evidence/zipalign.txt"
+          python3 "$GITHUB_WORKSPACE/scripts/verify-native-android16-packaging.py" \
+            "$aab" "$apk" "$evidence/bundle-manifest.xml" "$evidence/apk-badging.txt" "$evidence/bundle-config.txt" | tee "$evidence/native-libraries.txt"
+          sha256sum "$aab" "$apk" "$qa" > "$evidence/SHA256SUMS.txt"
+          echo "PASS: unsigned AAB and APK validated; no installable release uploaded" > "$evidence/packaging-status.txt"
+      - name: Android 16 emulator guest UI verification (isolated QA APK)
+        if: github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && github.ref == 'refs/heads/feature/android16-aab-qa')
+        env:
+          REQUIRE_16K_RUNTIME: ${{ inputs.verify_16k_runtime }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          evidence="$GITHUB_WORKSPACE/android16-evidence"
+          echo "BLOCKED: Android 16 emulator verification incomplete" > "$evidence/status.txt"
+          test -e /dev/kvm
+          sudo chgrp "$(id -gn)" /dev/kvm
+          sudo chmod g+rw /dev/kvm
+          export ANDROID_USER_HOME="$RUNNER_TEMP/velnox-android16-user"
+          export ANDROID_AVD_HOME="$ANDROID_USER_HOME/avd"
+          mkdir -p "$ANDROID_AVD_HOME"
+          sdkmanager="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+          avdmanager="$ANDROID_HOME/cmdline-tools/latest/bin/avdmanager"
+          image="system-images;android-36;google_apis;x86_64"
+          if [[ "$REQUIRE_16K_RUNTIME" == true ]]; then
+            "$sdkmanager" --sdk_root="$ANDROID_HOME" --list > "$evidence/sdk-packages.txt"
+            image=$(awk -F '|' '{gsub(/^[ \t]+|[ \t]+$/, "", $1); if ($1 ~ /^system-images;android-36;.*ps16k.*;x86_64$/) print $1}' "$evidence/sdk-packages.txt" | sed -n '1p')
+            if [[ -z "$image" ]]; then
+              echo "BLOCKED: API 36 x86_64 16 KiB system image unavailable" > "$evidence/status.txt"; exit 1
+            fi
+          fi
+          printf 'System image: %s\n' "$image" > "$evidence/system-image.txt"
+          "$sdkmanager" --sdk_root="$ANDROID_HOME" "platform-tools" "emulator" "$image"
+          emulator="$ANDROID_HOME/emulator/emulator"
+          adb="$ANDROID_HOME/platform-tools/adb"
+          "$emulator" -accel-check | tee "$evidence/acceleration.txt"
+          "$avdmanager" create avd -n velnox-android16-qa -k "$image" -f <<< "no"
+          "$adb" start-server
+          "$emulator" -avd velnox-android16-qa -no-window -noaudio -no-boot-anim -no-snapshot -gpu swiftshader -cores 2 -memory 2048 > "$evidence/emulator.log" 2>&1 &
+          emu_pid=$!
+          trap 'kill "$emu_pid" 2>/dev/null || true' EXIT
+          ready=0
+          for i in $(seq 1 100); do
+            kill -0 "$emu_pid" || break
+            if [[ "$("$adb" shell getprop sys.boot_completed 2>/dev/null | tr -d '\r' || true)" == 1 ]]; then ready=1; break; fi
+            sleep 3
+          done
+          if [[ "$ready" != 1 ]]; then tail -60 "$evidence/emulator.log"; exit 1; fi
+          "$adb" shell input keyevent 82
+          api=$("$adb" shell getprop ro.build.version.sdk | tr -d '\r')
+          page_size=$("$adb" shell getconf PAGE_SIZE | tr -d '\r')
+          printf 'API=%s\nPAGE_SIZE=%s\n' "$api" "$page_size" | tee "$evidence/runtime.txt"
+          [[ "$api" == 36 && "$page_size" =~ ^(4096|16384)$ ]]
+          if [[ "$REQUIRE_16K_RUNTIME" == true ]]; then [[ "$page_size" == 16384 ]]; fi
+          bash "$GITHUB_WORKSPACE/scripts/verify-signed-android-ui.sh" "$PWD/app/build/outputs/apk/debug/app-debug.apk" "$evidence" com.velnox.app.qa
+      - name: Upload Android 16 and AAB evidence only
+        if: always() && (github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && github.ref == 'refs/heads/feature/android16-aab-qa'))
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: native-android16-aab-evidence
+          path: android16-evidence/
+          if-no-files-found: warn
+          retention-days: 7
       - name: Upload verification reports, not a signed release
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
