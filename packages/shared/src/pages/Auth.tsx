@@ -1,3 +1,4 @@
+import {PrimarySocialButtons} from "@velnox/shared/components/PrimarySocialButtons";
 import { Button } from "@velnox/shared/components/ui/button";
 import ProvisionalSellerAuth from "./ProvisionalSellerAuth";
 import ProvisionalSellerEnroll from "./ProvisionalSellerEnroll";
@@ -627,7 +628,7 @@ function Auth() {
     return <div className="min-h-screen flex flex-col items-center justify-center bg-background px-4"><Card className="w-full max-w-md"><CardHeader><Logo/><CardTitle>เข้าสู่ระบบทดสอบสำเร็จ</CardTitle><CardDescription>บัญชีทดสอบบนฐานข้อมูลหลัก ยังไม่สามารถซื้อขายหรือเข้าถึงหลังบ้านได้</CardDescription></CardHeader><CardContent className="grid gap-3"><p>{qaSession.name}</p><p className="text-sm break-all">{qaSession.email}</p><p className="text-sm">บทบาท: {qaSession.role}</p>{error&&<p role="alert">{error}</p>}<Button disabled={qaSessionBusy} onClick={logoutQa}>ออกจากระบบทดสอบ</Button></CardContent></Card></div>;
   }
   if(provisional&&provisionalSession){
-    return <div className="min-h-screen flex flex-col items-center justify-center bg-background px-4"><Card className="w-full max-w-md"><CardHeader><Logo/><CardTitle>{lang==="th"?"เข้าสู่ระบบแล้ว":"Signed in"}</CardTitle><CardDescription>{provisionalSession.accountType==="marketplace"?(lang==="th"?"บัญชี Velnox บนระบบหลัก ยังไม่ยืนยันอีเมล การชำระเงินจะใช้ Stripe โหมดทดสอบเท่านั้น":"Your marketplace account is active. Email verification is pending; only Stripe test payments are supported."):(lang==="th"?"บัญชี Velnox ยังไม่ยืนยันอีเมล สิทธิ์การจองอีเมลหมดอายุใน 30 วัน ดูสินค้าและทดสอบเฉพาะ Sandbox เมื่อพร้อม ไม่รับชำระเงินจริงหรือเข้าถึงระบบส่วนตัว":"Email unverified. Email claim expires in 30 days. Browse and eligible Sandbox tests only; no real payments or private actions.")}</CardDescription></CardHeader><CardContent className="grid gap-3"><p>{provisionalSession.name}</p><p className="text-sm break-all">{provisionalSession.email}</p><ProvisionalSellerEnroll thai={lang==="th"} primary={provisionalSession.accountType==="marketplace"}/>{error&&<p role="alert">{error}</p>}<Button onClick={()=>navigate("/")}>{lang==="th"?"ดูสินค้า":"Browse products"}</Button><Button variant="outline" disabled={submitting} onClick={logoutProvisional}>{lang==="th"?"ออกจากระบบ":"Sign out"}</Button></CardContent></Card></div>;
+    return <div className="min-h-screen flex flex-col items-center justify-center bg-background px-4"><Card className="w-full max-w-md"><CardHeader><Logo/><CardTitle>{lang==="th"?"เข้าสู่ระบบแล้ว":"Signed in"}</CardTitle><CardDescription>{provisionalSession.accountType==="marketplace"?(lang==="th"?"บัญชี Velnox บนระบบหลัก ยังไม่ยืนยันอีเมล การชำระเงินจะใช้ Stripe โหมดทดสอบเท่านั้น":"Your marketplace account is active. Email verification is pending; only Stripe test payments are supported."):(lang==="th"?"บัญชี Velnox ยังไม่ยืนยันอีเมล สิทธิ์การจองอีเมลหมดอายุใน 30 วัน ดูสินค้าและทดสอบเฉพาะ Sandbox เมื่อพร้อม ไม่รับชำระเงินจริงหรือเข้าถึงระบบส่วนตัว":"Email unverified. Email claim expires in 30 days. Browse and eligible Sandbox tests only; no real payments or private actions.")}</CardDescription></CardHeader><CardContent className="grid gap-3"><p>{provisionalSession.name}</p><p className="text-sm break-all">{provisionalSession.email}</p><ProvisionalSellerEnroll thai={lang==="th"} primary={provisionalSession.accountType==="marketplace"}/>{provisionalSession.accountType==="marketplace"&&<PrimarySocialButtons linkedAccount/>}{error&&<p role="alert">{error}</p>}<Button onClick={()=>navigate("/")}>{lang==="th"?"ดูสินค้า":"Browse products"}</Button><Button variant="outline" disabled={submitting} onClick={logoutProvisional}>{lang==="th"?"ออกจากระบบ":"Sign out"}</Button></CardContent></Card></div>;
   }
   if (provisional ? provisionalSessionLoading : authLoading || isAuthenticated) {
     return (
@@ -799,7 +800,7 @@ function Auth() {
               </div>
             )}
 
-            <div className="grid grid-cols-1 gap-2">
+            {provisional&&primaryMarketplace?<PrimarySocialButtons/>:<><div className="grid grid-cols-1 gap-2">
               <Button
                 type="button"
                 variant="outline"
@@ -831,6 +832,7 @@ function Auth() {
               </Button>
             </div>
             {!googleReady&&<p className="text-xs text-slate-600">{lang==="th"?"เข้าสู่ระบบด้วย Google หรือ LINE ยังไม่พร้อม ใช้อีเมลและรหัสผ่านได้เมื่อระบบบัญชีพร้อม":"Google and LINE sign-in are unavailable. Use email and password when the account service is ready."}</p>}
+            </>}
             {googleIntent&&googleReady&&<div role="status" className="text-xs text-muted-foreground">
               {t("auth.googleVerifyFirst")}
               <button type="button" className="ml-2 text-brand underline" disabled={busy} onClick={()=>{setGoogleIntent(false);setError(null);setTurnstileBlockedMessage(false);}}>{t("auth.usePasswordInstead")}</button>

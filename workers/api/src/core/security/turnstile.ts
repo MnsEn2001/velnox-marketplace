@@ -1,6 +1,6 @@
 import { isTrustedAuthOrigin } from "./identity-policy.js";
 
-export type AuthTurnstileAction="password_login"|"password_register"|"email_signup_start"|"email_signup_complete"|"google_start"|"mobile_password_login"|"mobile_password_register";
+export type AuthTurnstileAction="password_login"|"password_register"|"email_signup_start"|"email_signup_complete"|"google_start"|"social_start"|"mobile_password_login"|"mobile_password_register";
 export type TurnstileVerdict =
   | {ok:true}
   | {ok:false; reason:"invalid_token"|"expired_or_duplicate"|"configuration"|"provider_unavailable"|"hostname_mismatch"|"action_mismatch"; diagnostic?:string};

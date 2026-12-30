@@ -1,3 +1,4 @@
+import {PrimarySocialButtons} from "@velnox/shared/components/PrimarySocialButtons";
 import {Button} from "@velnox/shared/components/ui/button";
 import {Card,CardContent,CardDescription,CardHeader,CardTitle} from "@velnox/shared/components/ui/card";
 import {Input} from "@velnox/shared/components/ui/input";
@@ -48,6 +49,7 @@ export default function ProvisionalSellerAuth(){
  <Button type="submit" className="min-h-11" disabled={!ready||busy||!email||password.length<8||(!challenge.ready&&!challenge.peek())}><Lock className="size-4"/>{primary?txt("เข้าสู่ระบบ","Sign in"):txt("เข้าสู่ระบบ Sandbox","Sign in to Sandbox")}</Button>
  <a className="text-sm text-brand underline" href="https://velshop.pages.dev/auth">{primary?txt("สมัครร้านค้าผ่าน VelShop","Create a shop on VelShop"):txt("สมัครร้านค้าทดสอบผ่าน VelShop","Enroll a sandbox shop on VelShop")}</a>
  </form>}
+ {!loading&&ready&&primary&&<PrimarySocialButtons linkedAccount={!!session}/>}
  {error&&<p role="alert" className="rounded-squircle-sm bg-red-50 p-2 text-xs text-red-700">{error}</p>}
  </CardContent></Card></div></div>;
 }

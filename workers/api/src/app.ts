@@ -32,6 +32,7 @@ import { primaryBuyerNotificationsRoutes } from "./routes/primary-buyer-notifica
 import { primaryBuyerCartAddressRoutes } from "./routes/primary-buyer-cart-address.js";
 import { provisionalSellerPortal } from "./routes/provisional-seller-portal.js";
 import { provisionalSandboxRoutes } from "./routes/provisional-sandbox-checkout.js";
+import { primarySocialRoutes } from "./routes/primary-social.js";
 import { provisionalAuthRoutes } from "./routes/provisional-auth.js";
 import { catalogRoutes } from "./routes/catalog.js";
 import { sellerRoutes } from "./routes/seller.js";
@@ -73,6 +74,7 @@ export function createApplication() {
       const buyerDelivery=c.env?.BUYER_QA_DELIVERY_ENABLED==="1"&&path==="/api/buyer-qa/shipping/quote"&&c.req.method==="POST";
       const buyerCartAddress=c.env?.BUYER_QA_CART_ADDRESS_ENABLED==="1"&&/^\/api\/buyer-qa\/(?:cart|cart\/(?:add|remove|item\/[a-f0-9-]{36})|addresses(?:\/(?:create|[a-f0-9-]{36}))?)$/.test(path);
       const buyerMobile=c.env?.BUYER_QA_MOBILE_AUTH_ENABLED==="1"&&/^\/api\/mobile-auth\/(?:status|login|register|authorize|exchange|me|refresh|logout)$/.test(path);
+      const social=c.env?.AUTH_PRIMARY_SOCIAL_ENABLED==="1"&&/^\/api\/primary-social\/(?:web|seller-web)\/(?:google|line)\/(?:status|start|callback)$/.test(path);
       const provisional=c.env?.AUTH_PROVISIONAL_SIGNUP_ENABLED==="1"&&/^\/api\/provisional-auth\/(?:web|mobile)\/(?:status|register|login|me|logout|seller|seller-enroll|change-password|session-summary|revoke-other-sessions)$/.test(path);
       const provisionalSeller=c.env?.AUTH_PROVISIONAL_SELLER_WEB==="1"&&/^\/api\/provisional-seller\/(?:status|login|me|logout)$/.test(path);
       const provisionalSandbox=c.env?.PROVISIONAL_SANDBOX_CHECKOUT_ENABLED==="1"&&/^\/api\/provisional-sandbox\/(?:stripe\/webhook|(?:web|mobile)\/(?:status|cart|delivery|quote|start|order))$/.test(path);
@@ -97,7 +99,7 @@ export function createApplication() {
       const testPurchase=c.env?.PRIMARY_TEST_PURCHASE_RECONCILE_ENABLED==="1"&&
         (/^\/api\/primary-test-purchase\/(?:stripe\/webhook|(?:web|mobile)\/receipt)$/.test(path)||
          c.env?.AUTH_PRIMARY_MARKETPLACE_ENABLED==="1"&&c.env?.PRIMARY_TEST_PURCHASE_ENABLED==="1"&&/^\/api\/primary-test-purchase\/(?:web|mobile)\/(?:status|issue|start)$/.test(path));
-      if(!primaryPersonalization&&!primaryReorder&&!primaryCustomerSupport&&!primarySupport&&!buyerNotifications&&!sellerNotifications&&!testPurchase&&!health&&!auth&&!primaryProductMedia&&!primaryWishlist&&!primaryChat&&!primaryOrderReads&&!primaryCheckout&&!primaryDelivery&&!primarySellerFulfillment&&!primarySeller&&!primaryProfile&&!primaryBuyer&&!provisionalSeller&&!provisionalSandbox&&!provisional&&!buyerMobile&&!buyerProfile&&!buyerCheckout&&!buyerDelivery&&!buyerCartAddress)return c.json({success:false,error:{code:"UNAVAILABLE",message:"This route is not enabled."}},503);
+      if(!social&&!primaryPersonalization&&!primaryReorder&&!primaryCustomerSupport&&!primarySupport&&!buyerNotifications&&!sellerNotifications&&!testPurchase&&!health&&!auth&&!primaryProductMedia&&!primaryWishlist&&!primaryChat&&!primaryOrderReads&&!primaryCheckout&&!primaryDelivery&&!primarySellerFulfillment&&!primarySeller&&!primaryProfile&&!primaryBuyer&&!provisionalSeller&&!provisionalSandbox&&!provisional&&!buyerMobile&&!buyerProfile&&!buyerCheckout&&!buyerDelivery&&!buyerCartAddress)return c.json({success:false,error:{code:"UNAVAILABLE",message:"This route is not enabled."}},503);
       if(auth&&!["GET","OPTIONS"].includes(c.req.method)&&!origin)
         return c.json({success:false,error:{code:"FORBIDDEN",message:"Trusted origin is required."}},403);
       if(auth&&c.req.method!=="OPTIONS")c.header("Cache-Control","no-store");
@@ -165,6 +167,7 @@ export function createApplication() {
   app.route("/api/health", healthRoutes);
   app.route("/api/auth", authRoutes);
   app.route("/api/mobile-auth",buyerMobileAuthRoutes);
+  app.route("/api/primary-social",primarySocialRoutes);
   app.route("/api/provisional-auth",provisionalAuthRoutes);
   app.route("/api/primary-seller",primarySellerNotificationRoutes);
   app.route("/api/primary-seller",primarySellerProductRoutes);
