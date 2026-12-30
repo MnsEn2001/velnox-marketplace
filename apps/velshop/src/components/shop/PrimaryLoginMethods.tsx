@@ -5,7 +5,7 @@ import { Button } from "@velnox/shared/components/ui/button";
 import { provisionalUser } from "@velnox/shared/lib/provisional-auth";
 import { useLanguage } from "@/lib/i18n";
 
-type LoginMethod = { kind: "loading" | "unknown" | "changed" } | { kind: "password" | "google-only"; linked: boolean };
+type LoginMethod = { kind: "loading" | "unknown" | "changed" } | { kind: "password" | "google-only"; linked: boolean; canSetPassword?:boolean };
 const prefix = "/api/auth/provisional";
 
 /** Social status intentionally contains no account ID. Confirm the cookie's
@@ -48,7 +48,7 @@ export function usePrimaryLoginMethod(owner?: string) {
           if (!c.signal.aborted) setMethod({ kind: "changed" });
           return;
         }
-        if (!c.signal.aborted) setMethod(valid ? {kind:d.passwordless ? "google-only" : "password", linked:d.linked} : {kind:"unknown"});
+        if (!c.signal.aborted) setMethod(valid ? {kind:d.passwordless ? "google-only" : "password", linked:d.linked,canSetPassword:d.linked===true&&d.passwordless===true&&d.canSetPassword===true} : {kind:"unknown"});
       } catch {
         if (!c.signal.aborted) setMethod({ kind: "unknown" });
       }
@@ -86,6 +86,7 @@ export function PrimaryLoginMethods({method,retry}:{method:LoginMethod;retry:()=
     <section id="login-methods" className="scroll-mt-24 mt-5 rounded-2xl border bg-white p-4 sm:p-5" aria-label={tr("ช่องทางเข้าสู่ระบบ","Sign-in methods","ဝင်ရောက်မှုနည်းလမ်းများ")}>
       <h2 className="flex items-center gap-2 text-sm font-bold"><KeyRound className="size-4 shrink-0 text-brand" aria-hidden />{tr("ช่องทางเข้าสู่ระบบ","Sign-in methods","ဝင်ရောက်မှုနည်းလမ်းများ")}</h2>
       <p role={method.kind==="changed"?"alert":"status"} className="mt-2 break-words text-sm text-slate-600">{description}</p>
+      {method.kind==="google-only"&&method.canSetPassword&&<Button asChild className="mt-3 min-h-11 w-full"><Link to="/auth">{tr("ตั้งรหัสผ่านเพื่อเข้าแอป Velnox","Set a password for the Velnox app","Velnox အက်ပ်အတွက် စကားဝှက်သတ်မှတ်ပါ")}</Link></Button>}
       {method.kind==="unknown"&&<Button type="button" variant="outline" className="mt-3 min-h-11" onClick={retry}><RefreshCw className="size-4" aria-hidden/>{tr("ตรวจสอบอีกครั้ง","Check again","ထပ်မံစစ်ဆေးပါ")}</Button>}
       {method.kind!=="loading"&&<Button variant="outline" asChild className="mt-3 min-h-11 h-auto w-full whitespace-normal justify-between text-left">
         <Link to="/auth"><Store className="size-4 shrink-0 text-brand" aria-hidden/><span className="flex-1 min-w-0">{method.kind==="changed"?tr("เข้าสู่ระบบอีกครั้ง","Sign in again","ပြန်လည်ဝင်ရောက်ပါ"):tr("จัดการบัญชีที่เชื่อมต่อและร้านค้าของฉัน","Manage connected accounts and my shop","ချိတ်ဆက်ထားသော အကောင့်များနှင့် ဆိုင်ကို စီမံပါ")}</span><ArrowRight className="size-4 shrink-0" aria-hidden/></Link>

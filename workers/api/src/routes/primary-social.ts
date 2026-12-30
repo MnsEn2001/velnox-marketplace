@@ -46,6 +46,18 @@ async function permissions(db:IDatabaseClient){
  has_function_privilege(to_regprocedure('velnox_marketplace_auth.principal(text,text)'),'EXECUTE') AND
  has_function_privilege(to_regprocedure('velnox_marketplace_auth.password_lookup(text)'),'EXECUTE') AS ready`)).rows[0]?.ready===true;
 }
+// Optional readiness must not disable ordinary login during staged rollout.
+async function setupPermissions(db:IDatabaseClient){
+ return (await db.query<{setup_ready:boolean}>(`SELECT
+ has_function_privilege(to_regprocedure('velnox_marketplace_auth.social_google_password_start(text,text,text,text,text,text)'),'EXECUTE') AND
+ has_function_privilege(to_regprocedure('velnox_marketplace_auth.social_consume_v2(text,text,text,text)'),'EXECUTE') AND
+ has_function_privilege(to_regprocedure('velnox_marketplace_auth.social_google_set_password(text,text,text)'),'EXECUTE') AND
+ has_function_privilege(to_regprocedure('velnox_provisional_kdf.bcrypt12(text,text)'),'EXECUTE') AS setup_ready`)).rows[0]?.setup_ready===true;
+}
+type CallbackOutcome="signed-in"|"linked"|"conflict"|"not-linked"|"cancelled"|"failed"|"email-unavailable"|"needs-shop"|"password-set";
+type CallbackStage="initial"|"state_invalid"|"state_consume"|"state_rejected"|"provider_error"|"provider_exchange"|"session_issue"|"link"|"signup"|"password_setup";
+const validNewPassword=(value:unknown):value is string=>typeof value==="string"&&value.length<=128&&Array.from(value).length>=8&&/[A-Za-z]/.test(value)&&/[0-9]/.test(value);
+const taggedHash=/^\$velnox-bcrypt12-hmac-v1\$\$2a\$12\$[./A-Za-z0-9]{53}$/;
 export function createPrimarySocialRoutes(deps:{db?:(env:Bindings)=>IDatabaseClient;verify?:typeof verifyTurnstileToken;exchange?:typeof exchangePrimarySocial}={}){
  const r=new Hono<{Bindings:Bindings;Variables:Variables}>();
  r.use("*",bodyLimit({maxSize:4096,onError:()=>fail(413,"VALIDATION_ERROR")}));
@@ -57,8 +69,10 @@ export function createPrimarySocialRoutes(deps:{db?:(env:Bindings)=>IDatabaseCli
   if(c.req.method!==(operation==="start"?"POST":"GET")||(operation!=="callback"&&new URL(c.req.url).search))return fail(405,"METHOD_NOT_ALLOWED");
   const env=c.env,config=primarySocialConfig(env,surface,provider);
   if(!config)return fail(503,"UNAVAILABLE");
-  const finish=(outcome:string,session?:string)=>{
-   console.info("primary_social_callback", surface, provider, outcome);
+  let stage:CallbackStage="initial";
+  const finish=(outcome:CallbackOutcome,session?:string)=>{
+   // Coarse allowlisted stage and outcome only; never log request/claims/errors.
+   console.info("primary_social_callback", surface, provider, outcome, stage);
    const h=new Headers({...safe,Location:site[surface]+"/auth?social="+outcome+(surface==="seller-web"?"&account=1":"")});
    h.append("Set-Cookie",stateHeader(provider,""));if(session)h.append("Set-Cookie",sessionHeader(surface,session));
    return new Response(null,{status:303,headers:h});
@@ -71,24 +85,42 @@ export function createPrimarySocialRoutes(deps:{db?:(env:Bindings)=>IDatabaseCli
     const token=singleCookie(c.req.header("Cookie"),sessionName(surface));
     const linked=token?(await db.query<{linked:boolean}>("SELECT velnox_marketplace_auth.social_linked($1,$2,$3) AS linked",[await hashToken(token),surface,provider])).rows[0]?.linked===true:false;
     const passwordless=provider==="google"&&token&&linked?(await db.query<{passwordless:boolean}>("SELECT velnox_marketplace_auth.social_google_only($1,$2) AS passwordless",[await hashToken(token),surface])).rows[0]?.passwordless===true:false;
-    return good({enabled:true,provider,linked,linkRequiresPassword:true,canRegister:provider==="google"&&surface==="web",passwordless});
+    const canSetPassword=provider==="google"&&surface==="web"&&passwordless&&await setupPermissions(db);
+    return good({enabled:true,provider,linked,linkRequiresPassword:true,canRegister:provider==="google"&&surface==="web",passwordless,canSetPassword});
    }
    if(operation==="callback"){
     const q=new URL(c.req.url).searchParams,state=q.get("state")??"",binding=singleCookie(c.req.header("Cookie"),stateCookie(provider));
+    stage="state_invalid";
     if(q.getAll("state").length!==1||q.getAll("code").length>1||q.getAll("error").length>1||!hex.test(state)||!binding)return finish("failed");
-    const consumed=(await db.query<{verifier:string;nonce:string;link_digest:string|null}>(`SELECT * FROM velnox_marketplace_auth.social_consume($1,$2,$3,$4)`,[await hashToken(state),await hashToken(binding),provider,surface])).rows;
-    if(consumed.length!==1)return finish("failed");
-    if(q.has("error"))return finish(q.get("error")==="access_denied"&&!q.has("code")?"cancelled":"failed");
-    const proof=consumed[0]!,identity=await (deps.exchange??exchangePrimarySocial)(config,q.get("code")??"",proof);
+    stage="state_consume";
+    const setupReady=provider==="google"&&surface==="web"&&await setupPermissions(db);
+    // The legacy consumer excludes setup rows (including during rollback).
+    const consumed=(await db.query<{verifier:string;nonce:string;link_digest:string|null;password_setup_hash?:string|null}>(
+     setupReady?"SELECT * FROM velnox_marketplace_auth.social_consume_v2($1,$2,$3,$4)":"SELECT * FROM velnox_marketplace_auth.social_consume($1,$2,$3,$4)",
+     [await hashToken(state),await hashToken(binding),provider,surface])).rows;
+    if(consumed.length!==1){stage="state_rejected";return finish("failed");}
+    if(q.has("error")){stage="provider_error";return finish(q.get("error")==="access_denied"&&!q.has("code")?"cancelled":"failed");}
+    stage="provider_exchange";
+    const proof=consumed[0]!,identity=await (deps.exchange??exchangePrimarySocial)(config,q.get("code")??"",{verifier:proof.verifier,nonce:proof.nonce});
     if(identity.provider!==provider)return finish("failed");
+    if(proof.password_setup_hash!=null){
+     stage="password_setup";
+     if(!setupReady||!proof.link_digest||!hex.test(proof.link_digest)||!taggedHash.test(proof.password_setup_hash))return finish("failed");
+     const changed=(await db.query<{ok:boolean}>("SELECT velnox_marketplace_auth.social_google_set_password($1,$2,$3) AS ok",
+      [proof.link_digest,identity.subject,proof.password_setup_hash])).rows[0]?.ok===true;
+     return finish(changed?"password-set":"conflict");
+    }
     if(proof.link_digest){
+     stage="link";
      const linked=(await db.query<{ok:boolean}>("SELECT velnox_marketplace_auth.social_link($1,$2,$3,$4) AS ok",[proof.link_digest,surface,provider,identity.subject])).rows[0]?.ok;
      return finish(linked?"linked":"conflict");
     }
+    stage="session_issue";
     const token=generateSecureToken(32);
     const issued=(await db.query<{ok:boolean}>("SELECT velnox_marketplace_auth.social_issue($1,$2,$3,$4) AS ok",[provider,identity.subject,await hashToken(token),surface])).rows[0]?.ok;
     if(issued)return finish("signed-in",token);
     if(provider==="google"&&surface==="web"){
+     stage="signup";
      if(!identity.registration)return finish("email-unavailable");
      // A secret random password is never disclosed or retained. Existing
      // password-account sign-in remains unchanged; Google-only users use Google.
@@ -101,13 +133,15 @@ export function createPrimarySocialRoutes(deps:{db?:(env:Bindings)=>IDatabaseCli
    }
    if(!/^application\/json(?:;|$)/i.test(c.req.header("Content-Type")??""))return fail(400,"VALIDATION_ERROR");
    const b=await c.req.json().catch(()=>null);
-   if(!b||typeof b!=="object"||Array.isArray(b)||!["login","link","unlink"].includes(b.mode)||typeof b.turnstileToken!=="string"||Object.keys(b).length!==(b.mode==="login"?2:3))return fail(400,"VALIDATION_ERROR");
+   if(!b||typeof b!=="object"||Array.isArray(b)||!["login","link","unlink","set-password"].includes(b.mode)||typeof b.turnstileToken!=="string"||Object.keys(b).length!==(b.mode==="login"?2:3))return fail(400,"VALIDATION_ERROR");
+   const setup=b.mode==="set-password";
+   if(setup&&(!validNewPassword(b.newPassword)||provider!=="google"||surface!=="web"))return fail(400,"VALIDATION_ERROR");
    const ip=c.req.header("CF-Connecting-IP");
    if(!ip||!/^[a-f0-9:.]{3,45}$/i.test(ip))return fail(503,"UNAVAILABLE");
    let digest:string|null=null;
    const token=singleCookie(c.req.header("Cookie"),sessionName(surface));
    if(b.mode!=="login"){
-    if(!token||typeof b.password!=="string"||!b.password||b.password.length>128)return fail(401,"UNAUTHORIZED");
+    if(!token||(!setup&&(typeof b.password!=="string"||!b.password||b.password.length>128)))return fail(401,"UNAUTHORIZED");
     digest=await hashToken(token);
    }else if(token){
     const active=(await db.query("SELECT * FROM velnox_marketplace_auth.principal($1,$2)",[await hashToken(token),surface])).rows.length;
@@ -115,6 +149,16 @@ export function createPrimarySocialRoutes(deps:{db?:(env:Bindings)=>IDatabaseCli
    }
    if(!await new SqlAuthRateLimiter(db,env.AUTH_RATE_LIMIT_KEY!).consume("login",ip,"social:"+(digest??ip)))return fail(429,"RATE_LIMITED");
    if(!await (deps.verify??verifyTurnstileToken)(b.turnstileToken,env.TURNSTILE_SECRET_KEY!,ip,site[surface],"social_start"))return fail(400,"VALIDATION_ERROR");
+   if(setup){
+    if(!digest||!await setupPermissions(db))return fail(503,"UNAVAILABLE");
+    if((await db.query<{passwordless:boolean}>("SELECT velnox_marketplace_auth.social_google_only($1,$2) AS passwordless",
+     [digest,"web"])).rows[0]?.passwordless!==true)return fail(401,"UNAUTHORIZED");
+    const hash=await provisionalPasswordHasher(env,db).hashPassword(b.newPassword);
+    const state=socialRandom(),binding=socialRandom(),verifier=socialRandom(),nonce=socialRandom();
+    const started=(await db.query<{ok:boolean}>("SELECT velnox_marketplace_auth.social_google_password_start($1,$2,$3,$4,$5,$6) AS ok",
+     [await hashToken(state),await hashToken(binding),digest,verifier,nonce,hash])).rows[0]?.ok===true;
+    return started?good({authorizationUrl:await socialAuthorizationUrl(config,state,nonce,verifier)},{"Set-Cookie":stateHeader(provider,binding)}):fail(401,"UNAUTHORIZED");
+   }
    if(digest){
     const owner=(await db.query<{user_id:string;email:string}>("SELECT * FROM velnox_marketplace_auth.principal($1,$2)",[digest,surface])).rows[0];
     const credential=owner?(await db.query<{user_id:string;password_hash:string}>("SELECT * FROM velnox_marketplace_auth.password_lookup($1)",[owner.email])).rows[0]:null;
