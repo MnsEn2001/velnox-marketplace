@@ -36,6 +36,7 @@ import {
   Settings2,
   Truck,
   ShieldCheck,
+  Store,
   ShoppingBag,
   ShoppingCart,
   LockKeyhole,
@@ -333,6 +334,10 @@ function ShopProfileOwner() {
               </div>
             </section>
 
+            {user?.accountType==="marketplace"&&<section className="mt-4 grid gap-2 rounded-2xl border bg-white p-4 sm:grid-cols-2" aria-label={tr("จัดการการเข้าสู่ระบบและร้านค้า","Manage sign-in and shops","ဝင်ရောက်မှုနှင့် ဆိုင်များ စီမံပါ")}>
+              <Link to="/profile/account#login-methods" className="flex min-h-11 items-center gap-2 rounded-lg px-2 text-sm font-medium text-brand-strong hover:bg-slate-50"><LockKeyhole className="size-4 shrink-0" aria-hidden/><span className="min-w-0 flex-1 break-words">{tr("ช่องทางเข้าสู่ระบบ","Sign-in methods","ဝင်ရောက်မှုနည်းလမ်းများ")}</span><ChevronRight className="size-4 shrink-0" aria-hidden/></Link>
+              <Link to="/auth" className="flex min-h-11 items-center gap-2 rounded-lg px-2 text-sm font-medium text-brand-strong hover:bg-slate-50"><Store className="size-4 shrink-0" aria-hidden/><span className="min-w-0 flex-1 break-words">{tr("ร้านค้าของฉันและบัญชีที่เชื่อมต่อ","My shop and connected accounts","ကျွန်ုပ်၏ဆိုင်နှင့် ချိတ်ဆက်ထားသော အကောင့်များ")}</span><ChevronRight className="size-4 shrink-0" aria-hidden/></Link>
+            </section>}
             {/* Actual order filters in the primary Marketplace account. Legacy
                 account shortcuts remain a single link, never pretending to filter. */}
             {user?.accountType==="marketplace" && <section className="mt-5 overflow-hidden rounded-squircle-lg border bg-white">

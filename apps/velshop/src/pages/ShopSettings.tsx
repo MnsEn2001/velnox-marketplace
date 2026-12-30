@@ -18,6 +18,7 @@ export default function ShopSettings(){
   const rows=[
     {to:protectedLink("/profile/account"),label:t("profile.account"),icon:UserRound},
     ...(user?.accountType==="marketplace"?[
+      {to:"/profile/account#login-methods",label:tr("ช่องทางเข้าสู่ระบบ","Sign-in methods","ဝင်ရောက်မှုနည်းလမ်းများ"),icon:UserRound},
       {to:"/profile/account#password",label:tr("ความปลอดภัยบัญชี","Account security","အကောင့် လုံခြုံရေး"),icon:LockKeyhole},
       {to:"/profile/account#sessions",label:tr("อุปกรณ์ที่เข้าสู่ระบบ","Signed-in devices","ဝင်ရောက်ထားသော စက်များ"),icon:ShieldCheck},
       {to:"/profile/account#personalization",label:tr("ความสนใจและคำแนะนำ","Interests and recommendations","စိတ်ဝင်စားမှုနှင့် အကြံပြုချက်များ"),icon:Settings2},

@@ -40,8 +40,8 @@ export function CenterQueueControls({window,thai,disabled=false,onChange}:{
   window: Controls; thai:boolean; disabled?:boolean; onChange:()=>void;
 }) {
   const t=(a:string,b:string)=>thai?a:b;
-  return <div className="flex min-w-0 flex-wrap items-end gap-2 rounded-squircle border bg-background p-2.5">
-    <label className="min-w-0 flex-1 grid gap-1 text-xs font-medium">{t("เรียงรายการ","Sort queue")}
+  return <div className="grid min-w-0 grid-cols-[auto_minmax(0,1fr)] items-end gap-2 rounded-squircle border bg-background p-2.5 sm:flex sm:flex-wrap">
+    <label className="col-span-2 min-w-0 grid gap-1 text-xs font-medium sm:flex-1">{t("เรียงรายการ","Sort queue")}
       <select className="min-h-11 w-full min-w-0 rounded-squircle border bg-white px-2 text-sm font-normal" value={window.sort} disabled={disabled} onChange={e=>{onChange();window.setSort(e.target.value as Sort);}}>
         <option value="updated">{t("อัปเดตล่าสุดก่อน","Recently updated")}</option>
         <option value="priority">{t("รอดำเนินการ / เก่าสุดก่อน","Pending first, oldest first")}</option>
@@ -53,7 +53,7 @@ export function CenterQueueControls({window,thai,disabled=false,onChange}:{
         {[10,25,50].map(n=><option key={n} value={n}>{n}</option>)}
       </select>
     </label>
-    <nav aria-label={t("หน้ารายการที่โหลด","Loaded queue pages")} className="flex w-full flex-wrap items-center justify-between gap-1.5 sm:w-auto sm:ml-auto">
+    <nav aria-label={t("หน้ารายการที่โหลด","Loaded queue pages")} className="flex w-full min-w-0 flex-wrap items-center justify-between gap-1.5 sm:w-auto sm:ml-auto">
       <Button variant="outline" type="button" className="min-h-11 min-w-11 rounded-squircle px-2" disabled={disabled||window.page<=1} onClick={()=>{onChange();window.previous();}} aria-label={t("หน้าก่อนหน้า","Previous page")}><ChevronLeft className="size-4" aria-hidden/></Button>
       <span className="font-medium tabular-nums text-xs" aria-live="polite">{t("หน้า","Page")} {window.page}/{window.pageCount}</span>
       <Button variant="outline" type="button" className="min-h-11 min-w-11 rounded-squircle px-2" disabled={disabled||window.page>=window.pageCount} onClick={()=>{onChange();window.next();}} aria-label={t("หน้าถัดไป","Next page")}><ChevronRight className="size-4" aria-hidden/></Button>

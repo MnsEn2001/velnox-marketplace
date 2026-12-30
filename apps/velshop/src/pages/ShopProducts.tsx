@@ -1,3 +1,4 @@
+import { CatalogFixtureNotice } from "@/components/shop/CatalogFixtureNotice";
 import {cartAddMessage} from "@/lib/cart-add-result";
 import {useWishlist} from "@/lib/primary-wishlist";
 import { publicOnly } from "@velnox/shared/lib/public-catalog";
@@ -578,6 +579,7 @@ export default function ShopProducts() {
       />
 
       <main className="mx-auto w-full max-w-6xl flex-1 px-4 py-6 sm:px-6 sm:py-8">
+        {data?.items?.length? <div className="mb-3"><CatalogFixtureNotice items={data.items}/></div>:null}
         <div className="grid min-w-0 gap-5 lg:grid-cols-[220px_minmax(0,1fr)]">
           {/* Sidebar (desktop) */}
           <aside className="hidden lg:block">

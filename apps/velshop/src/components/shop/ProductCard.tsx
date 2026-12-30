@@ -1,3 +1,4 @@
+import {isExplicitTestListing} from "@/components/shop/CatalogFixtureNotice";
 import { publicOnly } from "@velnox/shared/lib/public-catalog";
 import { useLanguage } from "@/lib/i18n";
 import { formatBaht, type StoreProduct } from "@velnox/shared/lib/commerce";
@@ -34,9 +35,11 @@ function fmtSold(n: number): string {
  * Tap card navigates to Product Detail (no selection sheet, no ATC on card).
  */
 export function ProductCard({ product, onOpen: _onOpen, onAdd: _onAdd, badgeLabel, wishlisted, onWishlist, wishToggling, wishlistDisabled, wishlistUnknown, compact = false, catalogOnly = publicOnly }: ProductCardProps) {
-  const { t } = useLanguage();
+  const { t, lang } = useLanguage();
+  const testListing=isExplicitTestListing(product.name);
   const available = product.inventory?.available ?? product.inventory?.quantity ?? 0;
-  const outOfStock = available <= 0;
+  const stockKnown=typeof (product.inventory?.available??product.inventory?.quantity)==="number"&&Number.isFinite(product.inventory?.available??product.inventory?.quantity);
+  const outOfStock = stockKnown&&available <= 0;
   const hasReviews = (product.reviewCount ?? 0) > 0 && product.rating != null;
   const sold = product.soldCount ?? 0;
 
@@ -131,6 +134,7 @@ export function ProductCard({ product, onOpen: _onOpen, onAdd: _onAdd, badgeLabe
           {product.name}
         </CardLink>
 
+        {testListing&&<span className="self-start rounded-md bg-amber-50 px-1.5 py-0.5 text-2xs font-medium text-amber-900" data-testid="test-listing-label">{lang==="th"?"ทดสอบ · ไม่จัดส่งจริง":lang==="my"?"စမ်းသပ် · မပို့ဆောင်ပါ":"Test · no dispatch"}</span>}
         {/* Price — current price + struck-through original when discounted. */}
         <div className="flex min-w-0 flex-wrap items-baseline gap-x-1.5 gap-y-1">
           <div className="flex items-baseline gap-x-1">
@@ -191,8 +195,8 @@ export function ProductCard({ product, onOpen: _onOpen, onAdd: _onAdd, badgeLabe
 
         {/* Stock warning (non-compact only, when no reviews/sold) */}
         {!catalogOnly && !compact && (
-          <p className={`mt-0.5 text-2xs ${outOfStock ? "font-medium text-red-500" : available <= 5 ? "font-medium text-amber-700" : "text-slate-600"}`}>
-            {outOfStock ? t("product.outOfStock") : available <= 5 ? t("product.lowStock", { count: available, unit: product.unit }) : t("product.inStockShort")}
+          <p className={`mt-0.5 text-2xs ${outOfStock ? "font-medium text-red-500" : stockKnown&&available <= 5 ? "font-medium text-amber-700" : "text-slate-600"}`}>
+            {!stockKnown?(lang==="th"?"ยังไม่ทราบสต็อก":lang==="my"?"လက်ကျန် မသိရသေးပါ":"Stock not confirmed"):outOfStock ? t("product.outOfStock") : available <= 5 ? t("product.lowStock", { count: available, unit: product.unit }) : t("product.inStockShort")}
           </p>
         )}
       </div>

@@ -1,5 +1,6 @@
 import {useEffect,useRef,useState,type FormEvent} from "react";
 import {ShieldCheck,Loader2} from "lucide-react";
+import {Link} from "react-router";
 import {Button} from "@velnox/shared/components/ui/button";
 import {Input} from "@velnox/shared/components/ui/input";
 import {useLanguage} from "@velnox/shared/lib/i18n";
@@ -11,7 +12,7 @@ function decode(raw:unknown,owner:string,revoke:boolean):Summary|null{
  keys.some(k=>!Number.isSafeInteger(d[k])||Number(d[k])<0)||Number(d.webCount)<1||Number(d.webCount)+Number(d.mobileCount)+Number(d.sellerCount)!==Number(d.otherCount)+1)return null;
  return {owner,currentSurface:"web",currentExpiresAt:d.currentExpiresAt,webCount:Number(d.webCount),mobileCount:Number(d.mobileCount),sellerCount:Number(d.sellerCount),otherCount:Number(d.otherCount),...(revoke?{revokedCount:Number(d.revokedCount)}:{})};
 }
-export default function PrimarySessionManagement({owner}:{owner:string}){
+export default function PrimarySessionManagement({owner,passwordless=false}:{owner:string;passwordless?:boolean}){
  const {lang}=useLanguage(),th=lang==="th",txt=(a:string,b:string)=>th?a:b;
  const [enabled,setEnabled]=useState(false),[summary,setSummary]=useState<Summary|null>(null),[password,setPassword]=useState(""),[busy,setBusy]=useState(false),[error,setError]=useState(""),[notice,setNotice]=useState("");
  const lock=useRef(false),controller=useRef<AbortController|null>(null);
@@ -35,7 +36,7 @@ export default function PrimarySessionManagement({owner}:{owner:string}){
  }
  useEffect(()=>{void load();return()=>controller.current?.abort()},[owner]);
  async function revoke(e:FormEvent){
-  e.preventDefault();if(lock.current||!summary||summary.otherCount===0||!password||password.length>128)return;
+  e.preventDefault();if(passwordless||lock.current||!summary||summary.otherCount===0||!password||password.length>128)return;
   lock.current=true;setBusy(true);setError("");setNotice("");
   const c=new AbortController();controller.current=c;
   try{const {res,data}=await request(true,AbortSignal.any([c.signal,AbortSignal.timeout(20000)]));if(c.signal.aborted)return;
@@ -52,7 +53,8 @@ export default function PrimarySessionManagement({owner}:{owner:string}){
  <p className="mt-2 text-xs text-slate-500">{txt("นับเฉพาะเซสชันที่ยังไม่หมดอายุ ไม่ใช่รายชื่ออุปกรณ์จริง","Counts active sessions only; device names are not collected.")}</p>
  {summary?<><dl className="grid grid-cols-2 gap-2 mt-3 text-sm">{[[txt("เว็บผู้ซื้อ","Buyer web"),summary.webCount],[txt("มือถือ","Mobile"),summary.mobileCount],[txt("เว็บผู้ขาย","Seller web"),summary.sellerCount],[txt("เซสชันอื่น","Other sessions"),summary.otherCount]].map(([label,value])=><div key={label} className="rounded-lg border p-2"><dt>{label}</dt><dd className="font-semibold text-lg">{value}</dd></div>)}</dl>
  <p className="mt-2 text-xs">{txt("เซสชันนี้หมดอายุ","Current session expires")}: {new Date(summary.currentExpiresAt).toLocaleString(th?"th-TH":"en-US")}</p>
- {summary.otherCount>0&&<form onSubmit={revoke} className="mt-4 grid gap-2"><label className="grid gap-1 text-sm">{txt("รหัสผ่านปัจจุบันเพื่อออกจากระบบอื่น","Current password to sign out other sessions")}<Input type="password" autoComplete="current-password" maxLength={128} required value={password} onChange={e=>setPassword(e.target.value)} disabled={busy}/></label>
+ {summary.otherCount>0&&passwordless&&<div className="mt-3 grid gap-2 text-sm text-slate-600"><p>{txt("การออกจากเซสชันอื่นต้องใช้รหัสผ่าน Velnox และยังไม่รองรับบัญชี Google เท่านั้น คุณสามารถออกจากระบบอุปกรณ์นี้ได้ในหน้าโปรไฟล์","Signing out other sessions currently requires a Velnox password and is unavailable to Google-only accounts. You can sign out this device from your profile.")}</p><Button variant="outline" className="min-h-11" asChild><Link to="/profile">{txt("กลับไปหน้าโปรไฟล์","Go to profile")}</Link></Button></div>}
+ {summary.otherCount>0&&!passwordless&&<form onSubmit={revoke} className="mt-4 grid gap-2"><label className="grid gap-1 text-sm">{txt("รหัสผ่านปัจจุบันเพื่อออกจากระบบอื่น","Current password to sign out other sessions")}<Input type="password" autoComplete="current-password" maxLength={128} required value={password} onChange={e=>setPassword(e.target.value)} disabled={busy}/></label>
  <Button type="submit" variant="outline" disabled={!password||busy}>{busy&&<Loader2 className="size-4 animate-spin"/>}{txt("ออกจากระบบเซสชันอื่นทั้งหมด","Sign out all other sessions")}</Button></form>}</>:<Button variant="outline" className="mt-3" disabled={busy} onClick={()=>void load()}>{txt("โหลดใหม่","Reload")}</Button>}
  {notice&&<p role="status" className="mt-2 text-sm text-brand">{notice}</p>}{error&&<p role="alert" className="mt-2 text-sm text-rose-700">{error}</p>}
  </section>;

@@ -1,3 +1,4 @@
+import {safePrimaryBuyerReturn,takePrimaryBuyerSocialReturn} from "@velnox/shared/lib/primary-auth-return";
 import {PrimarySocialButtons} from "@velnox/shared/components/PrimarySocialButtons";
 import { Button } from "@velnox/shared/components/ui/button";
 import ProvisionalSellerAuth from "./ProvisionalSellerAuth";
@@ -181,8 +182,17 @@ function Auth() {
     return ()=>{clearTimeout(timer);controller.abort();};
   },[provisional]);
   useEffect(()=>{
-    if(provisionalSession?.accountType==="marketplace"&&searchParams.get("social")==="signed-in")window.location.replace("/");
-  },[provisionalSession,searchParams]);
+    if(provisionalSession?.accountType!=="marketplace")return;
+    if(searchParams.get("social")==="signed-in"){
+      window.location.replace(takePrimaryBuyerSocialReturn()??"/");return;
+    }
+    // Preserve a legitimate explicit password login destination. A returned
+    // account-link callback instead stays on its confirmation/account screen.
+    if(!searchParams.has("social")){
+      const target=safePrimaryBuyerReturn(returnTo);
+      if(target)window.location.replace(target);
+    }
+  },[provisionalSession,searchParams,returnTo]);
   async function logoutProvisional(){
     setSubmitting(true);setError(null);
     try {
@@ -845,7 +855,7 @@ function Auth() {
               <button type="button" className="ml-2 text-brand underline" disabled={busy} onClick={()=>{setGoogleIntent(false);setError(null);setTurnstileBlockedMessage(false);}}>{t("auth.usePasswordInstead")}</button>
             </div>}
 
-            <div className="relative">
+            <div className={primarySocialIntent?"hidden":"relative"}>
               <div className="absolute inset-0 flex items-center">
                 <span className="w-full border-t border-slate-200" />
               </div>
@@ -907,7 +917,7 @@ function Auth() {
             ) : (
               <form
                 onSubmit={mode === "login" ? handleEmailPasswordLogin : handleEmailPasswordRegister}
-                className="grid gap-2.5"
+                className={primarySocialIntent?"hidden":"grid gap-2.5"}
               >
                 <Input
                   id="email"

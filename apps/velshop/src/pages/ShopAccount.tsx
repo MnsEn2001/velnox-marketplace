@@ -1,3 +1,4 @@
+import {PrimaryLoginMethods, usePrimaryLoginMethod} from "@/components/shop/PrimaryLoginMethods";
 import {PersonalizationSettings} from "@/components/shop/PrimaryPersonalization";
 import PrimarySessionManagement from "@/components/shop/PrimarySessionManagement";
 import PrimaryPasswordChange from "@/components/shop/PrimaryPasswordChange";
@@ -44,6 +45,7 @@ export default function ShopAccount() {
 function ShopAccountOwner({expectedOwner}:{expectedOwner?:string}) {
   const { t,lang } = useLanguage();
   const location=useLocation();
+  const {method:loginMethod,retry:retryLoginMethod}=usePrimaryLoginMethod(expectedOwner);
   const myProfile = useAction(api.customer.myProfile);
   const updateProfile = useAction(api.customer.updateProfileAction);
 
@@ -95,7 +97,9 @@ function ShopAccountOwner({expectedOwner}:{expectedOwner?:string}) {
     };
   }, [myProfile,expectedOwner,reloadCount]);
 
-  useEffect(()=>{if(loading||!profile||!location.hash)return;const id=location.hash.slice(1);if(!["password","sessions","personalization"].includes(id))return;const frame=requestAnimationFrame(()=>document.getElementById(id)?.scrollIntoView({block:"start"}));return()=>cancelAnimationFrame(frame);},[loading,profile,location.hash]);
+  useEffect(()=>{if(loginMethod.kind==="changed"){setProfile(null);setName("");setPhone("");}},[loginMethod.kind]);
+
+  useEffect(()=>{if(loading||!profile||!location.hash)return;const id=location.hash.slice(1);if(!["login-methods","password","sessions","personalization"].includes(id))return;const frame=requestAnimationFrame(()=>document.getElementById(id)?.scrollIntoView({block:"start"}));return()=>cancelAnimationFrame(frame);},[loading,profile,location.hash,loginMethod.kind]);
 
   const dirty = name.trim() !== (profile?.name ?? "") || phone.trim() !== (profile?.phone ?? "");
 
@@ -164,7 +168,7 @@ function ShopAccountOwner({expectedOwner}:{expectedOwner?:string}) {
 
       <main className="mx-auto w-full max-w-xl px-4 py-8 sm:px-6 sm:py-10">
         <div className="flex items-center gap-3">
-          <Button variant="ghost" size="icon" className="size-10 shrink-0 text-slate-500" asChild>
+          <Button variant="ghost" size="icon" className="size-11 shrink-0 text-slate-500" asChild>
             <Link to="/profile" aria-label={t("account.backToProfile")}>
               <ChevronLeft className="size-5" />
             </Link>
@@ -175,7 +179,7 @@ function ShopAccountOwner({expectedOwner}:{expectedOwner?:string}) {
           </div>
         </div>
 
-        {loading ? (
+        {expectedOwner&&loginMethod.kind==="changed" ? <PrimaryLoginMethods method={loginMethod} retry={retryLoginMethod}/> : loading ? (
           <div className="mt-8 space-y-4">
             <Skeleton className="h-24 rounded-2xl" />
             <Skeleton className="h-64 rounded-2xl" />
@@ -276,6 +280,8 @@ function ShopAccountOwner({expectedOwner}:{expectedOwner?:string}) {
                     placeholder={t("account.namePlaceholder")}
                     className="h-11 rounded-md border-slate-200"
                     maxLength={80}
+                    autoComplete="name"
+                    disabled={saving}
                   />
                 </div>
                 <div className="grid gap-2">
@@ -283,6 +289,9 @@ function ShopAccountOwner({expectedOwner}:{expectedOwner?:string}) {
                   <Input
                     id="acct-phone"
                     type="tel"
+                    autoComplete="tel"
+                    maxLength={20}
+                    disabled={saving}
                     value={phone}
                     onChange={(e) => setPhone(e.target.value)}
                     placeholder={t("account.phonePlaceholder")}
@@ -292,14 +301,14 @@ function ShopAccountOwner({expectedOwner}:{expectedOwner?:string}) {
                 </div>
                 <div className="grid gap-2">
                   <Label>{t("account.email")}</Label>
-                  <div className="flex h-11 items-center rounded-md border border-slate-100 bg-slate-50 px-3 text-sm text-slate-500">
+                  <div className="min-h-11 min-w-0 break-all rounded-md border border-slate-100 bg-slate-50 px-3 py-2.5 text-sm text-slate-500">
                     {profile?.email ?? "—"}
                   </div>
                   <p className="text-2xs text-slate-400">{t("account.emailLocked")}</p>
                 </div>
               </div>
               <Button
-                className="mt-5 w-full gap-1.5 bg-slate-900 text-white hover:bg-slate-800"
+                className="mt-5 min-h-11 w-full gap-1.5 bg-slate-900 text-white hover:bg-slate-800"
                 onClick={() => void handleSave()}
                 disabled={saving || !dirty}
               >
@@ -307,8 +316,13 @@ function ShopAccountOwner({expectedOwner}:{expectedOwner?:string}) {
                 {saving ? t("account.saving") : t("account.save")}
               </Button>
             </section>
-            {expectedOwner&&<PrimaryPasswordChange key={expectedOwner} owner={expectedOwner}/>}
-            {expectedOwner&&<PrimarySessionManagement key={"sessions:"+expectedOwner} owner={expectedOwner}/>}
+            {expectedOwner&&<PrimaryLoginMethods method={loginMethod} retry={retryLoginMethod}/>}
+            {expectedOwner&&loginMethod.kind==="google-only"&&<section id="password" className="mt-5 scroll-mt-24 rounded-2xl border bg-white p-4 sm:p-5" aria-label={lang==="th"?"ความปลอดภัยบัญชี":lang==="my"?"အကောင့်လုံခြုံရေး":"Account security"}>
+              <h2 className="text-sm font-bold">{lang==="th"?"ความปลอดภัยบัญชี":lang==="my"?"အကောင့်လုံခြုံရေး":"Account security"}</h2>
+              <p className="mt-2 text-sm text-slate-600">{lang==="th"?"บัญชี Google เท่านั้นยังไม่มีรหัสผ่าน Velnox ให้เปลี่ยน จัดการรหัสผ่านและการรักษาความปลอดภัยจากบัญชี Google ของคุณแทน":lang==="my"?"Google ဖြင့်သာ ဝင်ရောက်သော အကောင့်တွင် ပြောင်းရန် Velnox စကားဝှက်မရှိပါ။ Google အကောင့်တွင် လုံခြုံရေးကို စီမံပါ။":"A Google-only account has no Velnox password to change. Manage your password and security in your Google account instead."}</p>
+            </section>}
+            {expectedOwner&&["password","unknown"].includes(loginMethod.kind)&&<PrimaryPasswordChange key={expectedOwner} owner={expectedOwner}/>}
+            {expectedOwner&&["password","google-only","unknown"].includes(loginMethod.kind)&&<PrimarySessionManagement key={"sessions:"+expectedOwner} owner={expectedOwner} passwordless={loginMethod.kind==="google-only"}/>}
             {expectedOwner&&<PersonalizationSettings key={"personalization:"+expectedOwner} owner={expectedOwner}/>}
           </>
         )}

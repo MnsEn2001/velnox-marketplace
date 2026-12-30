@@ -1,3 +1,4 @@
+import { CatalogFixtureNotice } from "@/components/shop/CatalogFixtureNotice";
 import {cartAddMessage} from "@/lib/cart-add-result";
 import {useWishlist} from "@/lib/primary-wishlist";
 import { ShopFooter } from "@/components/shop/ShopFooter";
@@ -231,6 +232,7 @@ export default function ShopDetail() {
           {t("nav.market")}
         </Link>
 
+        <CatalogFixtureNotice items={products} shopName={shop.name}/>
         {/* ── Shop Header (compact) ── */}
         <section className="mt-3 overflow-hidden rounded-xl border border-slate-200 bg-white">
           {/* Cover image — smaller on mobile */}

@@ -162,13 +162,17 @@ export default function CenterPortal() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [overviewRevision, setOverviewRevision] = useState(0);
+  const [sessionNotice,setSessionNotice] = useState<"expired"|"signedOut"|null>(null);
   const inFlight = useRef(false);
   const [params, setParams] = useSearchParams();
   const unavailable = tr("ระบบเข้าสู่ระบบ VelCenter ยังไม่พร้อม กรุณาลองใหม่หรือติดต่อผู้ดูแลระบบ", "VelCenter sign-in is temporarily unavailable. Try again or contact your administrator.");
-  const expired = useCallback(() => {
+  const clearActor = useCallback(() => {
     setActor(null); setPassword(""); setTotp("");
     setError("");
   }, []);
+  const expired = useCallback(() => {
+    clearActor();setSessionNotice("expired");
+  }, [clearActor]);
   useEffect(() => {
     let active=true;
     const ctrl=new AbortController();
@@ -204,12 +208,13 @@ export default function CenterPortal() {
         if(!active||inFlight.current)return;
         if(!readiness.ok){expired();setStatus(emptyStatus);return;}
         const next=parseStatus(readiness.data);
-        setStatus(next);
-        if(!next.ready){expired();return;}
+        if(!next.ready){setStatus(next);expired();return;}
         const me=await centerRequest("me",undefined,ctrl.signal);
         if(!active||inFlight.current)return;
         const verified=me.ok?parseActor(me.data):null;
-        if(!verified||verified.id!==actor.id||verified.role!==actor.role)expired();
+        if(!verified||verified.id!==actor.id||verified.role!==actor.role){expired();return;}
+        // Update capability visibility only after confirming the same MFA actor.
+        setStatus(next);
       }catch{if(active&&!inFlight.current){expired();setStatus(emptyStatus);}}
       finally{clearTimeout(timer);checking=false;}
     };
@@ -229,6 +234,7 @@ export default function CenterPortal() {
   }
   if (requested==="orders") requested="order-support";
   const active=available.find(s=>s.id===requested)??available[0];
+  const unavailableSection=!!requested&&!available.some(s=>s.id===requested);
   const currentKey=active?.id;
   const focusTarget=useRef<SectionKey|null>(null);
   const focusSection=(id:SectionKey)=>{
@@ -241,9 +247,9 @@ export default function CenterPortal() {
   },[currentKey]);
   function selectSection(id:SectionKey) {
     if(!available.some(section=>section.id===id))return;
-    if(currentKey===id){focusSection(id);return;}
-    focusTarget.current=id;
-    setParams(previous=>{const next=new URLSearchParams(previous);next.set("tab",id);return next;});
+    if(currentKey===id){focusSection(id);if(params.get("tab")===id&&!params.has("returnTo"))return;}
+    else focusTarget.current=id;
+    setParams(previous=>{const next=new URLSearchParams(previous);next.set("tab",id);next.delete("returnTo");return next;});
   }
 
   function errorText(response: { status: number; code?: string }) {
@@ -266,7 +272,7 @@ export default function CenterPortal() {
       const me=await centerRequest("me");
       const confirmed=me.ok?parseActor(me.data):null;
       if (!confirmed) {setError(unavailable);return;}
-      setActor(confirmed);
+      setActor(confirmed);setSessionNotice(null);
     } catch {setError(unavailable);}
     finally {setPassword("");setTotp("");setBusy(false);inFlight.current=false;}
   }
@@ -276,7 +282,7 @@ export default function CenterPortal() {
     try {
       const r=await centerRequest("logout",{});
       const me=await centerRequest("me");
-      if (me.status===401||me.status===403) {expired();setEmail("");return;}
+      if (me.status===401||me.status===403) {clearActor();setSessionNotice("signedOut");setEmail("");return;}
       const verified=me.ok?parseActor(me.data):null;
       if(!verified||verified.id!==actor?.id||verified.role!==actor?.role){expired();}
       setError(r.ok?unavailable:errorText(r));
@@ -311,6 +317,7 @@ export default function CenterPortal() {
           </div>
           {loading?<div role="status" className="flex items-center gap-2 py-5 text-sm text-slate-500"><Loader2 className="size-5 animate-spin"/>{tr("กำลังตรวจสอบระบบ","Checking service")}</div>:
             <form className="grid gap-4" onSubmit={login}>
+              {sessionNotice&&<p role="status" className="rounded-squircle border bg-slate-50 p-3 text-sm text-slate-700">{sessionNotice==="expired"?tr("เซสชันหมดอายุหรือสิทธิ์เปลี่ยนแปลง กรุณาเข้าสู่ระบบอีกครั้ง","Your session ended or access changed. Sign in again."):tr("ออกจากระบบแล้ว","Signed out.")}</p>}
               {!status.ready&&<div role="status" className="rounded-squircle border bg-slate-50 p-3 text-sm">{unavailable}<Button type="button" variant="outline" className="mt-3 min-h-11 w-full rounded-squircle" onClick={()=>setReload(n=>n+1)}>{tr("ลองใหม่","Try again")}</Button></div>}
               <label className="grid gap-1.5 text-sm font-medium">{tr("อีเมล","Email")}<Input type="email" aria-label={tr("อีเมล","Email")} autoComplete="username" required disabled={!status.ready||busy} value={email} onChange={e=>setEmail(e.target.value)} className="min-h-11 rounded-squircle"/></label>
               <label className="grid gap-1.5 text-sm font-medium">{tr("รหัสผ่าน","Password")}
@@ -375,6 +382,7 @@ export default function CenterPortal() {
           </div>
           <span className="inline-flex items-center gap-1.5 rounded-squircle-xs bg-accent px-2.5 py-1 text-xs font-medium text-emerald-800"><Check className="size-3.5"/>{tr("ยืนยันเซสชันจริงแล้ว","Live session verified")}</span>
         </div>
+        {unavailableSection&&<p role="status" className="mb-4 rounded-squircle border bg-amber-50 px-4 py-3 text-sm text-amber-900">{tr("ส่วนงานที่เปิดจากลิงก์ยังไม่พร้อมสำหรับบัญชีนี้ แสดงส่วนงานที่ได้รับสิทธิ์แทน","The requested workspace is not available for this account. Showing an accessible workspace instead.")}</p>}
         {error&&<p role="alert" className="mb-4 rounded-squircle bg-red-50 px-4 py-3 text-sm text-red-700">{error}</p>}
         {currentKey==="overview"&&available.length>1&&<section className="hidden lg:block mb-6" aria-label={tr("ไปยังงานที่ได้รับสิทธิ์","Available workflows")}>
           <h2 className="mb-3 text-base font-semibold">{tr("ไปยังงานที่ได้รับสิทธิ์","Available workflows")}</h2>

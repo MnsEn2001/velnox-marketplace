@@ -33,7 +33,7 @@ const origin="https://velshop.pages.dev",id=n=>"43000000-0000-4000-8000-"+String
  await page.getByRole("heading",{name:"Fixture Store"}).waitFor();await overflow();await shot("store");
  const shopSearch=page.getByRole("searchbox",{name:/ค้นหาสินค้าในร้าน|Search shop products/});
  const sort=page.getByRole("combobox",{name:/เรียงสินค้าในร้าน|Sort shop products/});
- const stock=page.getByRole("checkbox",{name:/มีสินค้าพร้อมส่งเท่านั้น|In stock only/});
+ const stock=page.getByRole("checkbox",{name:/เฉพาะสินค้าที่มีสต็อก|In stock only/});
  await shopSearch.fill("  alpha ");assert.equal(await page.getByRole("link",{name:"Fixture Beta",exact:true}).count(),0);
  await page.getByRole("button",{name:/ล้างทั้งหมด|Clear all/}).click();
  await stock.check();assert.equal(await page.getByRole("link",{name:"Fixture Beta",exact:true}).count(),0);

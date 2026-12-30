@@ -1,3 +1,4 @@
+import { CatalogFixtureNotice } from "@/components/shop/CatalogFixtureNotice";
 import {PersonalizedHome} from "@/components/shop/PrimaryPersonalization";
 import {cartAddMessage} from "@/lib/cart-add-result";
 import {useWishlist} from "@/lib/primary-wishlist";
@@ -312,7 +313,7 @@ export default function ShopHome() {
     } catch {toast.error(t("productDetail.wishlistFailed"));}
   };
 
-  useEffect(() => { setSeo({ title: t("home.seoTitle", { shop: "VelShop" }), description: t("home.seoDesc", { tagline: "ซื้อขายของจริง ปลีกและส่ง ในที่เดียว" }) }); }, [t]);
+  useEffect(() => { setSeo({ title: t("home.seoTitle", { shop: "VelShop" }), description: t("home.seoDesc", { tagline: lang==="th"?"ตลาด Velnox ปลีกและส่ง":lang==="my"?"Velnox ဈေးကွက်":"Velnox marketplace" }) }); }, [t,lang]);
 
   return (
     <div className="flex min-h-screen flex-col bg-background pb-28 text-slate-900 md:pb-12">
@@ -322,6 +323,7 @@ export default function ShopHome() {
       <section className="bg-white">
         <div className="mx-auto w-full max-w-6xl px-4 pt-2.5 sm:px-6 sm:pt-3">
           <AnnouncementCarousel items={announcements} />
+          {!productsData.loading&&<div className="mt-3"><CatalogFixtureNotice items={products}/></div>}
         </div>
       </section>
 

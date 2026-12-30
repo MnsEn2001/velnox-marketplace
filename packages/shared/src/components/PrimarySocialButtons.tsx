@@ -1,3 +1,4 @@
+import {savePrimaryBuyerSocialReturn} from "@velnox/shared/lib/primary-auth-return";
 import {useEffect,useRef,useState} from "react";
 import {Button} from "@velnox/shared/components/ui/button";
 import {Input} from "@velnox/shared/components/ui/input";
@@ -40,53 +41,91 @@ export function PrimarySocialButtons({linkedAccount=false,onIntentChange,disable
  const {lang}=useLanguage();const txt=(th:string,en:string)=>lang==="th"?th:en;
  const [available,setAvailable]=useState<Record<Provider,Availability>>({google:absent,line:absent});
  const [intent,setIntent]=useState<Provider|null>(null),[password,setPassword]=useState(""),[error,setError]=useState(""),[busy,setBusy]=useState(false);
- const active=useRef(false);
+ const active=useRef(false),autoArmed=useRef(false);
+ const [statusPending,setStatusPending]=useState(true),[statusRetry,setStatusRetry]=useState(0),[statusError,setStatusError]=useState(false);
  const challenge=useTurnstile({enabled:!!intent,action:"social_start",appearance:"interaction-only"});
+ // Each provider reports independently: paused/unconfigured LINE must never
+ // delay Google's status or disable it when its own request succeeded.
  useEffect(()=>{
-  if(!["https://velshop.pages.dev","https://velseller.pages.dev"].includes(window.location.origin))return;
-  const ctl=new AbortController();const timeout=setTimeout(()=>ctl.abort(),15000);
-  Promise.all(providers.map(async p=>{
-    try{const r=await fetch(endpoint(p,"status"),{credentials:"same-origin",cache:"no-store",redirect:"error",signal:ctl.signal});
-      const j=await r.json();return [p,r.ok&&j.success===true&&j.data?.provider===p&&j.data.enabled===true?{enabled:true,linked:j.data.linked===true,canRegister:j.data.canRegister===true,passwordless:j.data.passwordless===true}:absent] as const;
-    }catch{return [p,absent] as const}
-  })).then(entries=>{if(!ctl.signal.aborted)setAvailable(Object.fromEntries(entries) as Record<Provider,Availability>)}).finally(()=>clearTimeout(timeout));
-  return()=>{ctl.abort();clearTimeout(timeout)};
- },[linkedAccount]);
+  if(!["https://velshop.pages.dev","https://velseller.pages.dev"].includes(window.location.origin)){setStatusPending(false);return;}
+  const ctl=new AbortController();
+  const children=new Set<AbortController>();
+  setStatusPending(true);setStatusError(false);
+  for(const p of providers){
+    (async()=>{
+      const requestController=new AbortController();children.add(requestController);
+      const timer=window.setTimeout(()=>requestController.abort(),10000);
+      try{
+        const r=await fetch(endpoint(p,"status"),{credentials:"same-origin",cache:"no-store",redirect:"error",signal:requestController.signal});
+        const j=await r.json().catch(()=>null);
+        if(ctl.signal.aborted)return;
+        const valid=r.ok&&j?.success===true&&j.data?.provider===p&&j.data?.enabled===true;
+        setAvailable(old=>({...old,[p]:valid?{enabled:true,linked:j.data.linked===true,canRegister:j.data.canRegister===true,passwordless:j.data.passwordless===true}:absent}));
+        if(p==="google")setStatusError(!valid);
+      }catch{
+        if(ctl.signal.aborted)return;
+        setAvailable(old=>({...old,[p]:absent}));if(p==="google")setStatusError(true);
+      }finally{
+        window.clearTimeout(timer);children.delete(requestController);
+        if(p==="google"&&!ctl.signal.aborted)setStatusPending(false);
+      }
+    })();
+  }
+  return()=>{ctl.abort();for(const c of children)c.abort()};
+ },[linkedAccount,statusRetry]);
+ // Back/forward cache may restore an earlier sign-in screen after Google
+ // cancellation or navigation. Never reuse a previous challenge or attempt.
+ useEffect(()=>{
+  const restore=(e:PageTransitionEvent)=>{if(e.persisted){active.current=false;autoArmed.current=false;setIntent(null);onIntentChange?.(false);setBusy(false);setPassword("");setError("");setStatusRetry(n=>n+1)}};
+  window.addEventListener("pageshow",restore);return()=>window.removeEventListener("pageshow",restore);
+ },[onIntentChange]);
  const outcome=typeof window!=="undefined"?new URLSearchParams(window.location.search).get("social"):null;
- const notice=outcome==="not-linked"?txt("อีเมลนี้มีบัญชี Velnox อยู่แล้ว กรุณาเข้าด้วยรหัสผ่านเดิม แล้วเชื่อม Google ในหน้าบัญชี","An existing Velnox account needs linking. Sign in with its original password and connect Google."):outcome==="needs-shop"?txt("ยังไม่พบร้านค้าที่ใช้งานได้ กรุณาเข้าสู่ VelShop ด้วย Google แล้วสมัครร้านค้าก่อน หรือเชื่อม Google กับบัญชีร้านค้าเดิม","No eligible shop found. Sign in with Google on VelShop and enroll a shop, or connect Google to the existing seller account."):outcome==="email-unavailable"?txt("Google ไม่ได้ส่งอีเมลที่ยืนยันแล้ว กรุณาเลือกบัญชี Google อื่น หรือใช้บัญชี Velnox เดิม","Google did not provide a verified email. Choose another Google account or use your existing Velnox account."):outcome==="conflict"?txt("บัญชีนี้เชื่อมกับบัญชีอื่นแล้ว หรือเซสชันหมดอายุ","Identity already linked elsewhere or session expired."):outcome==="cancelled"?txt("ยกเลิกการเข้าสู่ระบบแล้ว","Sign-in cancelled."):outcome==="failed"?txt("เข้าสู่ระบบไม่สำเร็จ กรุณาลองใหม่","Could not complete sign-in. Try again."):null;
+ const notice=outcome==="not-linked"&&linkedAccount?txt("เข้าสู่บัญชีเดิมแล้ว เลือกเชื่อม Google และยืนยันรหัสผ่านเพื่อใช้ครั้งถัดไป","You signed in to the existing account. Connect Google and confirm its password to use next time."):outcome==="not-linked"?txt("อีเมลนี้มีบัญชี Velnox อยู่แล้ว กรุณาเข้าด้วยรหัสผ่านเดิม แล้วเชื่อม Google ในหน้าบัญชี","An existing Velnox account needs linking. Sign in with its original password and connect Google."):outcome==="needs-shop"?txt("ยังไม่พบร้านค้าที่ใช้งานได้ กรุณาเข้าสู่ VelShop ด้วย Google แล้วสมัครร้านค้าก่อน หรือเชื่อม Google กับบัญชีร้านค้าเดิม","No eligible shop found. Sign in with Google on VelShop and enroll a shop, or connect Google to the existing seller account."):outcome==="email-unavailable"?txt("Google ไม่ได้ส่งอีเมลที่ยืนยันแล้ว กรุณาเลือกบัญชี Google อื่น หรือใช้บัญชี Velnox เดิม","Google did not provide a verified email. Choose another Google account or use your existing Velnox account."):outcome==="conflict"?txt("บัญชีนี้เชื่อมกับบัญชีอื่นแล้ว หรือเซสชันหมดอายุ","Identity already linked elsewhere or session expired."):outcome==="cancelled"?txt("ยกเลิกการเข้าสู่ระบบแล้ว","Sign-in cancelled."):outcome==="failed"?txt("เข้าสู่ระบบไม่สำเร็จ กรุณาลองใหม่","Could not complete sign-in. Try again."):null;
  async function start(){
   if(!intent||disabled||active.current||available[intent].passwordless||!available[intent].enabled||linkedAccount&&!password)return;
   const token=challenge.token??challenge.peek();if(!token)return;
-  const p=intent,unlink=linkedAccount&&available[p].linked;active.current=true;setBusy(true);setError("");
+  const p=intent,unlink=linkedAccount&&available[p].linked;active.current=true;autoArmed.current=false;setBusy(true);setError("");let redirected=false;
   try{
    const r=await fetch(endpoint(p,"start"),{method:"POST",credentials:"same-origin",cache:"no-store",redirect:"error",headers:{"Content-Type":"application/json"},body:JSON.stringify({mode:unlink?"unlink":linkedAccount?"link":"login",turnstileToken:token,...(linkedAccount?{password}:{})}),signal:AbortSignal.timeout(15000)});
    const j=await r.json();
-   if(!r.ok||j.success!==true)throw Error(r.status===401?"password":"failed");
+   if(!r.ok||j.success!==true)throw Error(r.status===401?"password":r.status===429?"rate-limited":"failed");
    if(unlink){
     if(j.data?.unlinked!==true||j.data?.otherSessionsRevoked!==true)throw Error();
     setAvailable(old=>({...old,[p]:{enabled:true,linked:false}}));setIntent(null);onIntentChange?.(false);return;
    }
    const u=new URL(j.data?.authorizationUrl),expected=p==="google"?"https://accounts.google.com/o/oauth2/v2/auth":"https://access.line.me/oauth2/v2.1/authorize";
    if(u.origin+u.pathname!==expected||u.username||u.password||u.hash||u.searchParams.get("redirect_uri")!==window.location.origin+endpoint(p,"callback"))throw Error();
-   window.location.assign(u.toString());
+   if(!linkedAccount&&p==="google")savePrimaryBuyerSocialReturn(new URLSearchParams(window.location.search).get("returnTo"));
+   window.location.assign(u.toString());redirected=true;
   }catch(e){
-   setError(e instanceof Error&&e.message==="password"?txt("ตรวจสอบรหัสผ่านและบัญชีอีกครั้ง","Check your password and account."):txt("เชื่อมต่อไม่สำเร็จ กรุณาลองใหม่","Connection failed. Try again."));
+   setError(e instanceof Error&&e.message==="password"?txt("ตรวจสอบรหัสผ่านและบัญชีอีกครั้ง","Check your password and account."):e instanceof Error&&e.message==="rate-limited"?txt("ลองหลายครั้งเกินไป กรุณารอสักครู่แล้วลองใหม่","Too many attempts. Wait a while before retrying."):txt("เชื่อมต่อไม่สำเร็จ กรุณาลองใหม่","Connection failed. Try again."));
    challenge.consume();
-  }finally{setPassword("");setBusy(false);active.current=false}
+  }finally{setPassword("");if(!redirected){setBusy(false);active.current=false}}
  }
+ // One deliberate click starts guest Google sign-in; once Cloudflare returns
+ // a fresh token, start exactly once. An error never automatically retries.
+ // Connected accounts/unlink still require an explicit password confirmation.
+ useEffect(()=>{
+  if(!linkedAccount&&intent==="google"&&autoArmed.current&&challenge.ready&&!disabled&&!busy){
+    autoArmed.current=false;void start();
+  }
+ },[linkedAccount,intent,challenge.ready,disabled,busy,available.google.enabled]);
  return <section className="grid gap-2" aria-label={txt("บัญชีที่เชื่อมต่อ","Connected accounts")}>
- {notice&&<p role="alert" className="rounded-lg bg-amber-50 p-2 text-sm text-amber-900">{notice}</p>}
+ {notice&&<p role={linkedAccount&&outcome==="not-linked"?"status":"alert"} className="rounded-lg bg-amber-50 p-2 text-sm text-amber-900">{notice}</p>}
+ {statusPending&&<p role="status" className="text-xs text-slate-600">{txt("กำลังตรวจสอบ Google…","Checking Google…")}</p>}
+ {statusError&&!intent&&<div className="flex items-center justify-between gap-2 text-xs text-slate-600"><span>{txt("Google ยังไม่พร้อม ใช้อีเมลได้","Google unavailable. Use email instead.")}</span><Button type="button" size="sm" variant="ghost" disabled={statusPending||disabled} onClick={()=>setStatusRetry(n=>n+1)}>{txt("ลองใหม่","Retry")}</Button></div>}
  {!linkedAccount&&!notice&&available.google.enabled&&!intent&&<p className="text-xs text-slate-600">{available.google.canRegister?txt("สมัครหรือเข้าสู่ระบบด้วย Google ได้ทันที สำหรับบัญชีเดิมให้เชื่อมในหน้าบัญชีก่อน","Create an account or sign in with Google. Existing accounts must connect Google first."):txt("เชื่อม Google กับบัญชีร้านค้าเดิมก่อน หรือสมัครร้านค้าผ่าน VelShop","Connect Google to an existing seller account or enroll your shop on VelShop.")}</p>}
  {outcome==="needs-shop"&&<a href="https://velshop.pages.dev/auth" className="text-sm text-brand underline">{txt("ไปที่ VelShop","Go to VelShop")}</a>}
  {linkedAccount&&available.google.passwordless&&<p className="text-xs text-slate-600">{txt("บัญชีนี้สมัครด้วย Google ให้ใช้ Google เข้าสู่ระบบ ไม่ต้องใช้รหัสผ่าน Velnox","This account was created with Google. Sign in using Google, without a Velnox password.")}</p>}
  {outcome==="linked"&&linkedAccount&&providers.some(p=>available[p].linked)&&<p role="status" className="text-xs text-brand">{txt("มีบัญชีที่เชื่อมต่อแล้ว ตรวจสอบสถานะด้านล่าง","Connected account confirmed. See status below.")}</p>}
- {providers.map(p=><Button key={p} type="button" variant="outline" className={"min-h-11 w-full h-auto "+(p==="line"?"bg-[#06C755] text-white hover:bg-[#05b34c]":"bg-white text-slate-700")} disabled={disabled||!available[p].enabled||busy||intent===p||linkedAccount&&available[p].passwordless===true} onClick={()=>{setIntent(p);onIntentChange?.(true);setPassword("");setError("");if(intent)challenge.reset()}}>{p==="google"?<GoogleIcon className="size-4 shrink-0"/>:<MessageCircle className="size-4 shrink-0"/>}{linkedAccount?(available[p].passwordless?txt("เข้าสู่ระบบด้วย ","Signed in with "):available[p].linked?txt("เชื่อมแล้ว · ยกเลิก ","Connected · Disconnect "):txt("เชื่อม ","Connect ")):txt("เข้าสู่ระบบด้วย ","Sign in with ")}{name(p)}{!available[p].enabled?" · "+txt("ยังไม่พร้อม","Unavailable"):""}</Button>)}
+ {providers.map(p=><Button key={p} type="button" variant="outline" className={"min-h-11 w-full h-auto "+(p==="line"?"bg-[#06C755] text-white hover:bg-[#05b34c]":"bg-white text-slate-700")} disabled={disabled||!available[p].enabled||busy||!!intent||p==="google"&&statusPending||linkedAccount&&available[p].passwordless===true} onClick={()=>{autoArmed.current=!linkedAccount&&p==="google";setIntent(p);onIntentChange?.(true);setPassword("");setError("")}}>{p==="google"?<GoogleIcon className="size-4 shrink-0"/>:<MessageCircle className="size-4 shrink-0"/>}{linkedAccount?(available[p].passwordless?txt("เข้าสู่ระบบด้วย ","Signed in with "):available[p].linked?txt("เชื่อมแล้ว · ยกเลิก ","Connected · Disconnect "):txt("เชื่อม ","Connect ")):txt("เข้าสู่ระบบด้วย ","Sign in with ")}{name(p)}{!available[p].enabled?" · "+txt("ยังไม่พร้อม","Unavailable"):""}</Button>)}
  {intent&&<div className="grid gap-2 rounded-lg border p-3">
- <p className="text-xs text-slate-600">{name(intent)}: {linkedAccount?(available[intent].linked?txt("ยืนยันรหัสผ่านเพื่อยกเลิกการเชื่อมต่อและออกจากระบบในอุปกรณ์อื่น","Confirm your password to disconnect and sign out other devices."):txt("ยืนยันรหัสผ่านของบัญชี Velnox ก่อนเชื่อม","Confirm your Velnox password to connect.")):txt("ตรวจความปลอดภัยก่อนดำเนินการ","Security check before continuing.")}</p>
+ <p className="text-xs text-slate-600">{name(intent)}: {linkedAccount?(available[intent].linked?txt("ยืนยันรหัสผ่านเพื่อยกเลิกการเชื่อมต่อและออกจากระบบในอุปกรณ์อื่น","Confirm your password to disconnect and sign out other devices."):txt("ยืนยันรหัสผ่านของบัญชี Velnox ก่อนเชื่อม","Confirm your Velnox password to connect.")):txt("กำลังตรวจความปลอดภัย หากต้องยืนยันให้ทำเพียงครั้งเดียว","Checking security. Complete the challenge if needed.")}</p>
  {linkedAccount&&<Input type="password" autoComplete="current-password" maxLength={128} aria-label={txt("รหัสผ่าน Velnox","Velnox password")} value={password} onChange={e=>setPassword(e.target.value)}/>}
  <div ref={challenge.containerRef} className="max-w-full overflow-x-auto" data-testid="social-turnstile-widget"/><TurnstileStatus verification={challenge} busy={busy}/>
- <Button type="button" disabled={disabled||busy||!challenge.ready||linkedAccount&&!password} onClick={start}>{busy&&<Loader2 className="size-4 animate-spin"/>}{linkedAccount&&available[intent].linked?txt("ยืนยันยกเลิกการเชื่อมต่อ","Confirm disconnect"):txt("ดำเนินการต่อ","Continue")}</Button>
- <Button type="button" variant="ghost" disabled={busy} onClick={()=>{setIntent(null);onIntentChange?.(false);setPassword("");setError("")}}>{txt("ยกเลิก","Cancel")}</Button></div>}
+ {(linkedAccount||intent!=="google"||error)&&<Button type="button" disabled={disabled||busy||!challenge.ready||linkedAccount&&!password} onClick={start}>{busy&&<Loader2 className="size-4 animate-spin"/>}{linkedAccount&&available[intent].linked?txt("ยืนยันยกเลิกการเชื่อมต่อ","Confirm disconnect"):txt("ดำเนินการต่อ","Continue")}</Button>}
+ {!linkedAccount&&intent==="google"&&busy&&<p role="status" className="flex items-center gap-2 text-sm text-brand"><Loader2 className="size-4 animate-spin"/>{txt("กำลังเปิด Google…","Opening Google…")}</p>}
+ <Button type="button" variant="ghost" disabled={busy} onClick={()=>{autoArmed.current=false;setIntent(null);onIntentChange?.(false);setPassword("");setError("")}}>{txt("ยกเลิก","Cancel")}</Button></div>}
  {error&&<p role="alert" className="text-xs text-red-700">{error}</p>}
  </section>;
 }

@@ -76,6 +76,7 @@ export default function PrimarySellerOverview(){
   {to:"/seller/inventory",Icon:Boxes,name:tr("จัดการคลังสินค้า","Inventory"),desc:tr("จำนวนในคลังและที่สำรองไว้","View available and reserved stock")},
   {to:"/seller/fulfillment",Icon:Truck,name:tr("ข้อมูลจัดส่ง","Shipping profile"),desc:tr("กำหนดต้นทางและขนาดพัสดุ","Configure origin and packed dimensions")},
   {to:"/seller/orders",Icon:ShoppingBag,name:tr("คำสั่งซื้อ","Order management"),desc:tr("ดูรายการซื้อ ขนส่งที่ผู้ซื้อเลือก และรายละเอียด","View orders, buyer-selected carrier and details")},
+  {to:"/seller/orders?view=after-sales",Icon:ClipboardCheck,name:tr("บริการหลังการขาย","After-sales requests"),desc:tr("ตรวจคำขอยกเลิกและคืนสินค้าของคำสั่งซื้อที่โหลดแล้ว","Check cancellation and return requests for loaded orders")},
   {to:"/seller/chat",Icon:MessageCircle,name:tr("กล่องข้อความ","Message inbox"),desc:tr("ตอบกลับลูกค้าผ่านระบบแชท","Reply to customers through the inbox")},
   {to:"/seller/profile",Icon:Store,name:tr("ตั้งค่าร้านค้า","Shop settings"),desc:tr("ดูสถานะร้านค้าและแก้ไขชื่อหรือคำอธิบาย","View shop status and edit your name or description")},
  ];

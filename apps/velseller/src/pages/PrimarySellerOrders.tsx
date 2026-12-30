@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { Link, useNavigate, useParams, useSearchParams } from "react-router";
+import { Link, useNavigate, useParams, useSearchParams, useLocation } from "react-router";
 import { AlertTriangle, ArrowDownUp, ArrowLeft, ArrowUpRight, ChevronRight, ClipboardList, Loader2, Package, PackageSearch, RefreshCw, Search, ShieldCheck, Truck, Wallet, X } from "lucide-react";
 import { Button } from "@velnox/shared/components/ui/button";
 import { Badge } from "@velnox/shared/components/ui/badge";
@@ -9,6 +9,7 @@ import { decodeOrders, decodeDetail, decodeCredits, orderId, thb, type PrimaryOr
 import { decodeSellerSession } from "@velnox/shared/lib/provisional-seller";
 import { PrimaryOrderSupport } from "@velnox/shared/pages/PrimaryOrderSupport";
 import PrimarySellerHeader from "@/components/PrimarySellerHeader";
+import PrimarySellerAfterSalesQueue from "@/pages/PrimarySellerAfterSalesQueue";
 
 type Mode = "list" | "detail" | "credits";
 type Snapshot = { owner:string; name:string; orders:PrimaryOrder[]; credits:Credit[]; total:string|null; cursor:string|null; at:Date };
@@ -100,7 +101,8 @@ export default function PrimarySellerOrders({mode}:{mode:Mode}){
 function SellerOrderWorkspace({mode,id}:{mode:Mode;id?:string}){
  const {lang}=useLanguage(),t:Localize=(th,en,my)=>lang==="th"?th:lang==="my"?my:en;
  const locale=lang==="th"?"th-TH":lang==="my"?"my-MM":"en-US";
- const navigate=useNavigate(),[params,setParams]=useSearchParams();
+ const navigate=useNavigate(),[params,setParams]=useSearchParams(),location=useLocation();
+ const afterSales=mode==="list"&&params.get("view")==="after-sales";
  const filter:Filter=isOneOf(filters,params.get("status"))?params.get("status") as Filter:"all";
  const payment:Payment=isOneOf(payments,params.get("payment"))?params.get("payment") as Payment:"all";
  const sort:Sort=isOneOf(sortOptions,params.get("sort"))?params.get("sort") as Sort:"newest";
@@ -175,6 +177,12 @@ function SellerOrderWorkspace({mode,id}:{mode:Mode;id?:string}){
    refresh();window.addEventListener("focus",refresh);window.addEventListener("pageshow",refresh);document.addEventListener("visibilitychange",visibility);
    return()=>{active.current?.abort();lock.current=false;window.removeEventListener("focus",refresh);window.removeEventListener("pageshow",refresh);document.removeEventListener("visibilitychange",visibility);};
  },[mode,id]);
+ useEffect(()=>{
+   if(mode==="detail"&&snapshot&&location.hash==="#seller-order-support"){
+     const section=document.getElementById("seller-order-support");
+     section?.focus({preventScroll:true});section?.scrollIntoView({block:"start"});
+   }
+ },[mode,snapshot,location.hash]);
  const orders=snapshot?.orders??[];
  const lower=query.trim().toLocaleLowerCase(locale);
  const matches=useMemo(()=>orders.filter(o=>inFilter(o,filter)&&(payment==="all"||o.paymentStatus===payment)&&(!lower||[o.orderNumber,o.carrierName,o.serviceName,...o.items.flatMap(i=>[i.productName,i.variantName??""])].some(x=>x.toLocaleLowerCase(locale).includes(lower)))).sort((a,b)=>sortOrders(a,b,sort)),[orders,filter,payment,lower,sort,locale]);
@@ -187,7 +195,7 @@ function SellerOrderWorkspace({mode,id}:{mode:Mode;id?:string}){
    delivered:t("สำเร็จแล้ว","Delivered","လက်ခံပြီး"),
    closed:t("ยกเลิก / คืนเงิน","Cancelled / refunded","ပယ်ဖျက် / ငွေပြန်အမ်း"),
  };
- const title=mode==="credits"?t("ยอดเงินจำลอง","Simulated balance","စမ်းသပ်ငွေလက်ကျန်"):mode==="detail"?t("รายละเอียดคำสั่งซื้อ","Order details","မှာယူမှု အသေးစိတ်"):t("คำสั่งซื้อ","Orders","မှာယူမှုများ");
+ const title=mode==="credits"?t("ยอดเงินจำลอง","Simulated balance","စမ်းသပ်ငွေလက်ကျန်"):mode==="detail"?t("รายละเอียดคำสั่งซื้อ","Order details","မှာယူမှု အသေးစိတ်"):afterSales?t("บริการหลังการขาย","After-sales","ရောင်းချပြီးနောက် ဝန်ဆောင်မှု"):t("คำสั่งซื้อ","Orders","မှာယူမှုများ");
  const detailHref=(order:PrimaryOrder)=>"/seller/orders/"+order.id+(params.size?"?"+params.toString():"");
  const listHref="/seller/orders"+(params.size?"?"+params.toString():"");
  return <main className="mx-auto w-full max-w-6xl space-y-5 px-4 py-6 sm:px-6 sm:py-8">
@@ -196,7 +204,7 @@ function SellerOrderWorkspace({mode,id}:{mode:Mode;id?:string}){
        {mode==="detail"&&<Link className="mb-2 inline-flex min-h-11 items-center gap-2 rounded-squircle-sm text-sm font-medium text-brand-deep focus-visible:outline-2 focus-visible:outline-brand" to={listHref}><ArrowLeft className="size-4"/>{t("กลับไปคำสั่งซื้อ","Back to orders","မှာယူမှုများသို့ ပြန်သွားရန်")}</Link>}
        <p className="text-xs font-semibold tracking-wide text-brand-deep">SELLER CENTER</p>
        <h1 className="mt-1 text-2xl font-bold tracking-tight sm:text-3xl">{title}</h1>
-       <p className="mt-1 break-words text-sm text-slate-500">{mode==="list"?t("จัดการรายการและติดตามสถานะคำสั่งซื้อของร้านคุณ","Review and track orders belonging to your shop","သင့်ဆိုင်၏ မှာယူမှုများကို စစ်ဆေးပါ"):mode==="credits"?t("รายการเครดิตจากการชำระเงินจำลองของร้านคุณ","Review this shop’s simulated payment credits","သင့်ဆိုင်၏ စမ်းသပ်ငွေစာရင်းကို စစ်ဆေးပါ"):t("ตรวจสอบสินค้า ยอดชำระ และข้อมูลการจัดส่ง","Review items, payment and delivery information","ပစ္စည်း၊ ငွေပေးချေမှုနှင့် ပို့ဆောင်မှု အချက်အလက်")}</p>
+       <p className="mt-1 break-words text-sm text-slate-500">{mode==="list"?afterSales?t("ตรวจและติดตามคำขอจากลูกค้า","Review customer requests","ဝယ်သူတောင်းဆိုမှုများကို စစ်ဆေးပါ"):t("จัดการรายการและติดตามสถานะคำสั่งซื้อของร้านคุณ","Review and track orders belonging to your shop","သင့်ဆိုင်၏ မှာယူမှုများကို စစ်ဆေးပါ"):mode==="credits"?t("รายการเครดิตจากการชำระเงินจำลองของร้านคุณ","Review this shop’s simulated payment credits","သင့်ဆိုင်၏ စမ်းသပ်ငွေစာရင်းကို စစ်ဆေးပါ"):t("ตรวจสอบสินค้า ยอดชำระ และข้อมูลการจัดส่ง","Review items, payment and delivery information","ပစ္စည်း၊ ငွေပေးချေမှုနှင့် ပို့ဆောင်မှု အချက်အလက်")}</p>
        {snapshot&&<p className="mt-1 break-words text-xs text-slate-500">{snapshot.name} · {t("อัปเดต","Updated","မွမ်းမံပြီး")} {snapshot.at.toLocaleTimeString(locale)}</p>}
      </div>
      <Button variant="outline" className="min-h-11 shrink-0" disabled={busy} onClick={()=>void load()}><RefreshCw className={"size-4 "+(busy?"animate-spin":"")}/>{t("รีเฟรช","Refresh","ပြန်ဖွင့်ရန်")}</Button>
@@ -207,7 +215,20 @@ function SellerOrderWorkspace({mode,id}:{mode:Mode;id?:string}){
    </div>
    {busy&&!snapshot&&<div aria-busy="true" className="grid gap-3 sm:grid-cols-2">{[1,2,3,4].map(i=><div key={i} className="h-28 animate-pulse rounded-squircle-lg border bg-white"/>)}</div>}
    {error&&<div role="alert" className="flex flex-wrap items-center gap-3 rounded-squircle-lg border bg-white p-5"><AlertTriangle className="size-5 shrink-0 text-amber-600"/><p className="min-w-0 flex-1 text-sm">{t("ยังไม่สามารถโหลดข้อมูลได้ กรุณาลองใหม่","Data unavailable. Please try again.","အချက်အလက်ရယူမရပါ။ ထပ်စမ်းကြည့်ပါ။")}</p><Button className="min-h-11" variant="outline" onClick={()=>void load()}>{t("ลองใหม่","Retry","ထပ်စမ်းရန်")}</Button></div>}
-   {snapshot&&mode==="list"&&<>
+   {mode==="list"&&<nav aria-label={t("พื้นที่คำสั่งซื้อ","Order workspaces","မှာယူမှု စာမျက်နှာများ")} className="grid grid-cols-2 gap-2 rounded-squircle-lg border bg-white p-2 sm:flex">
+     <button type="button" aria-pressed={!afterSales} onClick={()=>change("view","orders","orders")} className={"min-h-11 min-w-0 flex items-center justify-center gap-1 rounded-squircle px-2 py-2 text-xs font-medium focus-visible:outline-2 focus-visible:outline-brand sm:justify-start sm:gap-2 sm:px-3 sm:text-sm "+(!afterSales?"bg-emerald-50 text-brand-deep ring-1 ring-inset ring-emerald-200":"text-slate-600 hover:bg-slate-50")}><Package className="size-4 shrink-0"/><span className="min-w-0 break-words">{t("คำสั่งซื้อทั้งหมด","Order list","မှာယူမှုများ")}</span></button>
+     <button type="button" aria-pressed={afterSales} onClick={()=>change("view","after-sales","orders")} className={"min-h-11 min-w-0 flex items-center justify-center gap-1 rounded-squircle px-2 py-2 text-xs font-medium focus-visible:outline-2 focus-visible:outline-brand sm:justify-start sm:gap-2 sm:px-3 sm:text-sm "+(afterSales?"bg-emerald-50 text-brand-deep ring-1 ring-inset ring-emerald-200":"text-slate-600 hover:bg-slate-50")}><ClipboardList className="size-4 shrink-0"/><span className="min-w-0 break-words">{t("บริการหลังการขาย","After-sales","ရောင်းချပြီးနောက် ဝန်ဆောင်မှု")}</span></button>
+   </nav>}
+   {snapshot&&afterSales&&<PrimarySellerAfterSalesQueue
+      key={snapshot.owner}
+      owner={snapshot.owner}
+      orders={orders}
+      hasMore={!!snapshot.cursor}
+      disabled={busy}
+      detailHref={detailHref}
+      onUnverified={()=>{active.current?.abort();lock.current=false;clear();setBusy(false);setError(true);}}
+   />}
+   {snapshot&&mode==="list"&&!afterSales&&<>
      <section aria-label={t("สถานะคำสั่งซื้อ","Order status","မှာယူမှုအခြေအနေ")} className="overflow-hidden rounded-squircle-lg border bg-white">
        <div className="grid grid-cols-2 gap-1 border-b p-2 sm:grid-cols-3 xl:grid-cols-6">
          {filters.map(f=><button key={f} type="button" aria-pressed={filter===f} onClick={()=>change("status",f,"all")} className={"min-w-0 min-h-11 rounded-squircle-sm px-2 py-2 text-left text-xs focus-visible:outline-2 focus-visible:outline-brand "+(filter===f?"bg-emerald-50 text-brand-deep ring-1 ring-inset ring-emerald-200":"text-slate-600 hover:bg-slate-50")}><span className="block break-words font-medium">{filterLabels[f]}</span><span className="mt-1 block text-base font-semibold tabular-nums">{orders.filter(o=>inFilter(o,f)).length}</span></button>)}
@@ -255,7 +276,7 @@ function SellerOrderWorkspace({mode,id}:{mode:Mode;id?:string}){
        <section className="min-w-0 rounded-squircle-lg border bg-white p-4 sm:p-5" aria-label={t("รายการสินค้า","Order items","မှာယူသည့် ပစ္စည်းများ")}>
          <h2 className="mb-4 flex items-center gap-2 font-semibold"><Package className="size-5 text-brand-deep"/>{t("รายการสินค้า","Order items","မှာယူသည့် ပစ္စည်းများ")} ({o.items.length})</h2>
          <OrderLines order={o} t={t} detail/>
-         <PrimaryOrderSupport key={snapshot.owner+":"+o.id} seller owner={snapshot.owner} order={o.id}/>
+         <div id="seller-order-support" tabIndex={-1} className="scroll-mt-40 lg:scroll-mt-24"><PrimaryOrderSupport key={snapshot.owner+":"+o.id} seller owner={snapshot.owner} order={o.id}/></div>
        </section>
        <div className="min-w-0 space-y-4"><section className="rounded-squircle-lg border bg-white p-4 sm:p-5">
          <h2 className="mb-3 flex items-center gap-2 font-semibold"><Truck className="size-5 text-brand-deep"/>{t("ข้อมูลจัดส่ง","Delivery information","ပို့ဆောင်မှု အချက်အလက်")}</h2>

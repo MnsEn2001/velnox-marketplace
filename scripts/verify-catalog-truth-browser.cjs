@@ -4,7 +4,7 @@ const {chromium}=require(process.env.PLAYWRIGHT_MODULE||"playwright-core");
 const origin="https://velshop.pages.dev",id=n=>"42000000-0000-4000-8000-"+String(n).padStart(12,"0"),shop=id(1);
 (async()=>{const {product:map,parseLegacy}=await import("../platform/edge/legacy-catalog.mjs");
 const make=(n,title,stock,date,reviews)=>map({id:id(n),title,shop_id:shop,seller_id:shop,store_name:"Fixture Shop",shop_slug:"fixture",category_slug:"general",description:"Fixture only",price_satang:10000,original_price:null,stock,rating:0,review_count:reviews,created_at:date,updated_at:date});
-const rows=[make(2,"Fixture Unavailable",0,"2026-12-24",0),make(3,"Fixture Available",5,"2026-12-23",0),make(4,"Fixture Older",2,"2026-12-22",0)];
+const rows=[make(2,"Fixture Unavailable",0,"2026-12-24",0),make(3,"[ทดสอบ] Fixture Available",5,"2026-12-23",0),make(4,"Fixture Older",2,"2026-12-22",0)];
 const cats=[{id:"general",slug:"general",name:"General",display_name:"General",parentId:null,level:1,productCount:3,children:[]}];
 const browser=await chromium.launch({executablePath:process.env.CHROMIUM_EXECUTABLE||undefined,args:["--no-sandbox"]});
 try{for(const width of [320,390,768,1440]){
@@ -24,6 +24,7 @@ try{for(const width of [320,390,768,1440]){
  const rail=h.locator("xpath=ancestor::section[1]");
  await rail.getByRole("link",{name:/Fixture Available/}).first().waitFor();
  assert.equal(await rail.getByRole("link",{name:/Fixture Unavailable/}).count(),0);
+ await page.getByTestId("catalog-fixture-notice").waitFor();assert(await page.getByTestId("test-listing-label").count()>0);
  assert.equal(await page.getByText(/อิงจากยอดขายจริง|Ranked by real sales/).count(),0);
  assert.equal(await page.getByRole("tablist",{name:"categoryStrip.ariaLabel"}).count(),0);
  const view=rail.getByRole("link",{name:/ดูทั้งหมด|View all/});
@@ -31,7 +32,7 @@ try{for(const width of [320,390,768,1440]){
  const fetched=page.waitForResponse(r=>{const u=new URL(r.url());return u.pathname==="/api/products/catalog"&&["1","true"].includes(u.searchParams.get("inStock"))});
  await view.click();await page.waitForURL("**/products?sort=newest&inStock=1");await fetched;await page.getByRole("heading",{name:/สินค้าทั้งหมด|All products/}).first().waitFor();
  await page.getByRole("link",{name:/Fixture Available/}).first().waitFor();
- assert(stockRequested);
+ assert(stockRequested);await page.getByTestId("catalog-fixture-notice").waitFor();assert.equal(await page.getByTestId("test-listing-label").count(),1);
  assert.equal(await page.getByRole("link",{name:/Fixture Unavailable/}).count(),0);
  assert.equal(await page.getByText("products.allCategories",{exact:true}).count(),0);
  assert(await page.locator("html").evaluate(e=>e.scrollWidth<=e.clientWidth+1));
