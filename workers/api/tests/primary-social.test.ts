@@ -27,6 +27,7 @@ test("Google accepts only signed, matching issuer/audience/nonce and fresh subje
  const claim={...base,iss:"https://accounts.google.com",aud:google.clientId,email:"arbitrary@example.invalid"};
  async function exchange(token:string){
   const stub=(async (input:RequestInfo|URL,init?:RequestInit)=>{
+   expect(init?.redirect).toBe("manual");
    if(String(input)==="https://oauth2.googleapis.com/token"){
     const form=init?.body as URLSearchParams;expect(form.get("code_verifier")).toBe(verifier);expect(form.get("redirect_uri")).toBe(google.redirectUri);return Response.json({id_token:token});
    }
@@ -46,6 +47,7 @@ test("LINE sends ID token to official verification API, not profile endpoint; re
  const valid={...base,iss:"https://access.line.me",aud:line.clientId};
  async function exchange(data:unknown,status=200){
   const stub=(async(input:RequestInfo|URL,init?:RequestInit)=>{
+   expect(init?.redirect).toBe("manual");
    const form=init?.body as URLSearchParams;
    if(String(input)==="https://api.line.me/oauth2/v2.1/token"){
     expect(form.get("code_verifier")).toBe(verifier);expect(form.get("client_secret")).toBe("fixture");return Response.json({id_token:"fixture-id-token",access_token:"ignored"});
@@ -247,6 +249,17 @@ test("Google errors are classified only into fixed support codes, with no provid
  try{await exchangePrimarySocial(google,"fixture-code",{nonce,verifier},(async()=>{throw new Error("PRIVATE NETWORK DETAIL")}) as unknown as typeof fetch)}catch(e){caught=e}
  expect(safeGoogleFailureCode(caught)).toBe("G05");expect(String(caught)).not.toContain("PRIVATE NETWORK DETAIL");
  expect(safeGoogleFailureCode(new Error("G03"))).toBe("G06");
+});
+test("OAuth redirect responses fail closed without reading or following their body",async()=>{
+ for(const status of [301,302,303,307,308]){
+  let calls=0;
+  const request=(async(_input:RequestInfo|URL,init?:RequestInit)=>{
+   calls++;expect(init?.redirect).toBe("manual");
+   return Response.json({error:"invalid_client",error_description:"untrusted"},{status,headers:{Location:"https://unexpected.example.invalid/"}});
+  }) as typeof fetch;
+  await expect(exchangePrimarySocial(google,"fixture-code",{nonce,verifier},request)).rejects.toMatchObject({googleFailureCode:"G05"});
+  expect(calls).toBe(1);
+ }
 });
 test("Pages only forwards allowlisted coarse Google failure codes with failure and no session cookie",async()=>{
  const {primarySocialGateway}=await import("../../../packages/shared/cloudflare/primary-social-gateway.mjs");

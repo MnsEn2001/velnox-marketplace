@@ -4,6 +4,10 @@
 export type SocialProvider = "google" | "line";
 export type SocialConfig = {provider:SocialProvider;clientId:string;clientSecret:string;redirectUri:string};
 const enc=new TextEncoder();
+// Workers with the deployed 2024-11-01 compatibility date reject
+// redirect:"error" before sending a request. Manual mode never follows a
+// redirect; reject 3xx responses explicitly before parsing provider bodies.
+const noRedirect="manual" as const;
 export type GoogleFailureCode="G03"|"G04"|"G05"|"G06";
 const safeGoogleFailures:readonly GoogleFailureCode[]=["G03","G04","G05","G06"];
 const denied=(code:GoogleFailureCode="G06")=>Object.assign(new Error("Social identity verification failed."),{status:401,googleFailureCode:code});
@@ -36,7 +40,7 @@ async function googleSubject(raw:string,config:SocialConfig,nonce:string,request
  const parts=raw.split(".");if(parts.length!==3)throw denied();
  const [h,p,s]=parts as [string,string,string],head=object(h),claims=object(p);
  if(head.alg!=="RS256"||typeof head.kid!=="string"||!head.kid||head.kid.length>256||head.crit!==undefined)throw denied();
- const certs=await request("https://www.googleapis.com/oauth2/v3/certs",{redirect:"error",signal:AbortSignal.timeout(8000)}).catch(()=>{throw denied("G05")});
+ const certs=await request("https://www.googleapis.com/oauth2/v3/certs",{redirect:noRedirect,signal:AbortSignal.timeout(8000)}).catch(()=>{throw denied("G05")});
  if(!certs.ok)throw denied("G05");
  const keys=((await certs.json()) as {keys?:Array<JsonWebKey&{kid?:string}>}).keys?.filter(k=>k.kid===head.kid&&k.kty==="RSA"&&k.alg==="RS256"&&k.use==="sig");
  if(keys?.length!==1)throw denied();
@@ -61,8 +65,9 @@ export async function exchangePrimarySocial(config:SocialConfig,code:string,proo
  try{
   if(!code||code.length>2048||!noncePattern.test(proof.nonce)||!noncePattern.test(proof.verifier))throw denied("G04");
   const url=config.provider==="google"?"https://oauth2.googleapis.com/token":"https://api.line.me/oauth2/v2.1/token";
-  const res=await request(url,{method:"POST",redirect:"error",signal:AbortSignal.timeout(10000),
+  const res=await request(url,{method:"POST",redirect:noRedirect,signal:AbortSignal.timeout(10000),
    body:new URLSearchParams({grant_type:"authorization_code",client_id:config.clientId,client_secret:config.clientSecret,redirect_uri:config.redirectUri,code,code_verifier:proof.verifier})}).catch(()=>{throw denied("G05")});
+  if(res.status>=300&&res.status<400)throw denied("G05");
   if(!res.ok){
    // Only classify fixed documented error enums. Never return/log provider
    // descriptions, codes, tokens, client credentials or response bodies.
@@ -74,7 +79,7 @@ export async function exchangePrimarySocial(config:SocialConfig,code:string,proo
   if(config.provider==="google")return {provider:config.provider,...await googleSubject(raw,config,proof.nonce,request,now)};
   // LINE verifies the signature and token claims at its own endpoint. No profile
   // data from the app/browser is trusted, and no email scope is required for linking.
-  const verified=await request("https://api.line.me/oauth2/v2.1/verify",{method:"POST",redirect:"error",signal:AbortSignal.timeout(8000),
+  const verified=await request("https://api.line.me/oauth2/v2.1/verify",{method:"POST",redirect:noRedirect,signal:AbortSignal.timeout(8000),
    body:new URLSearchParams({id_token:raw,client_id:config.clientId,nonce:proof.nonce})});
   if(!verified.ok)throw denied();
   return {provider:config.provider,subject:claimsSubject(await verified.json() as Record<string,unknown>,config,proof.nonce,now)};
