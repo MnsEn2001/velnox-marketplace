@@ -6,7 +6,7 @@ import {hashToken,generateSecureToken} from "../core/security/password.js";
 import {verifyTurnstileToken} from "../core/security/turnstile.js";
 import {SqlAuthRateLimiter} from "../modules/identity/rate-limiter.js";
 import {provisionalPasswordHasher,provisionalKdfReadiness} from "../modules/identity/provisional-password-kdf.js";
-import {socialRandom,socialAuthorizationUrl,exchangePrimarySocial,type SocialConfig,type SocialProvider} from "../modules/identity/primary-social-provider.js";
+import {socialRandom,socialAuthorizationUrl,exchangePrimarySocial,safeGoogleFailureCode,type GoogleFailureCode,type SocialConfig,type SocialProvider} from "../modules/identity/primary-social-provider.js";
 
 const site={web:"https://velshop.pages.dev","seller-web":"https://velseller.pages.dev"} as const;
 type Surface=keyof typeof site;
@@ -55,6 +55,7 @@ async function setupPermissions(db:IDatabaseClient){
  has_function_privilege(to_regprocedure('velnox_provisional_kdf.bcrypt12(text,text)'),'EXECUTE') AS setup_ready`)).rows[0]?.setup_ready===true;
 }
 type CallbackOutcome="signed-in"|"linked"|"conflict"|"not-linked"|"cancelled"|"failed"|"email-unavailable"|"needs-shop"|"password-set";
+type CallbackFailureCode=GoogleFailureCode|"G01"|"G02"|"G07"|"G08"|"G09";
 type CallbackStage="initial"|"state_invalid"|"state_consume"|"state_rejected"|"provider_error"|"provider_exchange"|"session_issue"|"link"|"signup"|"password_setup";
 const validNewPassword=(value:unknown):value is string=>typeof value==="string"&&value.length<=128&&Array.from(value).length>=8&&/[A-Za-z]/.test(value)&&/[0-9]/.test(value);
 const taggedHash=/^\$velnox-bcrypt12-hmac-v1\$\$2a\$12\$[./A-Za-z0-9]{53}$/;
@@ -70,10 +71,13 @@ export function createPrimarySocialRoutes(deps:{db?:(env:Bindings)=>IDatabaseCli
   const env=c.env,config=primarySocialConfig(env,surface,provider);
   if(!config)return fail(503,"UNAVAILABLE");
   let stage:CallbackStage="initial";
-  const finish=(outcome:CallbackOutcome,session?:string)=>{
+  const finish=(outcome:CallbackOutcome,session?:string,providerFailure?:GoogleFailureCode)=>{
+   // Fixed coarse code only, never a provider or database error string.
+   const reason:CallbackFailureCode=stage==="state_invalid"?"G01":stage==="state_rejected"?"G01":stage==="state_consume"?"G02":stage==="provider_error"?"G08":stage==="provider_exchange"?providerFailure??"G06":stage==="signup"?"G07":"G09";
+   const diagnostic=provider==="google"&&outcome==="failed"?"&reason="+reason:"";
    // Coarse allowlisted stage and outcome only; never log request/claims/errors.
-   console.info("primary_social_callback", surface, provider, outcome, stage);
-   const h=new Headers({...safe,Location:site[surface]+"/auth?social="+outcome+(surface==="seller-web"?"&account=1":"")});
+   console.info("primary_social_callback", surface, provider, outcome, stage, diagnostic?reason:"none");
+   const h=new Headers({...safe,Location:site[surface]+"/auth?social="+outcome+(surface==="seller-web"?"&account=1":"")+diagnostic});
    h.append("Set-Cookie",stateHeader(provider,""));if(session)h.append("Set-Cookie",sessionHeader(surface,session));
    return new Response(null,{status:303,headers:h});
   };
@@ -172,7 +176,7 @@ export function createPrimarySocialRoutes(deps:{db?:(env:Bindings)=>IDatabaseCli
    const state=socialRandom(),binding=socialRandom(),verifier=socialRandom(),nonce=socialRandom();
    const started=(await db.query<{ok:boolean}>("SELECT velnox_marketplace_auth.social_start($1,$2,$3,$4,$5,$6,$7) AS ok",[await hashToken(state),await hashToken(binding),provider,surface,digest,verifier,nonce])).rows[0]?.ok;
    return started?good({authorizationUrl:await socialAuthorizationUrl(config,state,nonce,verifier)},{"Set-Cookie":stateHeader(provider,binding)}):fail(401,"UNAUTHORIZED");
-  }catch{return operation==="callback"?finish("failed"):fail(503,"UNAVAILABLE");}
+  }catch(error){return operation==="callback"?finish("failed",undefined,stage==="provider_exchange"?safeGoogleFailureCode(error):undefined):fail(503,"UNAVAILABLE");}
  });
  return r;
 }

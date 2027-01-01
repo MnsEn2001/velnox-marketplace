@@ -4,7 +4,13 @@
 export type SocialProvider = "google" | "line";
 export type SocialConfig = {provider:SocialProvider;clientId:string;clientSecret:string;redirectUri:string};
 const enc=new TextEncoder();
-const denied=()=>Object.assign(new Error("Social identity verification failed."),{status:401});
+export type GoogleFailureCode="G03"|"G04"|"G05"|"G06";
+const safeGoogleFailures:readonly GoogleFailureCode[]=["G03","G04","G05","G06"];
+const denied=(code:GoogleFailureCode="G06")=>Object.assign(new Error("Social identity verification failed."),{status:401,googleFailureCode:code});
+export function safeGoogleFailureCode(error:unknown):GoogleFailureCode{
+ const candidate=error instanceof Error?(error as Error&{googleFailureCode?:unknown}).googleFailureCode:null;
+ return safeGoogleFailures.includes(candidate as GoogleFailureCode)?candidate as GoogleFailureCode:"G06";
+}
 const b64=(v:Uint8Array)=>btoa(String.fromCharCode(...v)).replace(/\+/g,"-").replace(/\//g,"_").replace(/=+$/g,"");
 const noncePattern=/^[a-f0-9]{64}$/;
 export const socialRandom=()=>Array.from(crypto.getRandomValues(new Uint8Array(32)),x=>x.toString(16).padStart(2,"0")).join("");
@@ -30,8 +36,8 @@ async function googleSubject(raw:string,config:SocialConfig,nonce:string,request
  const parts=raw.split(".");if(parts.length!==3)throw denied();
  const [h,p,s]=parts as [string,string,string],head=object(h),claims=object(p);
  if(head.alg!=="RS256"||typeof head.kid!=="string"||!head.kid||head.kid.length>256||head.crit!==undefined)throw denied();
- const certs=await request("https://www.googleapis.com/oauth2/v3/certs",{redirect:"error",signal:AbortSignal.timeout(8000)});
- if(!certs.ok)throw denied();
+ const certs=await request("https://www.googleapis.com/oauth2/v3/certs",{redirect:"error",signal:AbortSignal.timeout(8000)}).catch(()=>{throw denied("G05")});
+ if(!certs.ok)throw denied("G05");
  const keys=((await certs.json()) as {keys?:Array<JsonWebKey&{kid?:string}>}).keys?.filter(k=>k.kid===head.kid&&k.kty==="RSA"&&k.alg==="RS256"&&k.use==="sig");
  if(keys?.length!==1)throw denied();
  const key=await crypto.subtle.importKey("jwk",keys[0]!,{name:"RSASSA-PKCS1-v1_5",hash:"SHA-256"},false,["verify"]);
@@ -53,11 +59,16 @@ export async function socialAuthorizationUrl(config:SocialConfig,state:string,no
 export type SocialIdentity={provider:SocialProvider;subject:string;registration?:{email:string;name:string}};
 export async function exchangePrimarySocial(config:SocialConfig,code:string,proof:{nonce:string;verifier:string},request:typeof fetch=fetch,now=Date.now()):Promise<SocialIdentity>{
  try{
-  if(!code||code.length>2048||!noncePattern.test(proof.nonce)||!noncePattern.test(proof.verifier))throw denied();
+  if(!code||code.length>2048||!noncePattern.test(proof.nonce)||!noncePattern.test(proof.verifier))throw denied("G04");
   const url=config.provider==="google"?"https://oauth2.googleapis.com/token":"https://api.line.me/oauth2/v2.1/token";
   const res=await request(url,{method:"POST",redirect:"error",signal:AbortSignal.timeout(10000),
-   body:new URLSearchParams({grant_type:"authorization_code",client_id:config.clientId,client_secret:config.clientSecret,redirect_uri:config.redirectUri,code,code_verifier:proof.verifier})});
-  if(!res.ok)throw denied();
+   body:new URLSearchParams({grant_type:"authorization_code",client_id:config.clientId,client_secret:config.clientSecret,redirect_uri:config.redirectUri,code,code_verifier:proof.verifier})}).catch(()=>{throw denied("G05")});
+  if(!res.ok){
+   // Only classify fixed documented error enums. Never return/log provider
+   // descriptions, codes, tokens, client credentials or response bodies.
+   const issue=await res.json().catch(()=>null) as {error?:unknown}|null;
+   throw denied(issue?.error==="invalid_client"||issue?.error==="unauthorized_client"?"G03":issue?.error==="invalid_grant"?"G04":res.status>=500||res.status===429?"G05":"G06");
+  }
   const raw=((await res.json()) as {id_token?:unknown}).id_token;
   if(typeof raw!=="string"||!raw||raw.length>16000)throw denied();
   if(config.provider==="google")return {provider:config.provider,...await googleSubject(raw,config,proof.nonce,request,now)};
@@ -67,5 +78,5 @@ export async function exchangePrimarySocial(config:SocialConfig,code:string,proo
    body:new URLSearchParams({id_token:raw,client_id:config.clientId,nonce:proof.nonce})});
   if(!verified.ok)throw denied();
   return {provider:config.provider,subject:claimsSubject(await verified.json() as Record<string,unknown>,config,proof.nonce,now)};
- }catch{throw denied();}
+ }catch(error){throw denied(safeGoogleFailureCode(error));}
 }

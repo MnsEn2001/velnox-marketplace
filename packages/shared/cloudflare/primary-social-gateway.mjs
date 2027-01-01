@@ -42,9 +42,11 @@ export async function primarySocialGateway({request,env}){
   if(stateSet.some(v=>!stateRegex.test(v))||sessionSet.some(v=>!sessRegex.test(v)))return fail(503,"UNAVAILABLE");
   if(operation==="callback"&&r.status===303){
    const dest=new URL(r.headers.get("Location")??"",u.origin);
-   const outcome=dest.searchParams.get("social");
+   const outcome=dest.searchParams.get("social"),reason=dest.searchParams.get("reason");
+   const diagnostic=reason!==null&&outcome==="failed"&&provider==="google"&&/^G0[1-9]$/.test(reason)?"&reason="+reason:"";
+   if(reason!==null&&!diagnostic)return fail(503,"UNAVAILABLE");
    if(dest.origin!==u.origin||dest.pathname!=="/auth"||dest.hash||dest.username||dest.password||
-     !["signed-in","linked","conflict","not-linked","cancelled","failed","email-unavailable","needs-shop","password-set"].includes(outcome)||(outcome==="password-set"&&(site.surface!=="web"||provider!=="google"))||dest.search!==("?social="+outcome+(site.surface==="seller-web"?"&account=1":""))||
+     !["signed-in","linked","conflict","not-linked","cancelled","failed","email-unavailable","needs-shop","password-set"].includes(outcome)||(outcome==="password-set"&&(site.surface!=="web"||provider!=="google"))||dest.search!==("?social="+outcome+(site.surface==="seller-web"?"&account=1":"")+diagnostic)||
      stateSet.length!==1||!stateSet[0].endsWith("Max-Age=0")||sessionSet.length!==(outcome==="signed-in"?1:0))return fail(503,"UNAVAILABLE");
    out.set("Location",dest.toString());for(const v of sets)out.append("Set-Cookie",v);
    return new Response(null,{status:303,headers:out});

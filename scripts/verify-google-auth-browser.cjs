@@ -63,6 +63,15 @@ const fixture=`(()=>{let serial=0;const widgets=new Map();window.__widgets=widge
   signed=false;await page.goto("https://velshop.pages.dev/auth?social=signed-in");
   await page.getByText(/ไม่สามารถยืนยันเซสชันหลังกลับจาก Google|Could not confirm the session/).waitFor();
   assert.equal(new URL(page.url()).pathname,"/auth");assert.equal(starts,3);
+  // Diagnostic callback never implies an authenticated session.
+  await page.goto("https://velshop.pages.dev/auth?social=failed&reason=G03");
+  await page.getByText(/Google.*OAuth.*G03|Google client authentication failed.*G03/).waitFor();
+  assert.equal(new URL(page.url()).pathname,"/auth");
+  await page.goto("https://velseller.pages.dev/auth?social=failed&account=1&reason=G07");
+  await page.getByText(/ระบบสร้างบัญชี Velnox ไม่สำเร็จ.*G07|Could not create the Velnox account.*G07/).waitFor();
+  await page.goto("https://velshop.pages.dev/auth?social=failed&reason=untrusted-fixture");
+  await page.getByText(/เข้าสู่ระบบไม่สำเร็จ กรุณาลองใหม่|Could not complete sign-in. Try again/).waitFor();
+  assert.equal(await page.getByText("untrusted-fixture",{exact:false}).count(),0);
   await context.close();console.log("PASS",width,"single interaction-only widget, cancel, one-click/recovery, Google callback session readback, seller enrollment notice");
  }
 }finally{await browser.close()}})().catch(e=>{console.error(e);process.exitCode=1});

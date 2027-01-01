@@ -1,5 +1,5 @@
 import {test,expect} from "bun:test";
-import {socialAuthorizationUrl,exchangePrimarySocial,type SocialConfig} from "../src/modules/identity/primary-social-provider.js";
+import {socialAuthorizationUrl,exchangePrimarySocial,safeGoogleFailureCode,type SocialConfig} from "../src/modules/identity/primary-social-provider.js";
 import {primarySocialConfig} from "../src/routes/primary-social.js";
 import {app} from "../src/app.js";
 const nonce="a".repeat(64),verifier="b".repeat(64),state="c".repeat(64),now=Date.now(),iat=Math.floor(now/1000)-1;
@@ -103,11 +103,11 @@ test("Pages and Worker exchange through one-time browser-bound state, validate r
  expect(cookie.startsWith("__Host-velnox_social_google=")).toBe(true);
  const endpoint="google/callback?code=fixture&state="+url.searchParams.get("state");
  const forged=await call(endpoint,{headers:{Cookie:"__Host-velnox_social_google="+"d".repeat(64)}});
- expect(forged.headers.get("Location")).toBe("https://velshop.pages.dev/auth?social=failed");expect(calls).toBe(0);
+ expect(forged.headers.get("Location")).toBe("https://velshop.pages.dev/auth?social=failed&reason=G01");expect(calls).toBe(0);
  const completed=await call(endpoint,{headers:{Cookie:cookie,"Sec-Fetch-Site":"cross-site"}});
  expect(completed.status).toBe(303);expect(completed.headers.get("Location")).toBe("https://velshop.pages.dev/auth?social=signed-in");
  expect((completed.headers as Headers&{getSetCookie():string[]}).getSetCookie()).toHaveLength(2);expect((completed.headers as Headers&{getSetCookie():string[]}).getSetCookie()[1]).toMatch(/^velnox_provisional=[a-f0-9]{64}; Path=\/api\/auth\/provisional; HttpOnly; Secure; SameSite=Strict; Max-Age=86400$/);expect(calls).toBe(1);
- const replay=await call(endpoint,{headers:{Cookie:cookie}});expect(replay.headers.get("Location")).toBe("https://velshop.pages.dev/auth?social=failed");expect(calls).toBe(1);
+ const replay=await call(endpoint,{headers:{Cookie:cookie}});expect(replay.headers.get("Location")).toBe("https://velshop.pages.dev/auth?social=failed&reason=G01");expect(calls).toBe(1);
  const newAttempt=async()=>{
   const r=await call("google/start",{method:"POST",headers:{Origin:"https://velshop.pages.dev","Content-Type":"application/json","CF-Connecting-IP":"192.0.2.10"},body:JSON.stringify({mode:"login",turnstileToken:"new-fixture"})});
   expect(r.status).toBe(200);
@@ -197,8 +197,8 @@ test("Google-only password enrollment requires active buyer session, fresh bound
   const path="google/callback?state="+u.searchParams.get("state");
   return {cookie,path,finish:(query="&code=fixture")=>call(path+query,{headers:{Cookie:cookie,"Sec-Fetch-Site":"cross-site"}})};
  };
- const expectOutcome=(r:Response,expected:string)=>{
-  expect(r.status).toBe(303);expect(r.headers.get("Location")).toBe("https://velshop.pages.dev/auth?social="+expected);
+ const expectOutcome=(r:Response,expected:string,reason="G01")=>{
+  expect(r.status).toBe(303);expect(r.headers.get("Location")).toBe("https://velshop.pages.dev/auth?social="+expected+(expected==="failed"?"&reason="+reason:""));
   expect((r.headers as Headers&{getSetCookie():string[]}).getSetCookie()).toEqual(["__Host-velnox_social_google=; Path=/; Secure; HttpOnly; SameSite=Lax; Max-Age=0"]);
  };
  const a=await attempt();
@@ -206,7 +206,7 @@ test("Google-only password enrollment requires active buyer session, fresh bound
  expectOutcome(await a.finish("&error=access_denied"),"cancelled");expect(calls).toBe(0);
  expectOutcome(await a.finish(),"failed");expect(calls).toBe(0);
  subject="wrong-subject";expectOutcome(await (await attempt()).finish(),"conflict");expect(changes).toBe(0);subject="linked-subject";
- exchangeFail=true;expectOutcome(await (await attempt()).finish(),"failed");exchangeFail=false;expect(finals).toBe(1);
+ exchangeFail=true;expectOutcome(await (await attempt()).finish(),"failed","G06");exchangeFail=false;expect(finals).toBe(1);
  const revoked=await attempt();active=false;expectOutcome(await revoked.finish(),"conflict");active=true;
  const rollback=await attempt();ready=false;expectOutcome(await rollback.finish(),"failed");ready=true;
  expect(changes).toBe(0);
@@ -230,5 +230,32 @@ test("Pages accepts password-set only on Google buyer callback with state clear 
   if(newSession)headers.append("Set-Cookie","velnox_provisional="+"f".repeat(64)+"; Path=/api/auth/provisional; HttpOnly; Secure; SameSite=Strict; Max-Age=86400");
   const response=await primarySocialGateway({request:new Request(url),env:{VELNOX_API:{fetch:async()=>new Response(null,{status:303,headers})}}});
   expect(response.status).toBe(host==="velshop"&&provider==="google"&&!newSession?303:503);
+ }
+});
+
+
+test("Google errors are classified only into fixed support codes, with no provider payload leakage",async()=>{
+ for(const [status,error,expected] of [[401,"invalid_client","G03"],[400,"unauthorized_client","G03"],[400,"invalid_grant","G04"],[503,"server_error","G05"],[400,"untrusted-provider-text","G06"]] as const){
+  const request=(async()=>Response.json({error,error_description:"PRIVATE PROVIDER TEXT fixture secret"},{status})) as unknown as typeof fetch;
+  let caught:unknown;
+  try{await exchangePrimarySocial(google,"fixture-code",{nonce,verifier},request)}catch(e){caught=e}
+  expect(safeGoogleFailureCode(caught)).toBe(expected);
+  expect(String(caught)).not.toContain("PRIVATE PROVIDER TEXT");
+  expect(String(caught)).not.toContain("fixture-code");
+ }
+ let caught:unknown;
+ try{await exchangePrimarySocial(google,"fixture-code",{nonce,verifier},(async()=>{throw new Error("PRIVATE NETWORK DETAIL")}) as unknown as typeof fetch)}catch(e){caught=e}
+ expect(safeGoogleFailureCode(caught)).toBe("G05");expect(String(caught)).not.toContain("PRIVATE NETWORK DETAIL");
+ expect(safeGoogleFailureCode(new Error("G03"))).toBe("G06");
+});
+test("Pages only forwards allowlisted coarse Google failure codes with failure and no session cookie",async()=>{
+ const {primarySocialGateway}=await import("../../../packages/shared/cloudflare/primary-social-gateway.mjs");
+ for(const [provider,outcome,reason,expected] of [["google","failed","G03",303],["google","failed","G01",303],["google","failed","G99",503],["google","failed","G03&reason=G04",503],["google","signed-in","G03",503],["line","failed","G03",503],["google","failed","G03&extra=private",503]] as const){
+  const origin="https://velshop.pages.dev";
+  const headers=new Headers({Location:origin+"/auth?social="+outcome+"&reason="+reason});
+  headers.append("Set-Cookie","__Host-velnox_social_"+provider+"=; Path=/; Secure; HttpOnly; SameSite=Lax; Max-Age=0");
+  const response=await primarySocialGateway({request:new Request(origin+"/api/auth/provisional/social/"+provider+"/callback?state="+"a".repeat(64)),env:{VELNOX_API:{fetch:async()=>new Response(null,{status:303,headers})}}});
+  expect(response.status).toBe(expected);
+  if(expected===303)expect(response.headers.get("Location")).toBe(origin+"/auth?social=failed&reason="+reason);
  }
 });
